@@ -1,0 +1,16 @@
+{
+  "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "anima-base-v1.0.safetensors", "weight_dtype": "default"}},
+  "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_06b_base.safetensors", "type": "stable_diffusion", "device": "default"}},
+  "3": {"class_type": "VAELoader", "inputs": {"vae_name": "qwen_image_vae.safetensors"}},
+  "4": {"class_type": "AnimaRefAdapter", "inputs": {"model": ["1", 0], "vae": ["3", 0], "image": ["10", 0], "lora_name": "anima_ref_adapter_v2_r64.safetensors", "ref_guidance": 4.5, "correction": "apg", "strength": 1.0, "ref_end": 1.0, "ref_megapixels": 1.0}},
+  "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": ""}},
+  "6": {"class_type": "EmptyLatentImage", "inputs": {"width": 1280, "height": 720, "batch_size": 1}},
+  "7": {"class_type": "KSampler", "inputs": {"model": ["1", 0], "seed": 1, "steps": 30, "cfg": 4.5, "sampler_name": "er_sde", "scheduler": "simple", "positive": ["5", 0], "negative": ["9", 0], "latent_image": ["6", 0], "denoise": 1.0}},
+  "8": {"class_type": "VAEDecode", "inputs": {"samples": ["7", 0], "vae": ["3", 0]}},
+  "9": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration"}},
+  "10": {"class_type": "LoadImage", "inputs": {"image": ""}},
+  "11": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": ""}},
+  "12": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "seed": 1, "steps": 30, "cfg": 4.5, "sampler_name": "er_sde", "scheduler": "simple", "positive": ["11", 0], "negative": ["9", 0], "latent_image": ["6", 0], "denoise": 1.0}},
+  "13": {"class_type": "VAEDecode", "inputs": {"samples": ["12", 0], "vae": ["3", 0]}},
+  "14": {"class_type": "SaveImage", "inputs": {"images": ["8", 0], "filename_prefix": "MV_Still_Studio"}}
+}

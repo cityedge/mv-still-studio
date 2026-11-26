@@ -1,0 +1,185 @@
+"""Read-only dependency snapshots: current settings versus frozen pass-one graphs.
+
+No uploads, queue submissions, model loads, schema migrations or project writes.
+The collector runs under a project lease; network inspection runs after releasing it.
+"""
+import copy
+import hashlib
+import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+import comfy
+import environment_check as env
+import ltx
+import ltx_graph
+import motion
+import project_store
+import upscale
+import video_models
+import video_reference
+import workflow_settings
+
+IMAGE_LABELS = {comfy.QWEN21: "Qwen Image 2.1", comfy.ORIGINAL: "Qwen Image",
+                comfy.HIDREAM: "HiDream-O1", comfy.ANIMA: "Anima"}
+
+
+def signature(graph):
+    """Only dependencies matter: ignore prompts, seeds and file bindings."""
+    needs = env.graph_requirements({'graph': graph, 'group': 'video'}, None)
+    return sorted((n['kind'], n['name'], n.get('loader', '')) for n in needs)
+
+
+def video_label(config, reference):
+    return 'LTX '+video_models.config_version(config)+(' · MSR' if reference.get('enabled') else '')
+
+
+def video_graph(config, reference):
+    snap = {'config': config, 'video_reference': reference, 'seed': 1, 'prompt': '', 'a': 0, 'b': 96}
+    # Dimensions do not change the set of required model files or node classes.
+    return ltx_graph.build(snap, ltx.model_options(config['options']), '', Path('.'), (384, 192), 0, 97)
+
+
+def collect(studio, c, pid, root, runtime):
+    rows = {}
+    cuts = list(c.execute('SELECT * FROM cuts WHERE pid=? AND archived=0 ORDER BY ord', (pid,)))
+    cfg, _, _ = motion.project(c, pid)
+    current = {}
+
+    def add(group, label, graph, url, scene, **extra):
+        # Group equal configurations, but keep every scene and saved candidate.
+        issues = extra.pop('issues', [])
+        origin = extra.pop('origin', None)
+        key = json.dumps([group, label, url, signature(graph), issues, extra], sort_keys=True, ensure_ascii=False)
+        if key not in rows:
+            rows[key] = dict(id=hashlib.sha256(key.encode()).hexdigest()[:16], group=group,
+                             label=label, graph=graph, url=url, scenes=[], origins=[], issues=issues, **extra)
+        row = rows[key]
+        if scene and scene not in row['scenes']: row['scenes'].append(scene)
+        if origin: row['origins'].append(origin)
+
+    for cut in cuts:
+        scene = cut['id']
+        fields = json.loads(cut['fields'])
+        graph, issues, notes, url = {}, [], [], ''
+        label = fields.get('image_profile') or 'generic-image'
+        method = fields.get('image_method', 'direct')
+        try:
+            profile = studio.renderer_for(fields)
+            config = studio.render_config(c, profile)
+            url = comfy.normalize_url(config['url'])
+            template = workflow_settings.image_template(config)
+            label = IMAGE_LABELS[profile]
+            # Same active branches as image production (two-stage edits need both).
+            if method in studio.TWO or method == 'direct':
+                graph.update(comfy.graph(template, '', 1, [], True, 'inventory'))
+            if method != 'direct':
+                graph.update(comfy.graph(template, '', 1, ['reference.png'], method not in studio.TWO, 'inventory'))
+            # Production validates the profile's loaders before pruning branches.
+            for node in comfy.model_keys(template).values(): graph[node] = template[node]
+            if profile == comfy.ANIMA and method == 'direct':
+                notes.append('Animaは現在、T2I時もプロファイルのRef Adapterを事前確認します / Anima currently checks its profile Ref Adapter even for T2I')
+        except (ValueError, KeyError, TypeError) as error:
+            issues.append(str(error))
+        add('image', label, graph, url, scene, method=method, notes=notes, issues=issues)
+
+        graph, issues, label, reference = {}, [], 'LTX', {}
+        url = comfy.normalize_url(cfg['url'])
+        try:
+            config = video_models.effective(cfg, video_models.override(cut))
+            reference = video_reference.snapshot(c, pid, cut)
+            label = video_label(config, reference)
+            if reference.get('enabled') and video_models.config_version(config) != '2.5':
+                issues.append('MSRはLTX 2.5専用です / MSR requires LTX 2.5')
+            full = video_graph(config, reference)
+            graph = ltx.stage(full, 'draft', 'inventory', 'inventory')
+            final = ltx.stage(full, 'final', 'inventory', 'inventory')
+            current[scene] = {'signature': signature(final), 'reference': reference, 'label': label}
+            graph.update(final)
+            options = ltx.model_options(config['options'])
+        except (ValueError, KeyError, TypeError) as error:
+            issues.append(str(error)); options = None
+        add('video', label, graph, url, scene, issues=issues, options=options)
+
+    by_scene = {cut['id']: cut for cut in cuts}
+    for clip in c.execute("SELECT * FROM clips WHERE pid=? AND mode='draft' AND status='done' ORDER BY n DESC", (pid,)):
+        scene = clip['cut']
+        if scene not in by_scene: continue
+        graph, issues, snap, label = {}, [], {}, 'LTX'
+        source = root/'jobs'/clip['job']/'full.json'
+        try:
+            snap = json.loads(clip['snap'])
+            label = video_label(snap['config'], snap.get('video_reference', {}))
+            if not clip['cache'] or not project_store.asset_path(root, clip['cache']).is_file():
+                issues.append('保存済みlatentがありません。1パスの作り直しが必要です / Saved latent missing; regenerate pass 1')
+            if not source.is_file():
+                raise ValueError('保存済みワークフローがありません。再開構成は特定できません / Saved workflow missing; resume dependencies unknown')
+            full = json.loads(source.read_text('utf-8'))
+            if full.get('530', {}).get('class_type') != 'ImageFromBatch':
+                full = ltx_graph.convert_saved_draft(full, '', Path('.'), snap, 0)
+            graph = ltx.stage(full, 'final', 'inventory', 'inventory')
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            issues.append(str(error))
+        now = current.get(scene, {})
+        original_ref = snap.get('video_reference', {})
+        changed = bool(now and (now['signature'] != signature(graph) or
+                       now['reference'] != {**video_reference.OFF, **original_ref}))
+        origin = {'scene': scene, 'job': clip['job'], 'number': clip['n'],
+                  'selected': by_scene[scene]['draft_pick'] == clip['job'], 'changed': changed,
+                  'current': now.get('label', ''), 'reference': original_ref.get('name', '') if original_ref.get('enabled') else ''}
+        # Never substitute current options or auto-resolve frozen graph filenames.
+        add('resume', label, graph, comfy.normalize_url(cfg['url']), scene, issues=issues, origin=origin)
+
+    post = c.execute('SELECT model FROM post_config WHERE pid=?', (pid,)).fetchone()
+    model = post[0] if post else upscale.MODEL
+    local = {item['id']: item for item in env.local_features(runtime)}
+    post_rows = []
+    for key, purpose in ((model, 'upscale'), ('media', 'export')):
+        item = copy.deepcopy(local.get(key, {'id': key, 'label': key, 'requirements': [], 'status': 'unknown'}))
+        item.update(group='post', purpose=purpose, scenes=[cut['id'] for cut in cuts])
+        post_rows.append(item)
+    return {'project_id': pid, 'scene_count': len(cuts), 'default_model': cfg['default_model'],
+            'snapshot_at': datetime.now(timezone.utc).isoformat(), 'rows': list(rows.values())+post_rows,
+            'media_requirements': local['media']['requirements']}
+
+
+def report(snapshot, check_environment=False):
+    """Inspect only each configuration's actual endpoint; never try a different one."""
+    result = copy.deepcopy(snapshot)
+    urls = list(dict.fromkeys(row['url'] for row in result['rows'] if row.get('url')))
+    servers = []
+    if check_environment:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            servers = list(pool.map(env.inspect_server, urls))
+    by_url = {s['url']: s for s in servers}
+    for row in result['rows']:
+        if row['group'] == 'post': continue
+        server = by_url.get(row['url'], {})
+        info = server.get('info') if server.get('connected') else None
+        options = row.pop('options', None)
+        graph = row.pop('graph')
+        resolver_error = None
+        if options and options['use_gguf_model'] and options['ltx_version'] == '2.3' and info is not None:
+            try:
+                resolved = ltx.resolve_gguf(row['url'], options, info)
+                for node in graph.values():
+                    if node['class_type'] == 'UnetLoaderGGUF': node['inputs']['unet_name'] = resolved
+            except ValueError as error:
+                resolver_error = str(error)
+        needs = env.graph_requirements({'graph': graph, 'group': row['group']}, info)
+        for item in needs:
+            if item['kind'] == 'model' and not item['name']:
+                item['name'] = 'LTX 2.3 distilled 1.1 · 自動選択 / Auto'
+            if item['status'] == 'unknown':
+                item['reason'] = ['未確認（未接続、またはローダー未導入）', 'Unknown (offline, not checked, or loader missing)']
+        if resolver_error: row['issues'].append(resolver_error)
+        row['requirements'] = needs
+        row['local_requirements'] = result['media_requirements'] if row['group'] in ('video', 'resume') else []
+        combined = needs + row['local_requirements']
+        row['status'] = ('review' if row['issues'] else 'needs_setup' if any(n['status'] == 'missing' for n in combined)
+                         else 'unknown' if not needs or any(n['status'] == 'unknown' for n in combined) else 'available')
+    result.pop('media_requirements')
+    result['checked_at'] = datetime.now(timezone.utc).isoformat() if check_environment else None
+    result['servers'] = [{k: v for k, v in s.items() if k != 'info'} for s in servers]
+    return result

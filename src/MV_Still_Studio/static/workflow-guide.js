@@ -1,0 +1,120 @@
+"use strict";
+
+// Read-only progress derived from the open project. Never advances or locks a stage.
+function workflowSummary(data) {
+  const cuts=data.cuts||[],total=cuts.length,done=x=>x.status==="done"&&!x.stale;
+  const still=s=>(s.takes||[]).filter(x=>["done","imported"].includes(x.status)&&x.image);
+  const count=fn=>cuts.filter(fn).length;
+  const video=(mode,picked=false)=>count(s=>(s.clips||[]).some(x=>done(x)&&x.mode===mode&&(!picked||x.job===s[mode])));
+  const referenceScenes=cuts.filter(s=>s.f.image_method&&s.f.image_method!=="direct");
+  const referenceReady=referenceScenes.filter(s=>(s.refs||[]).some(Boolean)&&(s.refs||[]).every(r=>!r||(data.refs||[]).includes(r))).length;
+  return {total,audio:!!data.video?.audioKey,srt:!!data.video?.revision,referenceTotal:referenceScenes.length,referenceReady,
+    images:count(s=>still(s).length>0),chosenImages:count(s=>still(s).some(x=>x.job===s.chosen)),
+    prompts:count(s=>s.video_prompt_ready===true),pending:cuts.filter(s=>s.video_prompt_ready!==true),
+    reviewed:count(s=>s.reviewed),rough:video("rough"),draft:video("draft"),final:video("final"),chosenFinal:video("final",true),
+    upscales:count(s=>(s.upscales||[]).some(done)),chosenUpscales:count(s=>(s.upscales||[]).some(x=>done(x)&&x.job===s.upscaled)),
+    output:data.video?.final_output||(data.video?.exports||[]).find(x=>x.mode==="final")||null};
+}
+
+let workflowGuide=null;
+function updateWorkflowGuide() {
+  if(!workflowGuide)workflowGuide=new WorkflowGuide($("workflowGuide"));
+  workflowGuide.update(state);
+}
+class WorkflowGuide {
+  constructor(root) {
+    this.root=root;this.cards=[];
+    const head=el("div","workflow-heading");this.heading=el("strong");this.hint=el("small");head.append(this.heading,this.hint);
+    this.flow=el("div","workflow-steps");this.flow.setAttribute("role","group");
+    for(let i=0;i<6;i++) {
+      const button=btn("",()=>this.open(i),"workflow-step");button.id="workflowStep"+(i+1);
+      const number=el("span","workflow-number",String(i+1)),title=el("strong","workflow-title"),metric=el("span","workflow-metric"),note=el("small","workflow-note"),bar=el("span","workflow-meter"),fill=el("span");
+      bar.setAttribute("aria-hidden","true");bar.append(fill);button.setAttribute("aria-haspopup","dialog");
+      button.append(number,title,metric,note,bar);this.flow.append(button);this.cards.push({button,title,metric,note,fill});
+    }
+    root.append(head,this.flow);
+  }
+  titles() {return [tr("企画・カット割り","Plan & cuts"),tr("制作準備","Project setup"),tr("開始画像を作る","Create stills"),tr("動画指示を確認","Video prompts"),tr("動画クリップを作る","Create clips"),tr("超解像・結合","Upscale & export")];}
+  outputStatus(p) {
+    if(!p.output)return tr("本番MP4 未出力","No final MP4 yet");
+    if(p.output.status==="running")return tr("本番MP4 書き出し中","Exporting final MP4");
+    if(p.output.status==="done")return p.output.available?tr("本番MP4 保存済み","Final MP4 saved"):tr("本番MP4 ファイルなし","Final MP4 missing");
+    return tr("本番MP4 要確認","Check final export");
+  }
+  metrics(p) {
+    const ratio=n=>n+" / "+p.total;
+    return [p.total?tr("カット表 ","Cut sheet: ")+p.total+tr(" シーン"," scenes"):tr("スキルから始める","Start with the skill"),
+      tr("音源・SRT ","Audio / SRT: ")+(Number(p.audio)+Number(p.srt))+" / 2",
+      tr("採用 ","Adopted: ")+ratio(p.chosenImages),
+      (p.total&&p.prompts===p.total?tr("準備OK ","Ready: "):tr("準備 ","Ready: "))+ratio(p.prompts),
+      tr("完成動画の採用 ","Final clips adopted: ")+ratio(p.chosenFinal),this.outputStatus(p)];
+  }
+  update(data) {
+    this.data=data;this.progress=workflowSummary(data);
+    const sidebar=typeof timelinePreview!=="undefined"?timelinePreview?.sidebar:null;
+    const target=this.progress.total&&sidebar?sidebar:$("preview").parentElement;
+    if(this.root.parentElement!==target)target.insertBefore(this.root,this.progress.total&&sidebar?sidebar.firstChild:$("preview"));
+    this.root.classList.toggle("workflow-standalone",!this.progress.total);
+    this.heading.textContent=tr("制作フロー","Production flow");this.hint.textContent=tr("どの工程からでも · クリックで案内","Any stage · click for guidance");
+    this.flow.setAttribute("aria-label",tr("MV制作の6ステップ","Six steps to make an MV"));
+    const p=this.progress,titles=this.titles(),metrics=this.metrics(p),ratios=[p.total?1:0,(Number(p.audio)+Number(p.srt))/2,p.chosenImages/(p.total||1),p.prompts/(p.total||1),p.chosenFinal/(p.total||1),p.output?.available?1:0];
+    const notes=[tr("スキルで準備","Plan with the skill"),tr("素材と生成設定を登録","Load assets & settings"),tr("生成 ","Generated: ")+p.images+" / "+p.total,tr("スキルと確認してください","Review with the skill"),tr("完成動画 ","Final clips: ")+p.final+" / "+p.total,tr("超解像採用 ","Upscales adopted: ")+p.chosenUpscales+" / "+p.total];
+    this.cards.forEach((c,i)=>{c.title.textContent=titles[i];c.metric.textContent=metrics[i];c.note.textContent=notes[i];c.fill.style.width=(ratios[i]*100)+"%";
+      c.button.classList.toggle("ready",ratios[i]===1);c.button.setAttribute("aria-label",(i+1)+". "+titles[i]+" · "+metrics[i]+" · "+notes[i]);});
+    if(this.detail?.node.isConnected&&$("dialog").open) {
+      if(this.detail.pid!==(data.pid||"")){this.detail=null;closeDlg();}
+      else this.paintDetail();
+    }
+  }
+  open(index) {
+    const p=openDlg((index+1)+". "+this.titles()[index]);
+    const descriptions=[
+      ["まずplan-music-videoスキルで、歌詞・原歌詞SRT・曲尺（音源があれば音源も）から企画とカット割りを作ります。開始画像と仮動画の両プロンプト、cuts.csv・MV用SRT・企画書を受け取ります。",
+       "Start in the plan-music-video skill with lyrics, the original lyric SRT and exact song duration (plus audio if available). Receive still and provisional video prompts, cuts.csv, the MV SRT and the plan."],
+      ["プロジェクトを作成し、cuts.csv → 同じセットのMV用SRT → 音源・参照画像の順で登録します。原歌詞SRTを映像の区切りに使わないでください。画像生成設定と、LTX 2.3／2.5の既定モデルも確認します。",
+       "Create a project, then import cuts.csv, the matching MV SRT, audio and references. Do not use the original lyric SRT for scene timing. Check image settings and the LTX 2.3 / 2.5 project default."],
+      ["シーンごとに開始画像を生成・比較し、気に入った候補を採用します。難しいシーンはスキルにその番号だけ別案を依頼し、updates.jsonで変更項目だけを取り込めます。画像が1枚できれば、そのシーンの動画も先に試せます。",
+       "Generate, compare and adopt a starting still for each scene. Ask the skill for an alternative to a difficult scene and import only the changed fields through updates.json. You can try a clip as soon as its still is ready."],
+      ["動作する動画プロンプトが全シーンにあれば準備OKです。工程6の仮案も含みます。採用画像を書き出してスキルへ渡し、構図・口元・動きを照合してください。返答のupdates.jsonだけを読み込めば、画像プロンプトを戻さず更新できます。",
+       "This stage is ready when every scene has an executable video prompt, including provisional prompts from skill step 6. Export adopted stills for the skill to check framing, mouths and motion. Import only its updates.json to preserve your still-prompt edits."],
+      ["ラフ → 1パス → 2パスを試し、好きな描写を段階ごとに採用します。採用ラフは画像・Seedを、採用1パスは潜在データを次へ引き継ぎます。シーンのLTXボタンでモデル、追加フレームで前後の余白を変更できます。新しい文や設定を反映するには1パスから生成し直します。",
+       "Try rough → pass 1 → pass 2 and adopt the depiction you prefer at each stage. Adopted roughs carry their still and seed; pass 1 carries its latent checkpoint. Scene controls select LTX and frame padding. Regenerate pass 1 to apply new prompts or settings."],
+      ["必要なら完成動画（2パス・取り込み）を超解像します。採用した候補を優先し、未採用なら最新の完成候補を使います。結果を確認・採用してから本番MP4を書き出します。超解像は任意です。プレビュー動画は未採用や途中段階も含む通し確認用で、本番出力とは異なります。",
+       "Optionally upscale final clips (pass 2 or imported). Studio uses the adopted candidate, or the latest completed candidate if none is adopted. Review and adopt the results, then export the final MP4. Preview movies can include unadopted or intermediate material; they serve a different purpose from final export."]
+    ];
+    p.append(el("p","workflow-description",tr(...descriptions[index])));
+    const node=el("div","workflow-detail-progress");node.setAttribute("role","status");p.append(node);
+    const help=el("p","info",tr("進捗はこのプロジェクトの記録から表示しています。どの工程の操作も、ほかの工程の完了を待つ必要はありません。","Progress reflects this project's records. You can work in any stage without completing the others first."));p.append(help);
+    const actionsBox=el("div","actions workflow-actions");p.append(actionsBox);
+    const add=(ja,eng,fn,needsProject=false)=>{const b=btn(tr(ja,eng),fn);b.disabled=needsProject&&!pid;actionsBox.append(b);};
+    const control=(ja,eng,id)=>add(ja,eng,()=>{closeDlg();$(id).click();},true);
+    const board=mode=>{closeDlg();changeView(mode);$("rows").focus();};
+    if(index===0){add("新規プロジェクト","New project",newProject);add("カット表を読み込む","Import cut sheet",importer);}
+    if(index===1){add("プロンプトを読み込む","Import prompts",importer);add("音源・MV用SRT","Audio & MV SRT",()=>videoSettings("assets"),true);control("参照画像","References","refs");control("画像生成設定","Image settings","settings");add("動画生成設定","Video settings",()=>videoSettings("model"),true);}
+    if(index===2){add("静止画ボードへ","Go to stills",()=>board("image"),true);add("差分を読み込む","Import updates",importer,true);}
+    if(index===3){const b=btn(tr("採用画像をスキルへ書き出す","Export adopted stills for the skill"),()=>{closeDlg();$("export").click();});b.disabled=!this.progress.chosenImages;actionsBox.append(b);add("updates.jsonを読み込む","Import updates.json",importer,true);add("動画ボードへ","Go to video",()=>board("video"),true);}
+    if(index===4){add("動画ボードへ","Go to video",()=>board("video"),true);add("動画生成設定","Video settings",()=>videoSettings("model"),true);}
+    if(index===5){add("超解像の対象を選ぶ","Choose clips to upscale",()=>upscaleDialog(),true);add("本番MP4を書き出す","Export final MP4",exportsDialog,true);}
+    this.detail={node,index,pid:pid||""};this.paintDetail();
+  }
+  paintDetail() {
+    const p=this.progress,{node,index}=this.detail,ratio=n=>n+" / "+p.total;
+    const lines=[
+      [p.total?tr("カット表：", "Cut sheet: ")+p.total+tr("シーン読込済み", " scenes loaded"):tr("カット表はまだ読み込まれていません。", "No cut sheet has been imported.")],
+      [tr("音源：", "Audio: ")+(p.audio?tr("登録済み", "loaded"):tr("未登録", "missing")),tr("MV用SRT：", "MV SRT: ")+(p.srt?tr("登録済み", "loaded"):tr("未登録", "missing")),tr("参照登録済みのシーン：", "Scenes with references bound: ")+p.referenceReady+" / "+p.referenceTotal,tr("モデル・接続先の動作は生成設定で確認してください。", "Verify models and connections in generation settings.")],
+      [tr("画像生成済み：", "Stills generated: ")+ratio(p.images),tr("画像採用済み：", "Stills adopted: ")+ratio(p.chosenImages)],
+      [tr("実行用動画プロンプト：", "Executable video prompts: ")+ratio(p.prompts),tr("採用画像との確認記録：", "Adopted-image review records: ")+ratio(p.reviewed),tr("スキルと画像・動きを確認してください。準備OKは画像確認済みを意味しません。", "Review images and motion with the skill. Ready does not mean image-reviewed.")],
+      [tr("ラフ完成：", "Roughs done: ")+ratio(p.rough),tr("1パス完成：", "Pass 1 done: ")+ratio(p.draft),tr("完成動画／採用：", "Final clips / adopted: ")+p.final+" / "+p.chosenFinal+tr("（全", " (of ")+p.total+tr("シーン）", " scenes)")],
+      [tr("超解像完成／採用：", "Upscales done / adopted: ")+p.upscales+" / "+p.chosenUpscales+tr("（全", " (of ")+p.total+tr("シーン）", " scenes)"),this.outputStatus(p),tr("書き出し後に素材を変更した場合は、完成MP4も確認してください。", "If you changed material after exporting, review the saved MP4 as well.")]
+    ][index];
+    if((this.data.missing||[]).length)lines.push(tr("見つからない素材：", "Missing project assets: ")+this.data.missing.length);
+    const signature=JSON.stringify([lines,index===3?p.pending.map(s=>[s.id,s.f.video_prompt,s.f.video_profile,s.f.video_controls]):[]]);
+    if(node.dataset.signature===signature)return;node.dataset.signature=signature;node.replaceChildren(...lines.map(line=>el("p","",line)));
+    if(index===3&&p.pending.length){
+      const list=el("div","workflow-pending");
+      for(const s of p.pending){const reason=!s.f.video_prompt?.trim()?tr("文が空です","empty prompt"):s.f.video_controls?.trim()?tr("追加指示を設定へ反映してください","move extra controls to settings"):tr("生成先をLTXに合わせてください","select the LTX prompt profile");list.append(btn(s.id+" · "+reason,()=>videoPrompt(s)));}
+      node.append(list);
+    }
+  }
+}
+if(typeof module!=="undefined")module.exports={workflowSummary};

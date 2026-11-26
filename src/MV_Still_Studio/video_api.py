@@ -1,0 +1,419 @@
+"""HTTP adapters shared with the existing still board."""
+import json
+import os
+import re
+import shutil
+import tempfile
+import time
+import urllib.parse
+import zipfile
+
+import comfy
+import gpu
+import ltx
+import media
+import motion
+import postprocess
+import upscale_stream
+import timeline
+import project_store
+import diagnostics
+import video_cleanup
+import video_padding
+import video_models
+import ltx_graph
+import ltx_msr
+import video_reference
+
+
+def file_response(h,path,download=False,download_name=None,content_type="video/mp4"):
+    size=path.stat().st_size
+    range_header=h.headers.get("Range","")
+    start,end=0,size-1
+    if range_header:
+        m=re.fullmatch(r"bytes=(\d*)-(\d*)",range_header)
+        if m and (m[1] or m[2]):
+            if m[1]:
+                start=int(m[1])
+                end=min(int(m[2]),end) if m[2] else end
+            else:
+                start=max(0,size-int(m[2]))
+        else:
+            start=size
+        if not 0<=start<=end:
+            return h.send_bytes(b"",content_type,416,[("Content-Range",f"bytes */{size}")])
+    h.send_response(206 if range_header else 200)
+    h.send_header("Accept-Ranges","bytes")
+    if range_header:
+        h.send_header("Content-Range",f"bytes {start}-{end}/{size}")
+    h.send_header("Content-Type",content_type)
+    h.send_header("Content-Length",str(end-start+1))
+    if download:
+        name=download_name or ('MV_'+path.name)
+        h.send_header("Content-Disposition",'attachment; filename="MV_'+path.name+'"; filename*=UTF-8\'\''+urllib.parse.quote(name))
+    h.end_headers()
+    with path.open("rb") as stream:
+        stream.seek(start)
+        remaining=end-start+1
+        while remaining:
+            data=stream.read(min(1024*1024,remaining))
+            if not data:
+                break
+            try:
+                h.wfile.write(data)
+            except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
+                break
+            remaining-=len(data)
+
+
+def scene_audio_download(s, h, raw):
+    with s.db() as c:
+        master, fps, intervals = motion.scene_audio_plan(s, c, json.loads(raw))
+    with tempfile.TemporaryFile(dir=s.DATA/"audio") as output:
+        media.write_scene_wavs(master, fps, intervals, output)
+        size = output.tell()
+        output.seek(0)
+        saved=""
+        ctx=project_store.current()
+        if ctx and ctx.id:
+            target=ctx.reserve("exports/scene-audio","MV_scene_audio.zip")
+            with target.open("wb") as dest: shutil.copyfileobj(output,dest,256*1024)
+            saved=ctx.paths.relative(target);output.seek(0)
+        h.send_response(200)
+        if saved: h.send_header("X-MV-Saved-Path",urllib.parse.quote(saved))
+        h.send_header("Content-Type", "application/zip")
+        h.send_header("Content-Disposition", 'attachment; filename="MV_scene_audio.zip"')
+        h.send_header("Content-Length", str(size))
+        h.send_header("Cache-Control", "no-store")
+        h.end_headers()
+        try:
+            shutil.copyfileobj(output, h.wfile, 256 * 1024)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+
+def post(s,h,path,query,raw):
+    if path=="/api/motion/audio" or path=="/api/motion/bundle":
+        q=urllib.parse.parse_qs(query)
+        pid=q.get("pid",[""])[0]
+        name=q.get("name",[""])[0]
+        if path.endswith("/audio"):
+            motion.take_audio(s,pid,name,raw)
+            return {}
+        with s.db() as c:
+            if not pid:
+                if project_store.MANAGER: raise ValueError("先にプロジェクトを新規作成してください / Create a project first")
+                pid=s.uid()
+                c.execute("INSERT INTO projects VALUES(?,?)",(pid,name or "MV"))
+            else:
+                s.project(c,pid)
+            try:
+                result=motion.bundle(s,c,pid,raw)
+                project_store.preserve_input(name or "MV_stills.zip",raw,"handoff/incoming")
+                return result
+            except zipfile.BadZipFile as e:
+                raise ValueError("Invalid ZIP") from e
+    body=json.loads(raw)
+    pid=body.get("pid","")
+    op=path.rsplit("/",1)[-1]
+    if op=="msr-status":
+        with s.db() as c:
+            s.project(c,pid)
+            cfg=video_models.effective(motion.project(c,pid)[0],"2.5")
+        try:
+            return ltx_msr.availability(comfy.api(cfg['url'],"/object_info"),cfg['options'])
+        except Exception:
+            return {**ltx_msr.availability({},cfg['options']),"unreachable":True}
+    if op=="cleanup-plan":
+        with s.db() as c:
+            s.project(c,pid)
+            return video_cleanup.plan(c,pid,s.DATA,body.get("kind"),body.get('target'))
+    if op=="cleanup":
+        return video_cleanup.execute(s,pid,body)
+    if op.startswith("file-post-"):
+        with s.db() as c:
+            if op=="file-post-state":
+                return postprocess.file_state(c)
+            if op=="file-post-settings":
+                postprocess.configure(c,"",body)
+                return {}
+            if op=="file-post-enqueue":
+                result=postprocess.enqueue_file(s,c,body);s.EVENT.set();return result
+            if op=="file-post-cancel":
+                postprocess.cancel_file(c,body["job"]);s.EVENT.set();return {}
+        if op=="file-post-inspect":
+            source=postprocess.file_source(body["path"])
+            info=media.video_info(source)
+            audio=json.loads(media.run("ffprobe",["-select_streams","a","-show_entries","stream=codec_name","-of","json",source]))["streams"]
+            return {"name":source.name,"video":info,"audio":audio}
+        raise ValueError("Unknown file upscaling command")
+    if op=="assemble":
+        return motion.assemble(s,pid,body["mode"],body)
+    if op=="ltx-models":
+        return ltx.model_catalog(comfy.normalize_url(body["url"]), body.get("options", {}))
+    if op=="gguf-models":
+        server = comfy.normalize_url(body["url"])
+        return {"models":[name for name in ltx.gguf_models(server) if "ltx" in name.casefold()]}
+    resolved_models = {}
+    if op in ("render","render-plan"):
+        with s.db() as c:
+            plan=motion.generation_plan(c,s.project(c,pid),body,s.DATA)
+        if op=="render-plan":return motion.generation_summary(plan)
+        motion.confirm_generation(plan,body)
+        body={**body,"plan_token":plan["token"]}
+        infos={};checked={}
+        for item in plan["entries"]:
+            snap=item["snap"];cfg=snap["config"];url=cfg["url"]
+            if url not in infos:infos[url]=comfy.api(url,"/object_info")
+            info=infos[url]
+            if snap.get('video_reference',{}).get('enabled'):
+                ltx_msr.require(info,cfg['options'])
+            needed=[] if body['mode']=='rough' else ['MVStudioNextSaveAV'] if item['route']!='draft' else []
+            if body['mode']=='final':needed.append('MVStudioNextLoadAV')
+            if any(kind not in info for kind in needed):
+                raise ValueError("Install_LTX_Nodes.cmd を実行してComfyUIを再起動 / Install the supplied nodes and restart ComfyUI")
+            if item['route']=='draft':
+                full=json.loads((s.DATA/'jobs'/item['source']/'full.json').read_text('utf-8'))
+                if full.get('530',{}).get('class_type')!='ImageFromBatch':
+                    full=ltx_graph.convert_saved_draft(full,'',s.DATA/'jobs',snap,0)
+                ltx.check_graph(url,ltx.stage(full,'final','preflight','preflight'),info)
+            else:
+                key=json.dumps([cfg,bool(snap.get('video_reference',{}).get('enabled'))],sort_keys=True)
+                if key not in checked:
+                    opts=ltx.model_options(cfg['options'])
+                    model=ltx.resolve_gguf(url,opts,info)
+                    if model:opts['unet_name']=model
+                    full=ltx_graph.build(snap,opts,'',s.DATA/'jobs',tuple(n//2 for n in ltx.dimensions(cfg)),0,9)
+                    stages=('draft','final') if body['mode']=='final' else (body['mode'],)
+                    for mode in stages:ltx.check_graph(url,ltx.stage(full,mode,'preflight','preflight'),info)
+                    checked[key]=model
+                resolved_models[item['id']]=checked[key]
+    with s.db() as c:
+        if op in ("release","resume","server-stopped"):
+            if op=="server-stopped":
+                ctl=gpu.status(c)
+                url=ctl.get("releasing")
+                if not ctl.get("blocked") or not url or body.get("url")!=url:
+                    raise ValueError("解放待ちの接続先が変わりました / Refresh the GPU status")
+                owner={"family":None,"server":None} if ctl.get("server")==url else {}
+                gpu.update(c,blocked=False,releasing=None,pending=[x for x in ctl.get("pending",[]) if x!=url],
+                           message="停止済みとして続行 / Server marked stopped · "+url,**owner)
+                s.EVENT.set()
+                return {}
+
+            if op=="resume":
+                gpu.update(c,blocked=False,message="再試行 / Retrying")
+            else:
+                urls=[comfy.normalize_url(v) for v in body["urls"]]
+                gpu.manual(c,urls)
+            s.EVENT.set()
+            return {}
+        s.project(c,pid)
+        if op.startswith("post-"):
+            if op=="post-settings":
+                postprocess.configure(c,pid,body)
+            elif op=="post-enqueue":
+                result=postprocess.enqueue(s,c,pid,body["entries"])
+                s.EVENT.set()
+                return result
+            elif op=="post-pick":
+                postprocess.pick(c,pid,body,s.DATA)
+            elif op=="post-latest":
+                return postprocess.choose_latest(c,pid,s.DATA,body.get('ids'))
+            elif op=="post-info":
+                row=c.execute("SELECT snap,result,detail FROM post_jobs WHERE pid=? AND job=?",(pid,body["job"])).fetchone()
+                if not row:
+                    raise ValueError("Unknown upscale")
+                return {"settings":json.loads(row[0]),"result":json.loads(row[1]),"detail":row[2]}
+            else:
+                raise ValueError("Unknown postprocess command")
+            return {}
+        cfg,audio,name=motion.project(c,pid)
+        if op=="scene-padding":
+            video_padding.save(c,pid,body['cut'],body['padding'],body.get('original'))
+        elif op=="scene-model":
+            video_models.save_scene(c,pid,body['cut'],body['model'],body.get('original'))
+        elif op=="scene-reference":
+            video_reference.save(c,pid,body['cut'],body['reference'],body.get('original'))
+        elif op=="settings":
+            # The UI edits options via fixed workflow forms. Retain the existing
+            # settings API for scripted callers, updating only the named bundle.
+            common={k:body[k] for k in ltx.DEFAULTS if k in body and k!='options'}
+            if 'url' in body:
+                common['url'] = project_store.requested_endpoint(body['url'])
+            updated = {**cfg,**ltx.settings({**cfg,**common})}
+            if (updated["width"], updated["height"]) != (cfg["width"], cfg["height"]):
+                updated["video_size_manual"] = True
+            selected=body.get('default_model',cfg['default_model'])
+            if 'options' in body:
+                if not isinstance(body['options'],dict):raise ValueError('LTX settings must be a JSON object')
+                options=ltx.model_options(body['options'])
+                updated=video_models.update_bundle(updated,options['ltx_version'],{'options':options})
+                selected=body.get('default_model',options['ltx_version'])
+            updated = video_models.select_default(updated,selected)
+            motion.store_project(c,pid,updated,audio,name)
+            if 'url' in body:
+                project_store.set_endpoint("video",body['url'])
+        elif op=="srt":
+            cues,path,revision=timeline.read(c,pid,body)
+            diff=timeline.examine(c,pid,cues)
+            if body.get("apply"):
+                ctx=project_store.current()
+                if ctx and ctx.id and (not path or not ctx.paths.resolve(path).is_file()):
+                    path=project_store.preserve_input("mv.srt",body.get("raw",timeline.as_srt(cues)).encode("utf-8"),"inputs/subtitles")
+                timeline.apply(c,pid,cues,path,body["revision"],body["mapping"])
+            else:
+                return {**diff,"new":cues,"path":path,"raw":timeline.as_srt(cues)}
+        elif op=="timeline-restore":
+            diff=timeline.from_cut_table(c,pid,s.parse_input(body["raw"]))
+            if not body.get("apply"):
+                return diff
+            if body.get("revision")!=diff["revision"]:
+                raise ValueError("区切りが更新されました。復元内容を再確認してください / Timeline changed; review recovery again")
+            timeline.require_idle(c,pid)
+            project_store.preserve_input(body.get("filename","cuts.csv"),body["raw"].encode("utf-8"),"handoff/incoming")
+            path=project_store.preserve_input("restored-mv.srt",timeline.as_srt(diff["new"]).encode("utf-8"),"inputs/subtitles")
+            timeline.apply(c,pid,diff["new"],path or "",diff["revision"],diff["mapping"])
+            return {"count":len(diff["mapping"]),"ids":diff["mapping"]}
+        elif op=="undo":
+            timeline.undo(c,pid,body.get("revision"))
+        elif op=="prompt":
+            r=s.record(c,pid,body["cut"])
+            f=json.loads(r["fields"])
+            if f.get("video_prompt","")!=body.get("original",""):
+                raise ValueError("本文が更新済み / Reopen the editor")
+            for key in ("video_profile", "video_controls"):
+                if key in body and f.get(key, "") != body.get("original_" + key, ""):
+                    raise ValueError("動画の指示が更新済み / Reopen the video editor")
+            previous = {key: f.get(key, "") for key in ("video_prompt", "video_profile", "video_controls")}
+            f["video_prompt"]=str(body["text"]).strip()
+            for key in ("video_profile", "video_controls"):
+                if key in body:
+                    f[key] = str(body[key]).strip()
+            if any(f.get(key, "") != value for key, value in previous.items()):
+                f["video_source_image"]=""
+            if body.get("verify"):
+                still=c.execute("SELECT job,snapshot FROM takes WHERE pid=? AND cut=? AND job=? AND image IS NOT NULL",(pid,r["id"],r["chosen"])).fetchone()
+                if not still:
+                    raise ValueError("採用画像を選択 / Choose a still to verify")
+                f["video_source_image"]=f"stills/{r['id']}_{still['job'][:12]}.png"
+            c.execute("UPDATE cuts SET fields=? WHERE pid=? AND id=?",(s.dump(f),pid,r["id"]))
+        elif op=="render":
+            result=motion.enqueue(c,pid,body,s.DATA,resolved_models=resolved_models)
+            s.EVENT.set()
+            return result
+        elif op=="pick":
+            motion.pick(c,pid,body)
+        elif op=="choose-latest":
+            return motion.choose_latest(c,pid,body.get("mode"),s.DATA,body.get("ids"))
+        elif op=="clip":
+            row=c.execute("SELECT snap,detail FROM clips WHERE pid=? AND job=?",(pid,body["job"])).fetchone()
+            if not row:
+                raise ValueError("Unknown clip")
+            return {**json.loads(row[0]),"detail":row[1]}
+        else:
+            raise ValueError("Unknown motion command")
+    return {}
+
+
+def worker(s):
+    while True:
+        manager=project_store.MANAGER
+        worked=False
+        if manager:
+            with manager.guard:
+                ids=["",*[ctx.id for ctx in manager.opened.values() if not ctx.readonly and not ctx.frozen]]
+            for pid in ids:
+                try:
+                    with manager.use(pid,True): worked=work_one(s) or worked
+                except ValueError:
+                    continue  # Closed between the snapshot and acquiring its lease.
+        else:
+            worked=work_one(s)
+        if not worked:
+            s.EVENT.wait(1);s.EVENT.clear()
+
+
+def work_one(s):
+    with s.db() as c:
+        ctl=gpu.status(c)
+        entry=c.execute("""SELECT * FROM (
+          SELECT 'image' AS family,job,created,n FROM takes WHERE status='queued'
+          UNION ALL SELECT 'video',job,created,n FROM clips WHERE status='queued'
+          UNION ALL SELECT 'post',job,created,n FROM post_jobs WHERE status='queued'
+          ) ORDER BY created,n LIMIT 1""").fetchone()
+    if ctl.get("blocked") or (not entry and not ctl.get("pending")):
+        return False
+    table={"image":"takes","video":"clips","post":"post_jobs"}.get(entry["family"] if entry else "", "clips")
+    if entry:
+        with s.db() as c:
+            row=c.execute("SELECT * FROM "+table+" WHERE job=?",(entry["job"],)).fetchone()
+        snap=json.loads(row["snapshot"] if table=="takes" else row["snap"])
+        family,url=entry["family"],None if table=="post_jobs" else project_store.runtime_config(snap["config"], "video" if table=="clips" else snap["config"].get("profile",comfy.QWEN21))["url"]
+    else:
+        family,url=None,None
+    try:
+        handoff=gpu.handoff(s.db,family,url,model_key=video_models.config_version(snap["config"]) if family=="video" else None)
+    except gpu.Busy as e:
+        with s.db() as c:
+            gpu.update(c,message=str(e))
+        return False
+    except Exception as e:
+        with s.db() as c:
+            gpu.update(c,blocked=True,message=str(e)[:2200])
+        return False
+    if not entry:
+        return False
+    job=row["job"]
+    with s.db() as c:
+        extra=",started_at=CAST(strftime('%s','now') AS INTEGER)" if table=="takes" else ""
+        if not c.execute("UPDATE "+table+" SET status='running',detail='prepare'"+extra+" WHERE job=? AND status='queued'",(job,)).rowcount:
+            return False
+    with diagnostics.capture(s.DATA/"jobs",row,family,url,handoff):
+        try:
+            if table=="takes":
+                filename=s.render(row,url)
+                with s.db() as c:
+                    c.execute("UPDATE takes SET status='done',image=?,detail='' WHERE job=?",(filename,job))
+            elif table=="post_jobs":
+                postprocess.render(s,row)
+            else:
+                motion.render(s,row,url)
+            diagnostics.record("outcome","done")
+        except upscale_stream.Cancelled as e:
+            diagnostics.record("outcome","cancelled",str(e))
+            with s.db() as c:
+                c.execute("UPDATE "+table+" SET status='cancelled',detail=? WHERE job=?",(str(e),job))
+        except Exception as e:
+            diagnostics.record("outcome","failed",str(e))
+            with s.db() as c:
+                c.execute("UPDATE "+table+" SET status='failed',detail=? WHERE job=?",(str(e)[:3500],job))
+    return True
+
+
+def upload_video(s,h,query,length):
+    """Stream large browser uploads to a private input file without buffering RAM."""
+    from pathlib import Path
+    name=urllib.parse.parse_qs(query).get("name",[""])[0]
+    suffix=Path(name).suffix.lower()
+    if suffix not in (".mp4",".m4v",".mov",".mkv",".webm",".avi") or not 0<length<=20*1024**3:
+        raise ValueError("動画形式・サイズを確認してください（最大20GB） / Video upload limit: 20 GB")
+    folder=s.DATA/"video_inputs"/s.uid();folder.mkdir(parents=True)
+    # Preserve the basename for a meaningful output download name, never its directory.
+    filename=Path(name.replace("\\","/")).name
+    if not filename or any(ch in filename for ch in ':<>"|?*'):
+        filename="input"+suffix
+    target=folder/filename
+    try:
+        with target.open("xb") as stream:
+            remaining=length
+            while remaining:
+                data=h.rfile.read(min(1024*1024,remaining))
+                if not data:
+                    raise ValueError("アップロードが中断されました / Incomplete upload")
+                stream.write(data);remaining-=len(data)
+        media.video_info(target)
+    except Exception:
+        target.unlink(missing_ok=True);folder.rmdir();raise
+    ctx=project_store.current()
+    return {"path":ctx.paths.relative(target) if ctx and ctx.id else str(target),"name":filename}

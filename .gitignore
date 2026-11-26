@@ -1,0 +1,5 @@
+.venv/
+__pycache__/
+*.py[cod]
+_app_state/
+src/MV_Still_Studio/tools/realesrgan-ncnn-vulkan/

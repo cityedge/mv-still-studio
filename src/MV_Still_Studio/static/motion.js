@@ -1,0 +1,709 @@
+"use strict";
+const viewByCut = new Map();
+let boardView = "image";
+const tr = (ja,eng) => en ? eng : ja;
+const V = (name,body={}) => act("motion/"+name,body);
+const videoView = s => viewByCut.get(pid+"/"+s.id) || boardView;
+const videoSrc = id => mediaURL("/videos/"+id+".mp4");
+function modeName(mode) {
+  if(mode==="image") return tr("静止画","Still image");
+  if(mode==="rough") return tr("ラフ試写","Quick preview");
+  if(mode==="upscale") return tr("超解像","Upscale");
+  return mode==="draft"?tr("1パス生成","Pass 1"):tr("2パス完成","Pass 2 final");
+}
+function roughLabel() {
+  return modeName("rough")+" · "+state.video.roughSize.join("×");
+}
+
+function mediaPlayer(p,src,autoplay=true) {
+  const v=el("video","viewer");
+  v.controls=true;
+  v.autoplay=autoplay;v.loop=false;v.playsInline=true;
+  v.preload="metadata";
+  v.src=mediaURL(src);
+  p.append(v);
+  if(autoplay&&v.play) v.play().catch(()=>{});
+  return v;
+}
+function localFile(p,label,accept,onFile) {
+  const input=el("input");
+  input.type="file"; input.accept=accept; input.hidden=true;
+  input.onchange=()=>perform(async()=>{
+    const file=input.files[0];
+    if(file) await onFile(file);
+    input.value="";
+  });
+  p.append(input,btn(label,()=>input.click()));
+}
+async function binary(name,file,project=pid) {
+  const q=new URLSearchParams({pid:project,name:file.name});
+  const r=await fetch("/api/motion/"+name+"?"+q,{method:"POST",headers:{"X-Still-Studio":"1"},body:file});
+  const j=await r.json(); if(!r.ok) throw Error(j.error);
+  return j;
+}
+function changeView(mode) {
+  boardView=mode; viewByCut.clear(); draw();
+}
+function videoHeader() {
+  const tools=$("vtools");
+  const v=state.video;
+  if(!v) return;
+  tools.replaceChildren();
+  if(pid && state.cuts.length) {
+    tools.append(btn(tr("静止画","Stills"),()=>changeView("image"),boardView==="image"?"on":""),
+      btn(tr("動画","Video"),()=>changeView("video"),boardView==="video"?"on":""));
+  }
+  const gpuInfo=$("gpuInfo");
+  gpuInfo.textContent=v.gpu.message||"";
+  gpuInfo.classList.toggle("warn",!!v.gpu.blocked);
+  if(v.gpu.blocked) gpuInfo.append(btn(tr("解放を再試行","Retry release"),async()=>{await V("resume"); await refresh(true);}));
+}
+function memoryDialog() {
+  const g=state.video.gpu;
+  const p=openDlg(tr("GPUメモリを解放","Release GPU memory"));
+  p.append(el("p","info",tr("生成の切り替え時は自動で解放します。手動で解放する接続先を選んでください。実行中のジョブは完了を待ちます。","A switch releases the previous engine automatically. Select a server for manual release after the active job finishes.")));
+  if(g.blocked && g.releasing) {
+    p.append(btn(tr("停止済みの接続先として待機を解除","Mark server stopped and continue"),async()=>{
+      if(!confirm(g.releasing+"\n"+tr("このComfyUIプロセスを終了済みですか？","Has this ComfyUI process already exited?"))) return;
+      await V("server-stopped",{url:g.releasing});closeDlg();await refresh(true);
+    }));
+  }
+  const defaultURL=state.endpoints?.default || state.video.cfg.url;
+  const urls=[...new Set([defaultURL,...Object.values(state.endpoints?.overrides || {}),state.video.cfg.url,
+    ...Object.values(state.configs).map(x=>x.url),g.server].filter(Boolean))];
+  const picks=urls.map(url=>{
+    const l=el("label","checkline"),i=el("input");
+    i.type="checkbox"; i.checked=url===(g.server||defaultURL);
+    const roles=[];
+    if(url===defaultURL) roles.push(tr("既定", "default"));
+    if(url===g.server) roles.push(tr("直前に使用", "last used"));
+    l.append(i,document.createTextNode(" "+url+(roles.length?" ("+roles.join(" / ")+")":"")));
+    p.append(l); return [url,i];
+  });
+  actions(p,btn(tr("解放する","Release"),async()=>{
+    await V("release",{urls:picks.filter(x=>x[1].checked).map(x=>x[0])}); closeDlg(); await refresh(true);
+  },"primary"));
+}
+function videoSettings(section="all", editingModel=null) {
+  const v=state.video,c=v.cfg;
+  const p=openDlg(section==="assets"?tr("原曲・SRT・画像セット","Song, SRT & image bundle"):section==="model"?tr("動画生成設定","Video generation settings"):tr("素材・動画設定","Assets & video settings"));
+  if(section!=="model") {
+  localFile(p,tr("完成画像セットZIPを開く","Open cut bundle ZIP"),".zip",async f=>{
+    const result=await binary("bundle",f,pid);
+    await switchTo(result.pid); closeDlg();
+  });
+  if(!pid) return;
+  p.append(el("h3","",tr("原曲とタイムライン","Song and timeline")));
+  p.append(el("p","info",tr("工程6の読み込み順：cuts.csv → 同じセットのMV用SRT → 原曲・参照画像。曲の初期SRTは映像の区切りに使いません。",
+    "Step 6 setup: cuts.csv → the MV SRT from the same set → audio and references. Do not use the original lyric SRT for scene timing.")));
+  p.append(el("p","info",v.audio||tr("原曲を登録してください","Add an audio master")));
+  localFile(p,tr("原曲を選ぶ","Choose audio"),".mp3,.wav,.m4a,.flac,.ogg,.aac",async f=>{
+    await binary("audio",f); await refresh(true); videoSettings(section);
+  });
+  const path=field(p,tr("MV用SRTパス（プロジェクト内は相対パス）","MV SRT path (relative inside project)"),v.srtPath);
+  p.append(el("p","info",v.revision?tr("読込版 ","Revision ")+v.revision.slice(0,8):tr("MV用SRTを登録してください","Add your MV SRT")));
+  actions(p,btn(tr("SRT更新","Reload SRT"),()=>readSrt({path:path.value.trim()},false)),
+    btn(tr("対応を確認","Review mapping"),()=>readSrt({path:path.value.trim()},true)));
+  localFile(p,tr("MV用SRTファイルを選ぶ","Choose MV SRT file"),".srt",async f=>readSrt({raw:await f.text(),path:""},false));
+  p.append(el("h3","",tr("区切り・シーン対応の復旧","Recover scene timing and mapping")));
+  p.append(el("p","info",tr("間違ったSRTを適用したときは直前へ戻すか、工程6の全曲cuts.csvから復元します。通常のCSV読み込みでは、適用済みのSRT区切りは戻りません。",
+    "Undo an incorrect SRT, or restore from the complete step-6 cuts.csv. Normal CSV import does not restore timing after an SRT has been applied.")));
+  if(v.undo) p.append(btn(tr("区切り・対応を1つ前に戻す","Undo last timing/mapping change"),async()=>{await V("undo",{revision:v.revision});await refresh(true);videoSettings(section);}));
+  timelineRecoveryControl(p);
+  sceneAudioControls(p);
+  }
+  if(section==="assets"||!pid) return;
+  p.append(el("h3","","LTX 2.3 / 2.5 · I2V"));
+  const defaultModel=field(p,tr("プロジェクトの既定モデル","Project default model"),"","select");
+  for(const v of ["2.5","2.3"])defaultModel.append(option(v,"LTX "+v));
+  defaultModel.value=c.default_model||"2.3";
+  p.append(el("p","info",tr("各シーンでモデルを上書きできます。変更は新しい生成に適用され、過去の動画や採用は保持します。",
+    "Each scene can override the model. Changes apply to new generations; existing videos and choices are kept.")));
+  const url=endpointField(p,"video",tr("動画用ComfyUI","Video ComfyUI URL"),c.url);
+  const label=el("label","field",tr("本番サイズ","Final resolution")),sel=el("select");
+  const presets=["576x320","896x512","1024x576","768x384","512x384","512x512","640x640","704x704","320x576","512x896","576x1024"];
+  presets.forEach(x=>sel.append(option(x,x.replace("x"," × "))));
+  sel.append(option("custom",tr("カスタム","Custom")));label.append(sel);p.append(label);
+  const w=field(p,tr("幅","Width"),c.width),h=field(p,tr("高さ","Height"),c.height);
+  const effective=el("p","info"); p.append(effective);
+  function show() {
+    const ew=Math.floor(Number(w.value)/64)*64,eh=Math.floor(Number(h.value)/64)*64;
+    effective.textContent=tr("1パス生成 ","Pass 1 ")+ew/2+" × "+eh/2+tr("　／　本番 ","   /   Final ")+ew+" × "+eh;
+  }
+  sel.value=presets.includes(c.width+"x"+c.height)?c.width+"x"+c.height:"custom";
+  sel.onchange=()=>{if(sel.value!=="custom") [w.value,h.value]=sel.value.split("x"); show();};
+  w.oninput=h.oninput=()=>{sel.value="custom";show();};show();
+  const fps=field(p,"FPS",c.fps),pre=field(p,tr("前の余裕（フレーム）","Pre-roll frames"),String(c.pre_frames)),
+    tail=field(p,tr("後の余裕（フレーム）","Tail frames"),String(c.tail_loss_frames));
+  p.append(el("p","info",tr("1パス生成は縦横半分の動画と中間データを保存します。気に入った候補を「仕上げ（第2パス）」でフル解像度にできます。",
+    "Pass 1 saves a half-width, half-height video and a checkpoint. Use Finish (pass 2) on a candidate to complete it at full resolution.")));
+  const editing=field(p,tr("設定ワークフローを編集するモデル","Model to configure with a workflow"),"","select");
+  for(const v of ["2.5","2.3"])editing.append(option(v,"LTX "+v));
+  editing.value=editingModel||c.default_model||"2.3";
+  const workflow=el("div");p.append(workflow);
+  const showWorkflow=()=>{
+    workflow.replaceChildren();
+    const bundle=c.models?.[editing.value]||c;
+    workflowControls(workflow,editing.value==="2.5"?"ltx25":"ltx23",url,{...c,...bundle,workflow_settings:bundle.workflow_settings},()=>videoSettings(section,editing.value));
+  };
+  editing.onchange=showWorkflow;showWorkflow();
+  actions(p,btn(t("save"),async()=>{
+    await V("settings",{url:url.value,width:w.value,height:h.value,fps:fps.value,pre_frames:pre.value,
+       tail_loss_frames:tail.value,default_model:defaultModel.value});
+    closeDlg(); await refresh(true);
+  },"primary"));
+}
+async function readSrt(input,force) {
+  const diff=await V("srt",input);
+  const apply=async mapping=>{
+    await V("srt",{apply:true,raw:diff.raw,path:diff.path,revision:diff.revision,mapping});
+    await refresh(true);closeDlg();toast(tr("タイムラインを更新しました","Timeline updated"));
+  };
+  if(!force&&!diff.structural) return apply(diff.mapping);
+  const p=openDlg(tr("字幕とシーンの対応","Map cues to scenes"));
+  const fmt=x=>"#"+x.num+" · "+sceneTiming(x.start,x.end)+" · "+x.text;
+  p.append(el("p","info",diff.structural?tr("区切りまたは歌詞が現在のカット表と異なります。工程6のMV用SRTか確認してください。字幕番号だけでは対応を決めません。",
+    "Timing or lyrics differ from the current cut table. Check that this is the step-6 MV SRT. Cue numbers alone do not identify scenes."):
+    tr("MV用SRTの各区間と、プロンプトを持つシーンの対応を確認します。","Review how MV SRT intervals map to scenes and their prompts.")));
+  p.append(el("p","info",tr("右側でプロンプト・候補を引き継ぐシーンを選びます。空欄は新規シーンです。非表示の旧シーンも選べます。",
+    "Choose the scene whose prompts and takes should be retained, or create a new scene. Archived scenes are also available.")));
+  const first=field(p,tr("旧番号の開始","First old cue number"),"1"), delta=field(p,tr("この番号以降を移動（例 +1）","Shift these old cues by (e.g. +1)"),"1");
+  const fields=[];
+  const table=el("div","maptable");
+  diff.new.forEach((cue,i)=>{
+    const row=el("div","maprow"),choice=el("select");
+    choice.append(option("",tr("新規シーン","New scene")));
+    diff.old.forEach(old=>choice.append(option(old.id,old.id+(old.archived?tr("（非表示）"," (archived)"):"")+" · "+fmt(old)+(old.shot?" · "+old.shot:""))));
+    choice.value=diff.mapping[i]; fields.push(choice);
+    row.append(el("span","",fmt(cue)),choice);table.append(row);
+  });
+  actions(p,btn(tr("範囲に適用","Apply range"),()=>{
+    const start=Number(first.value),d=Number(delta.value);
+    if(!Number.isInteger(start)||!Number.isInteger(d)) throw Error("Invalid range");
+    const map=new Map(diff.old.filter(x=>!x.archived).map(x=>[x.num>=start?x.num+d:x.num,x.id]));
+    diff.new.forEach((x,i)=>fields[i].value=map.get(x.num)||"");
+    summary();
+  }));
+  p.append(table);
+  const warning=el("p","info"),confirm=el("input"),check=el("label","checkline");confirm.type="checkbox";
+  check.append(confirm,document.createTextNode(tr(" MV用SRTとシーンの対応を確認しました"," I checked the MV SRT and scene mapping")));
+  const submit=btn(tr("対応を確定","Apply mapping"),()=>apply(fields.map(x=>x.value)),"primary");submit.disabled=true;
+  confirm.onchange=()=>submit.disabled=!confirm.checked;
+  const summary=()=>{
+    const ids=fields.map(x=>x.value),removed=diff.old.filter(x=>!x.archived&&!ids.includes(x.id));
+    warning.textContent=tr("新規 ","New: ")+ids.filter(x=>!x).length+tr("件 ／ 非表示になる旧シーン "," / Existing scenes to archive: ")+removed.length+tr("件（候補は保持）"," (takes retained)");
+    confirm.checked=false;submit.disabled=true;
+  };
+  table.addEventListener("change",summary);summary();
+  p.append(warning,check);
+  actions(p,btn(tr("キャンセル","Cancel"),closeDlg),submit);
+}
+
+function timelineRecoveryControl(p) {
+  localFile(p,tr("cuts.csvから区切り・対応を復元…","Restore timing/mapping from cuts.csv…"),".csv,.json",async f=>{
+    const raw=await f.text(),diff=await V("timeline-restore",{raw,filename:f.name});
+    const d=openDlg(tr("カット表から復元","Restore from cut table"));
+    d.append(el("p","info",tr("全 ","Restore ")+diff.new.length+tr("シーンの順序・時刻・歌詞・表示状態をcut_idで復元します。プロンプト、生成済み候補、採用状態は保持します。",
+      " scenes by cut_id: order, timing, lyrics and visibility. Prompts, generated takes and choices are retained.")));
+    d.append(el("p","info",tr("再表示 ","Reactivate: ")+diff.reactivated.length+tr("件 ／ 非表示 "," / Archive: ")+diff.removed.length+tr("件。復元後も1つ前へ戻せます。",". This recovery can also be undone.")));
+    const table=el("div","maptable");
+    diff.new.forEach((cue,i)=>{
+      const old=diff.old.find(x=>x.id===diff.mapping[i]),row=el("div","maprow");
+      row.append(el("span","",diff.mapping[i]+" · "+sceneTiming(cue.start,cue.end)+" · "+cue.text),el("span","",old?.shot||""));table.append(row);
+    });d.append(table);
+    actions(d,btn(tr("キャンセル","Cancel"),closeDlg),btn(tr("このカット表で復元","Restore this cut table"),async()=>{
+      const result=await V("timeline-restore",{raw,filename:f.name,apply:true,revision:diff.revision});
+      marked=new Set(result.ids);await refresh(true);closeDlg();toast(tr("区切りとシーン対応を復元しました","Scene timing and mapping restored"));
+    },"primary"));
+  });
+}
+function videoPrompt(s) {
+  const p=openDlg(s.id+" · "+tr("動画プロンプト","Video prompt"));
+  const f=field(p,tr("生成に送る文","Prompt sent to the model"),s.f.video_prompt||"","textarea");
+  const profile=field(p,tr("動画の生成先","Video profile"),s.f.video_profile||"");
+  p.append(el("p","info",tr("ローカル生成はLTX 2.3／2.5専用です。両方とも ltx2-i2v（空欄も可）を使い、モデルはプロジェクト設定またはシーンカードで選びます。外部向けの文も保存できます。",
+    "Local rendering uses LTX 2.3 / 2.5 only. Both use ltx2-i2v (blank also works); choose the model in project settings or the scene card. External prompts can still be stored.")));
+  const controls=field(p,tr("追加指示","Video controls"),s.f.video_controls||"","textarea");
+  p.append(el("p","info",tr("追加指示は自動適用されません。ローカル生成する場合は、必要事項を上の文や素材・動画設定へ反映してから、この欄を空にしてください。",
+    "Video controls are not applied automatically. For local rendering, transfer the required instructions to the prompt or Assets & video settings, then clear this field.")));
+  p.append(el("p","info",s.f.video_direction_ja||s.f.shot_ja||""),el("p","info",s.reviewed?tr("採用画像で確認済み","Verified for chosen still"):tr("仮プロンプト・画像未確認","Provisional · chosen still unverified")));
+  const verify=el("input"),l=el("label","checkline");
+  verify.type="checkbox";verify.disabled=!s.chosen;
+  l.append(verify,document.createTextNode(tr(" 現在の採用画像で確認済みにする"," Mark verified against the chosen still")));
+  p.append(l);
+  actions(p,btn(t("save"),async()=>{await V("prompt",{cut:s.id,text:f.value,original:s.f.video_prompt||"",verify:verify.checked,
+    video_profile:profile.value,video_controls:controls.value,
+    original_video_profile:s.f.video_profile||"",original_video_controls:s.f.video_controls||""});closeDlg();await refresh(true);},"primary"));
+}
+function generationName(mode) {
+  return mode==="final"?tr("完成まで生成（2パス）","Generate final (2 passes)"):modeName(mode);
+}
+async function queueVideos(mode,entries,review=false) {
+  const owner=pid,plan=await V("render-plan",{mode,entries});
+  const start=async()=>{
+    if(pid!==owner)throw Error(tr("プロジェクトが変わりました。開き直してください","Project changed; reopen this action"));
+    const result=await V("render",{mode,entries,plan_token:plan.token,acknowledge_unadopted:plan.warnings.length>0,
+      acknowledge_model:plan.entries.some(x=>x.model_changed)});
+    changeView("video");
+    await refresh(true);toast(result.count+tr("シーンを予約"," scenes queued"));
+  };
+  if(!review&&!plan.warnings.length&&!plan.entries.some(x=>x.padding_changed||x.model_changed||x.reference_changed))return start();
+  const p=openDlg(generationName(mode));
+  p.append(el("p","info",tr("採用した動画を次の生成の出発点にします。1パスからの仕上げは、その候補のモデル・プロンプト・設定を引き継ぎます。ラフからは元のモデル・画像・Seedを使い、プロンプトとモデル設定は現在の値を使います。",
+    "Adopted clips guide the next generation. Finishing pass 1 preserves its model, prompt and settings. A rough retains its model, still and seed, using the current prompt and settings for that model.")));
+  const list=el("div","generation-plan");
+  for(const item of plan.entries) {
+    const route=item.route==="draft"?tr("この1パスの続き → 第2パスのみ","Continue this pass 1 → pass 2 only")
+      :item.route==="rough"?tr("ラフの画像・Seed → ","Rough still & seed → ")+(mode==="final"?tr("1パス＋第2パス","pass 1 + pass 2"):modeName(mode))
+      :tr("開始画像・","Starting still · ")+(item.seed==null?tr("新しいSeed","new seed"):tr("指定Seed","specified seed"))+" → "+(mode==="final"?tr("1パス＋第2パス","pass 1 + pass 2"):modeName(mode));
+    list.append(el("p","",item.id+" · LTX "+(item.model||"2.3")+" · "+route));
+    if(item.reference?.enabled)list.append(el("p","info",tr("人物参照MSR：","Character reference MSR: ")+item.reference.name));
+    if(item.reference_changed)list.append(el("p","warn",tr("人物参照は元の1パスの設定・画像を引き継ぎます。現在の設定を使うには1パスから作り直してください。",
+      "Character reference keeps the original pass-1 settings and image. Start a new pass 1 to use the current reference.")));
+    if(item.model_changed){
+      list.append(el("p","warn",tr("シーンの指定はLTX ","Scene requests LTX ")+item.requested_model+tr("ですが、元の候補を続けるためLTX ","; continuing this candidate uses LTX ")+item.model+tr("を使用します。",".")));
+      list.append(btn(item.id+tr("を指定モデルで最初から生成"," · Start fresh with the requested model"),()=>{
+        if(pid!==owner)throw Error(tr("プロジェクトが変わりました","Project changed"));
+        return queueVideos(mode,entries.map(x=>x.id===item.id?{id:x.id,restart:true}:x),true);
+      }));
+    }
+    if(item.padding)list.append(el("p",item.padding_changed?"warn":"info",
+      paddingText(item.padding,item.fps)+(item.route==='draft'?tr(" · 元の1パスの設定を使用"," · Uses the original pass-1 settings"):"")));
+    if(item.padding_changed)list.append(el("p","warn",tr("現在のシーン設定とは異なります。変更した追加フレームを使うには、1パスから生成し直してください。",
+      "These differ from the current scene settings. Generate a new pass 1 to use the changed extra frames.")));
+  }
+  p.append(list);
+  const run=btn(generationName(mode)+" × "+entries.length,async()=>{await start();closeDlg();},"primary");
+  if(plan.warnings.length) {
+    p.append(el("p","warn",plan.warnings.join(", ")+tr("：完成した1パス候補がありますが、採用されていません。今回の生成では使わず、1パス目から作り直します。候補を引き継ぐ場合は、キャンセルして採用してください。",
+      ": completed pass-1 candidates exist but are not adopted. This run will start again from pass 1. To continue an existing candidate, cancel and adopt it first.")));
+    const check=el("input");check.type="checkbox";check.id="confirmUnadoptedDraft";run.disabled=true;
+    check.onchange=()=>run.disabled=!check.checked;
+    const label=el("label","checkline");label.append(check,el("span","",tr("既存の1パス候補を使わず生成する","Generate without using the existing pass-1 candidates")));p.append(label);
+  }
+  actions(p,btn(tr("キャンセル","Cancel"),closeDlg),run);
+}
+function videoBatch(mode,all=false) {
+  if(mode==="upscale") {
+    const scenes=state.cuts.filter(s=>s.upscale_source&&(all
+      ?!s.upscales?.some(x=>x.source===s.upscale_source.job&&!x.stale&&["queued","running","done"].includes(x.status))
+      :marked.has(s.id)));
+    if(!scenes.length)throw Error(tr("超解像できる2パス完成動画がありません","No completed pass-2 clips to upscale"));
+    return upscaleDialog(scenes.map(s=>({id:s.id,source:s.upscale_source.job})));
+  }
+  const entries=state.cuts.filter(s=>{
+    if(!all) return marked.has(s.id);
+    const finish=mode==="final",resume=finish&&s.draft;
+    const rough=mode!=="rough"&&s.clips.find(x=>x.job===s.rough&&x.status==="done");
+    const still=rough?.source||s.chosen;
+    const ready=resume?s.clips.some(x=>x.job===s.draft&&x.cached&&!x.stale):still&&s.f.video_prompt;
+    return ready&&!s.clips.some(x=>x.mode===mode&&!x.stale&&!x.changed&&
+      ["queued","running","done"].includes(x.status)&&(resume?x.parent===s.draft:
+        x.source===still&&(rough?x.source_rough===rough.job:!x.source_rough)));
+  }).map(s=>({id:s.id}));
+  if(!entries.length) throw Error(tr("対象シーンがありません","No matching scenes"));
+  return queueVideos(mode,entries,true);
+}
+function lastFrameButton(scene, source) {
+  const window=scene.frame_window, owner=pid;
+  const label=window?.next
+    ?tr("最終フレーム → "+window.next+" の画像候補","Last frame → "+window.next+" stills")
+    :tr("最終フレームをPNG保存","Save last frame as PNG");
+  const button=btn(label,async()=>{
+    const panel=openDlg(label),progress=el("p","info",tr("上映区間の最終フレームを抽出中…","Extracting the final frame of the scene…"));
+    panel.append(progress);
+    let result;
+    try {
+      result=await act("projects/last-frame",{pid:owner,cut:scene.id,job:source.job,
+        kind:source.mode==="upscale"?"upscale":"video",window,fit:source.external?.fit||"hold"});
+      if(pid!==owner)return;
+      await refresh(true);
+    } catch(error) {
+      if(pid===owner&&progress.isConnected){progress.remove();throw error;}
+      return;
+    }
+    if(pid!==owner||!$("dialog").open||!progress.isConnected)return;
+    const next=state.cuts.find(s=>s.id===result.next);
+    const take=next?.takes.find(t=>t.job===result.job);
+    if(take) {
+      await inspect(next,take);
+      toast(next.id+tr(" の取り込み候補に保存しました"," · saved as an imported still"));
+    } else savedFile(result.path);
+  });
+  button.disabled=!source?.job||!window||!!state.project?.readonly;
+  button.title=window?.next?tr("上映区間の末尾をPNGで保存し、次のシーンに未採用の候補として追加します","Save the final displayed frame as a PNG and add it to the next scene without adopting it")
+    :tr("作品フォルダーにPNGを保存します","Save a PNG in the project folder");
+  return button;
+}
+function videoRail(s,tools) {
+  const video=videoView(s)==="video";
+  tools.prepend(btn(video?tr("画像へ","Stills"):tr("動画へ","Video"),()=>{
+    viewByCut.set(pid+"/"+s.id,video?"image":"video");draw();
+  }));
+  if(video) {
+    tools.append(btn(tr("動画の文","Video prompt"),()=>videoPrompt(s)),
+      btn(tr("ラフ","Quick"),()=>queueVideos("rough",[{id:s.id}])),
+      btn(tr("1パス生成","Pass 1"),()=>queueVideos("draft",[{id:s.id}],true)),
+      btn(tr("完成まで生成","Generate final"),()=>queueVideos("final",[{id:s.id}],true)));
+    const padding=btn(tr("追加フレーム","Extra frames"),()=>scenePaddingDialog(s));padding.classList.add('padding-button');
+    padding.disabled=!!state.project?.readonly;tools.append(padding);
+    const model=btn("LTX "+(s.video_model?.effective||state.video.cfg.default_model||"2.3")+(s.video_model?.override?" *":""),()=>sceneModelDialog(s));
+    model.title=tr("シーンの動画モデル","Scene video model");model.disabled=!!state.project?.readonly;tools.append(model);
+    const reference=btn(tr("人物参照", "Character reference")+(s.video_reference?.enabled?" · MSR":""),()=>sceneReferenceDialog(s));
+    reference.classList.add('reference-button');tools.append(reference);
+    if(s.video_padding&&Object.values(s.video_padding.overrides).some(x=>x!==null)){
+      const hint=el('small','padding-override',paddingText(s.video_padding.effective));
+      hint.title=tr('シーン別の上書きを使用中','Using scene overrides');tools.append(hint);
+    }
+    if(s.upscale_source)tools.append(btn(tr("超解像","Upscale"),()=>upscaleDialog([{id:s.id,source:s.upscale_source.job}])));
+    tools.append(lastFrameButton(s,s.preview_source?.kind==="video"?s.preview_source:null));
+  }
+}
+function sceneModelDialog(s) {
+  const owner=pid,original=s.video_model?.override||"",cfg=state.video.cfg;
+  const p=openDlg(s.id+" · "+tr("動画モデル","Video model"));
+  const model=field(p,tr("このシーンのモデル","Model for this scene"),"","select");
+  model.append(option("",tr("プロジェクトの既定：LTX ","Project default: LTX ")+(cfg.default_model||"2.3")));
+  for(const v of ["2.5","2.3"])model.append(option(v,"LTX "+v));
+  model.value=original;
+  p.append(el("p","info",tr("新しい生成に適用します。既存の動画・採用・予約済み候補は変更しません。採用したラフや1パスを続ける場合は元のモデルを使い、モデルが異なるときは生成前に選択できます。",
+    "Applies to new generations. Existing videos, choices and queued jobs are kept. Continuing an adopted rough or pass 1 uses its original model; a model mismatch is shown before generation.")));
+  const save=btn(t("save"),async()=>{
+    if(pid!==owner)throw Error(tr("プロジェクトが変わりました","Project changed"));
+    await V("scene-model",{cut:s.id,model:model.value,original});closeDlg();await refresh(true);
+  },"primary");save.disabled=!!state.project?.readonly;
+  actions(p,btn(t("cancel"),closeDlg),save);
+}
+async function sceneReferenceDialog(s) {
+  const owner=pid,original=s.video_reference||{enabled:false,name:""},readonly=!!state.project?.readonly;
+  const model=s.video_model?.effective||state.video.cfg.default_model||"2.3";
+  const p=openDlg(s.id+" · "+tr("人物参照MSR", "Character reference MSR"));
+  p.append(el("p","info",tr("LTX 2.5の任意機能です。必要なシーンだけで使ってください。人物が似る一方、画質やカメラの動きが変わる場合があります。",
+    "Optional for LTX 2.5. Use on scenes that need it. Identity may improve while picture quality or camera motion can change.")));
+  const enabled=el("input");enabled.type="checkbox";enabled.id="msr-enabled";enabled.checked=original.enabled;enabled.disabled=true;
+  const label=el("label","checkline");label.append(enabled,el("span","",tr(" このシーンで人物参照を使う", " Use character reference for this scene")));p.append(label);
+  const reference=field(p,tr("参照画像1枚（pic1）","Reference image (pic1)"),"","select");reference.id="msr-reference";
+  const names=()=>{reference.replaceChildren(option("",tr("画像を選択","Select an image")));for(const n of state.refs)reference.append(option(n,n));};
+  names();if(original.name&&!state.refs.includes(original.name))reference.append(option(original.name,original.name+tr("（未登録）"," (missing)")));reference.value=original.name;
+  reference.disabled=readonly;
+  const preview=el("img","msr-reference-preview");preview.alt=tr("選択した人物参照","Selected character reference");
+  const show=()=>{preview.hidden=!reference.value||!state.refs.includes(reference.value);if(!preview.hidden)preview.src="/api/reference-image?pid="+encodeURIComponent(owner)+"&name="+encodeURIComponent(reference.value);};
+  reference.onchange=show;show();p.append(preview);
+  if(!readonly)localFile(p,tr("参照画像を登録","Upload reference image"),".png,.jpg,.jpeg,.webp",async file=>{
+    if(pid!==owner)throw Error(tr("プロジェクトが変わりました","Project changed"));
+    const response=await fetch("/api/ref?pid="+encodeURIComponent(owner)+"&name="+encodeURIComponent(file.name),
+      {method:"POST",headers:{"X-Still-Studio":"1"},body:file});
+    const result=await response.json();if(!response.ok)throw Error(result.error||response.statusText);
+    await refresh(true);if(!p.isConnected||pid!==owner)return;names();reference.value=file.name;show();
+  });
+  p.append(el("p","info",tr("動画プロンプトでは参照人物を pic1 として指示できます（例：The woman from pic1 sings naturally.）。プロンプトは自動変更しません。第2パスだけの再開は元の1パスの参照画像・設定を使います。",
+    "Refer to the person as pic1 in the video prompt, e.g. The woman from pic1 sings naturally. Prompts are not modified automatically. Resuming pass 2 retains the original pass-1 reference and settings.")));
+  const status=el("p","info"),links=el("p","info");p.append(status,links);
+  if(model!=="2.5")p.append(el("p","warn",tr("このシーンはLTX ","This scene uses LTX ")+model+tr("です。人物参照を有効にするにはLTX 2.5に変更してください。",". Switch to LTX 2.5 to enable character reference.")));
+  let available=false;
+  const sync=()=>{enabled.disabled=readonly||(!enabled.checked&&(!available||model!=="2.5"));};
+  enabled.onchange=sync;
+  const check=async()=>{
+    status.textContent=tr("導入状況を確認中…","Checking installation…");
+    const result=await V("msr-status",{pid:owner});if(!p.isConnected||pid!==owner)return;
+    available=!!result.available;sync();
+    status.className=available?"info":"warn";
+    status.textContent=available?tr("MSRノード・LoRAを確認しました。","MSR nodes and LoRA are available."):result.unreachable?tr("ComfyUIに接続できません。通常のプロジェクト閲覧はできます。","ComfyUI is unreachable. Project viewing remains available."):
+      tr("MSRは未導入です。有効なシーンの生成は開始されません。不足：","MSR is unavailable. Reference-enabled scenes cannot render. Missing: ")+result.missing.join(", ");
+    links.replaceChildren();for(const [text,url] of [["ComfyUI-LTX2.5-MSR",result.nodes_url],["MSR LoRA",result.models_url]]){const a=el("a","",text);a.href=url;a.target="_blank";a.rel="noopener";links.append(a,document.createTextNode(" · "));}
+    if(!available)links.append(document.createTextNode(tr("LoRAはComfyUIのmodels/lorasへ配置し、ノード導入後に再起動してください。","Place the LoRA in ComfyUI models/loras and restart after installing the nodes.")));
+  };
+  const save=btn(t("save"),async()=>{
+    if(pid!==owner)throw Error(tr("プロジェクトが変わりました","Project changed"));
+    if(enabled.checked&&!original.enabled&&(!available||model!=="2.5"))throw Error(tr("MSRの導入とモデルを確認してください","Check MSR installation and model"));
+    await V("scene-reference",{pid:owner,cut:s.id,original,reference:{enabled:enabled.checked,name:reference.value}});
+    closeDlg();await refresh(true);
+  },"primary");save.disabled=readonly;
+  actions(p,btn(tr("導入状況を再確認","Check installation again"),check),btn(t("cancel"),closeDlg),save);
+  await check();
+}
+function paddingText(values,fps=null) {
+  const value=n=>String(n)+(fps?" ("+(n/fps).toFixed(2)+"s)":"");
+  return tr("前 ","Pre ")+value(values.pre_frames)+tr("／後 "," / Tail ")+value(values.tail_loss_frames);
+}
+function scenePaddingDialog(s) {
+  const owner=pid,cfg=state.video.cfg;
+  const original=s.video_padding?.overrides||{pre_frames:null,tail_loss_frames:null};
+  const p=openDlg(s.id+" · "+tr("追加フレーム","Extra frames"));
+  p.append(el('p','info',tr('このシーンの新しい生成に使用します。全体設定・予約済み候補・既存の動画は変更しません。',
+    'Applies to new generations of this scene. Global settings, queued candidates and existing videos are preserved.')));
+  const inputs={};
+  for(const [key,label] of [['pre_frames',tr('前の追加フレーム','Pre-roll extra frames')],['tail_loss_frames',tr('後ろの追加フレーム','Tail extra frames')]]){
+    const group=el('div','padding-field'),heading=el('strong','',label),inherit=el('input');inherit.type='checkbox';inherit.id='inherit-'+key;inherit.checked=original[key]===null;
+    const line=el('label','checkrow');line.append(inherit,el('span','',tr(' 全体設定を使う',' Use global settings')));
+    const input=field(group,tr('フレーム数','Frames'),String(original[key]??cfg[key]));input.id='padding-'+key;input.type='number';input.min=0;input.max=250;input.step=1;input.required=true;
+    const hint=el('p','info');
+    const update=()=>{input.disabled=inherit.checked;if(inherit.checked)input.value=cfg[key];hint.textContent=input.value+tr('フレーム = ',' frames = ')+(Number(input.value)/cfg.fps).toFixed(2)+tr('秒',' s')+' ('+cfg.fps+' fps) · '+tr('全体：','Global: ')+cfg[key];};
+    inherit.onchange=update;input.oninput=update;update();group.prepend(heading,line);group.append(hint);p.append(group);inputs[key]={inherit,input};
+  }
+  const draft=s.clips.find(x=>x.job===s.draft&&x.status==='done');
+  if(draft?.padding)p.append(el('p','info',tr('採用1パスの生成時：','Adopted pass 1 was generated with: ')+paddingText(draft.padding,draft.fps)));
+  p.append(el('p','info',tr('第2パスだけの再開では、元の1パスの追加フレーム数を引き継ぎます。生成後は元のシーン尺に切り出します。追加分だけ生成の負荷が増えます。',
+    'Resuming pass 2 keeps the original pass-1 padding. Output is trimmed to the original scene duration. Extra frames increase rendering work.')));
+  const save=btn(t('save'),async()=>{
+    if(owner!==pid)throw Error(tr('プロジェクトが変わりました','Project changed'));
+    const padding={};for(const [key,{inherit,input}] of Object.entries(inputs)){
+      const value=Number(input.value);
+      if(!inherit.checked&&(!input.value.trim()||!Number.isInteger(value)||value<0||value>250))throw Error(tr('追加フレームは0〜250の整数を入力してください','Enter an integer from 0 to 250'));
+      padding[key]=inherit.checked?null:value;
+    }
+    await V('scene-padding',{pid:owner,cut:s.id,padding,original});closeDlg();await refresh(true);
+  },'primary');save.disabled=!!state.project?.readonly;
+  actions(p,btn(t('cancel'),closeDlg),save);
+}
+function draftButtons(s,tk) {
+  const rough=btn(modeName("rough"),()=>queueVideos("rough",[{id:s.id,still:tk.job}]),"draftbtn");
+  rough.title=roughLabel();
+  return [rough,btn(tr("この画像で1パス生成","Pass 1 from this still"),()=>queueVideos("draft",[{id:s.id,still:tk.job}]),"draftbtn")];
+}
+function clipDialog(s,x) {
+  const p=openDlg(s.id+" · "+(x.external?tr("取り込み動画","Imported video"):"LTX "+(x.model||"2.3")+" · "+modeName(x.mode)));
+  if(x.external) {
+    mediaPlayer(p,videoSrc(x.job));
+    p.append(el("p","info",x.external.path+" · "+x.external.duration.toFixed(2)+" s"));
+    const fit=fitSelector(p,x.external.fit);
+    const save=btn(t("save"),async()=>{
+      await act("projects/media-fit",{job:x.job,fit:fit.value});closeDlg();await refresh(true);
+    },"primary");
+    save.disabled=!!state.project?.readonly;
+    const frame=lastFrameButton(s,x);
+    fit.onchange=()=>{frame.disabled=fit.value!==x.external.fit||!s.frame_window||!!state.project?.readonly;};
+    actions(p,candidateDeleteButton("video",x),frame,save);return;
+  }
+  if(x.status==="done") {mediaPlayer(p,videoSrc(x.job));actions(p,lastFrameButton(s,x));}
+  if(x.padding)p.append(el('p','info',tr('生成時の追加フレーム：','Extra frames used: ')+paddingText(x.padding,x.fps)));
+  if(x.reference?.enabled)p.append(el('p','info',tr('生成時の人物参照MSR：','Character reference MSR used: ')+x.reference.name));
+  actions(p,btn(diagnosticName(),()=>diagnosticsDialog(x.job)),candidateDeleteButton("video",x));
+  const details=el("pre","recipe");p.append(details);
+  return V("clip",{job:x.job}).then(obj=>{details.textContent=JSON.stringify(obj,null,2);});
+}
+function latestClipCandidates(mode) {
+  if(mode==="upscale")return state.cuts.filter(s=>!s.upscaled&&s.upscales?.some(x=>x.status==="done"&&!x.stale));
+  return state.cuts.filter(s=>!s[mode]&&s.clips.some(x=>x.mode===mode&&x.status==="done"&&!x.stale));
+}
+function chooseLatestVideos(mode) {
+  const p=openDlg((mode==="final"?tr("完成動画（2パス・取り込み）","Final clips (pass 2 or imported)"):modeName(mode))+" · "+tr("最新の未採用を一括採用","Adopt latest where undecided"));
+  p.append(el("p","info",tr("選んだ種類が未採用のシーンだけに、最新の完成候補を採用します。採用済みの候補は保持します。生成中・失敗・音源や区間が変わった候補は対象外です。",
+    "Adopt the latest completed clip where the selected video type has no choice yet. Existing choices are kept. Pending, failed, and clips with outdated audio or timing are skipped.")));
+  const adopt=async ids=>{
+    const result=await V(mode==="upscale"?"post-latest":"choose-latest",{mode,...(ids?{ids}:{})});
+    await refresh(true);closeDlg();toast(result.count+tr("シーンで最新動画を採用しました"," scenes updated with their latest video"));
+  };
+  const all=btn("",()=>adopt(),"primary"),selected=btn("",()=>adopt(latestClipCandidates(mode).filter(s=>marked.has(s.id)).map(s=>s.id)));
+  const show=()=>{
+    const ready=latestClipCandidates(mode),count=ready.filter(s=>marked.has(s.id)).length;
+    all.textContent=tr("全シーンに適用","Apply to all scenes")+" ("+ready.length+")";
+    selected.textContent=tr("選択シーンに適用","Apply to selected scenes")+" ("+count+")";
+    all.disabled=!ready.length||!!state.project?.readonly;selected.disabled=!count||!!state.project?.readonly;
+  };
+  show();actions(p,selected,all);
+}
+function videoStrip(s,strip) {
+  const ordered=orderedVideos(s);
+  if(!ordered.length) strip.append(el("div","placeholder",tr("このシーンの試写候補はまだありません","No video candidates for this scene yet")));
+  ordered.forEach(x=>{
+    if(x.kind==="upscale") {upscaleCard(s,x,strip);return;}
+    const mode=modeName(x.mode);
+    const chosen=x.job===s[x.mode];
+    const box=el("div","tile vcard"+(chosen?" chosen":""));
+    if(x.status==="done") {
+      const b=btn("",()=>clipDialog(s,x),"thumb");
+      const v=el("video");v.src=videoSrc(x.job)+"#t=0.01";v.preload="metadata";v.muted=true;b.append(v);b.title=tr("再生","Play");box.append(b);
+      const choice=choiceButton(chosen,async()=>{await V("pick",{job:x.job,clear:chosen});await refresh();toast(t(chosen?"unchosen":"restored"));});
+      choice.title=x.mode==="final"?tr("完成MVに使う候補","Candidate for the final MV"):tr("この描写を次の生成へ引き継ぐ","Use this depiction for the next generation");box.append(choice);
+      if(x.mode==="final"&&!x.stale) box.append(btn(x.external?tr("この動画を超解像","Upscale this clip"):tr("この2パスを超解像","Upscale this pass 2"),()=>upscaleDialog([{id:s.id,source:x.job}])));
+      if(x.mode==="draft"&&x.cached&&!x.stale) box.append(btn(tr("この1パスを仕上げる","Finish this pass 1"),()=>queueVideos("final",[{id:s.id,draft:x.job}])));
+      if(x.mode==="rough") {
+        const normal=btn(tr("このラフから1パス生成","Pass 1 from this rough"),
+          ()=>queueVideos("draft",[{id:s.id,rough:x.job}]));
+        normal.title=tr("このラフのモデル・画像・Seedと、現在の動画プロンプト・モデル設定を使用","Uses this rough's model, still and seed with the current prompt and settings for that model");
+        box.append(normal);
+      }
+    } else box.append(btn(t(({running:"running",queued:"waiting",failed:"failed",cancelled:"cancelled"})[x.status]||x.status),()=>clipDialog(s,x),"pending"));
+    box.append(el("small","",x.external?tr("取り込み","Imported")+" · "+x.external.path.split("/").pop():"LTX "+(x.model||"2.3")+(x.reference?.enabled?" · MSR":"")+" · "+mode+" · …"+String(x.seed).slice(-5)));
+    const stats=[];
+    if(x.size) stats.push(x.size.join("×"));
+    if(x.steps) stats.push(x.steps+tr("ステップ"," steps"));
+    if(x.elapsed_ms!=null) stats.push(tr("生成 ","Render ")+(x.elapsed_ms/1000).toFixed(1)+tr("秒"," s"));
+    if(stats.length) box.append(el("small","",stats.join(" · ")));
+    if(x.stale) box.append(el("small","warn",tr("旧タイミング・音源","Old timing or audio")));
+    if(!x.external && s.chosen && x.source!==s.chosen) box.append(el("small","warn",tr("開始画像が別候補","Different starting still")));
+    if(x.changed) box.append(el("small","warn",tr("生成条件に変更あり","Settings or prompt changed")));
+    if(x.status==="done"&&x.mode==="draft"&&!x.cached) box.append(el("small","warn",tr("仕上げには1パスの再生成が必要","Re-run pass 1 to finish")));
+    if(x.status==="failed") box.append(el("small","warn",x.detail));
+    strip.append(compactCandidate(box,x.job));
+  });
+}
+function sceneAudioControls(p) {
+  const cues = state.cuts.filter(s => s.num != null);
+  const ready = Boolean(state.video.audio && state.video.revision && cues.length);
+  const revision = state.video.revision;
+  const projectId = pid;
+  const song = state.projects.find(item => item.id === pid).name;
+  const selection = [...marked];
+  async function save(ids) {
+    const body = {pid:projectId, revision};
+    if (ids) body.ids = ids;
+    const response = await fetch("/api/motion/scene-wavs", {
+      method:"POST", headers:{"Content-Type":"application/json", "X-Still-Studio":"1"},
+      body:JSON.stringify(body)
+    });
+    await downloadZip(response, "MV_scene_audio_" + song + ".zip");
+  }
+  p.append(el("h3","",tr("シーン別WAV（外部生成用）","Scene WAVs for external generation")));
+  const all = btn(tr("全シーンのWAVを保存","Download all scene WAVs"), () => save());
+  const selected = btn(tr("選択シーンのWAVを保存","Download selected scene WAVs") + " (" + selection.length + ")", () => save(selection));
+  all.disabled = !ready;
+  selected.disabled = !ready || !selection.length || selection.some(id => !cues.some(cue => cue.id === id));
+  p.append(el("p","info",ready
+    ? tr("保存済みの " + state.video.cfg.fps + " fps のカット境界で切り出し、ZIPにまとめます。",
+         "Cuts use the saved " + state.video.cfg.fps + " fps timeline. WAV files download in a ZIP.")
+    : tr("原曲とMV用SRTを登録してください。","Add the audio master and MV SRT.")));
+  actions(p, all, selected);
+}
+function exportsDialog() {
+  const p=openDlg(tr("動画・WAVを書き出す","Export video / WAV"));
+  sceneAudioControls(p);
+  p.append(el("h3","","MP4"));
+  const sourceLabel=el("label","field",tr("完成MVに使用する動画","Video source for final MV")),source=el("select");
+  source.setAttribute("aria-label",tr("使用する動画","Video source"));
+  source.append(option("original",tr("元の採用動画","Original adopted clips")),option("upscaled",tr("採用した超解像動画","Adopted upscaled clips")));
+  source.value=state.cuts.some(s=>s.upscaled)?"upscaled":"original";sourceLabel.append(source);p.append(sourceLabel);
+  const encodingLabel=el("label","field",tr("本番の結合方法","Final joining method")),encoding=el("select");
+  encoding.setAttribute("aria-label",tr("本番の結合方法","Final joining method"));
+  encoding.append(option("copy",tr("無劣化結合（形式不一致なら停止）","Lossless join (stop on incompatibility)")),
+    option("convert",tr("変換して結合（再圧縮あり）","Convert and join (re-encode)")));
+  encodingLabel.append(encoding);p.append(encodingLabel);
+  p.append(el("p","info",tr("無劣化結合は全曲の映像形式と各シーンの尺が揃う場合に使えます。「変換して結合」は全編を再圧縮します。超解像版は全シーンで採用が必要です。音声は原曲からAACへ1回変換します。",
+    "Lossless joining requires matching video formats and exact scene lengths throughout the MV. Conversion re-encodes the whole MV. Upscaled output requires an adopted upscale in every scene. The song is encoded once to AAC.")));
+  p.append(el("p","info",tr("プレビュー動画は超解像→完成（2パス・取り込み）→1パス→ラフの順で、各段階の採用動画、なければ最新の完成候補を使います。動画がなければ採用画像または最新画像、素材がなければ黒画面です。上の動画選択は完成MVだけに適用します。原曲は先頭から連続して再生します。",
+    "Preview video uses upscale → final (pass 2 or imported) → pass 1 → rough, preferring the adopted clip then the latest completed candidate at each stage. It falls back to the adopted or latest still, then black. The source selection above applies only to the final MV. One continuous song spans the timeline.")));
+  attachExportHistory(p);
+  const start=async()=>{await V("assemble",{mode:'final',upscaled:source.value==="upscaled",encoding:encoding.value});await refresh(true);};
+  const run=btn(tr("本番MP4を書き出す","Export final MP4"),start,"primary");
+  run.onclick=()=>perform(async()=>{run.disabled=true;try{await start();}finally{updateExportViews();}});
+  activeExportView.button=run;actions(p,run);updateExportViews();
+}
+const cleanupName=kind=>({
+  unadopted:tr("不採用を削除","Delete unadopted"),
+  "unadopted-stills":tr("不採用の静止画を削除","Delete unadopted stills"),
+  "finished-bases":tr("仕上げ前を削除","Delete finished bases"),
+  single:tr("この候補を削除","Delete this candidate")
+})[kind];
+const cleanupSize=bytes=>(bytes/2**20).toLocaleString(en?"en-US":"ja-JP",{maximumFractionDigits:1})+" MiB";
+function candidateDeleteButton(type,x) {
+  const button=btn(tr("この候補を削除…","Delete this candidate…"),()=>videoCleanupDialog("single",{type,job:x.job}),"danger");
+  button.disabled=!!state.project?.readonly||["queued","running"].includes(x.status);
+  if(["queued","running"].includes(x.status))button.title=tr("予約・生成中は削除できません","Cannot delete while queued or running");
+  return button;
+}
+async function videoCleanupDialog(kind,target=null) {
+  const owner=pid,p=openDlg(cleanupName(kind));
+  if(kind!=="single")p.append(el("p","info",tr("プロジェクト全体が対象です。チェックしたシーンに限定しません。非表示のシーンも含みます。",
+    "Applies to the whole project, including hidden scenes, regardless of scene checkboxes.")));
+  p.append(el("p","info",kind==="single"
+    ?tr("選んだ候補だけを削除します。採用中なら、この候補の採用も解除します。",
+      "Delete only this candidate. If adopted, its adoption is also cleared.")
+    :kind==="unadopted-stills"
+    ?tr("静止画が採用済みのシーンで、他の静止画候補を削除します。採用がないシーンの完成画像は残します。取り消し・失敗は採用に関係なく削除します。",
+      "Delete other still candidates where a still is adopted. Keep completed stills in undecided scenes. Cancelled and failed entries are deleted regardless of adoption.")
+    :kind==="unadopted"
+    ?tr("取り消し・失敗は採用の有無に関係なく削除します。完成動画は、ラフ・1パス・2パスそれぞれで採用がある場合だけ、それ以外を削除します。採用がない段階の完成動画は残します。",
+      "Cancelled and failed entries are deleted regardless of adoption. Completed clips are handled separately for rough, pass 1 and pass 2: other clips are deleted only where that stage has an adopted clip. Undecided completed clips are kept.")
+    :tr("完成した2パスの元になった1パスを削除します。元の1パスが採用済みでも削除し、その1パスの採用を解除します。",
+      "Delete pass-1 bases that have a completed pass-2 result. An adopted pass-1 base is also deleted and its adoption is cleared.")));
+  const loading=el("p","info",tr("削除対象を確認中…","Checking cleanup candidates…"));p.append(loading);
+  let plan;
+  try {
+    plan=await V("cleanup-plan",{kind,target,pid:owner});
+  } catch(error) {
+    if(owner!==pid||!$("dialog").open||!loading.isConnected)return;
+    loading.remove();
+    const message=error.message||String(error);
+    p.append(el("p","dlgerror",message.includes("Unknown video cleanup operation")
+      ?tr("起動中のStudioが更新前のため、この削除操作に対応していません。生成・書き出しが終わってからStudioを再起動し、ブラウザを再読み込みしてください。削除は行っていません。",
+        "The running Studio server predates this cleanup operation. After renders and exports finish, restart Studio and reload the browser. Nothing was deleted.")
+      :tr("削除対象を確認できませんでした。削除は行っていません。\n","Could not check cleanup candidates. Nothing was deleted.\n")+message));
+    actions(p,btn(t("cancel"),closeDlg),btn(tr("再試行","Retry"),()=>videoCleanupDialog(kind,target)));
+    return;
+  }
+  if(owner!==pid||!$("dialog").open||!loading.isConnected)return;
+  loading.remove();
+  const modes=kind==="unadopted-stills"?["image"]:kind==="single"?[...new Set(plan.entries.map(x=>x.mode))]:["rough","draft","final"];
+  for(const item of plan.entries)if(!modes.includes(item.mode))modes.push(item.mode);
+  const counts=modes.map(mode=>modeName(mode)+" "+plan.entries.filter(x=>x.mode===mode).length);
+  p.append(el("p","",counts.join(" · ")+" / "+cleanupSize(plan.bytes)));
+  const cancelled=plan.entries.filter(x=>x.status==="cancelled").length;
+  if(cancelled)p.append(el("p","info",tr("取り消し済み ","Cancelled entries: ")+cancelled));
+  if(plan.entries.some(x=>x.retained_inputs?.length))p.append(el("p","info",tr("単体超解像の入力素材として登録された元ファイルは残します。","Files registered as standalone-upscale inputs are retained.")));
+  const list=el("div","cleanup-list");
+  for(const item of plan.entries)list.append(el("p","",item.cut+" · "+modeName(item.mode)+" · …"+item.job.slice(-8)
+    +(item.adopted?tr("（採用中）"," (adopted)"):"")+(item.retry?tr("（ファイル削除を再試行）"," (retry file removal)"):"")));
+  p.append(list);
+  if(plan.protected?.length){
+    p.append(el("p","warn",tr("ラフ・1パスの続行に必要な開始画像は保持します。削除する場合は、先にそれを使うラフ・1パス候補を整理してください。",
+      "Starting stills required to continue rough/pass-1 clips are kept. Remove those dependent candidates first to delete these stills.")));
+    for(const item of plan.protected)p.append(el("p","info",item.cut+" · …"+item.job.slice(-8)+" → "+item.dependencies.map(x=>x.cut+" / "+modeName(x.mode)+" / …"+x.job.slice(-8)).join(", ")));
+  }
+  p.append(el("p","info",tr("対象の画像・動画ファイルと、この候補の再開用データを削除します。元に戻せません。生成条件・診断ログと、別候補として完成した動画・超解像は残します。",
+    "Delete the listed image/video files and their resume data permanently. Generation records, diagnostics and other completed video/upscale candidates are retained.")));
+  if(plan.blocked)p.append(el("p","warn",tr("生成・予約・書き出しが残っています。終了後に開き直してください。",
+    "Renders, queued jobs or exports are still active. Open this dialog again when they finish.")));
+  const run=btn(kind==="single"?tr("この候補を削除","Delete this candidate"):tr("全体から "+plan.count+" 件を削除","Delete "+plan.count+" entries project-wide"),async()=>{
+    run.disabled=true;
+    const result=await V("cleanup",{kind,target,token:plan.token,pid:owner});
+    await refresh(true);
+    if(owner!==pid)return;
+    const done=openDlg(cleanupName(kind));
+    done.append(el("p","",result.count+tr(" 件を整理 · 解放 "," entries removed · Freed ")+cleanupSize(result.freed_bytes)));
+    if(result.pending.length){
+      done.append(el("p","warn",tr("使用中などの理由で削除できなかったファイルがあります。再生を閉じてから再試行してください。",
+        "Some files could not be removed, for example because they are in use. Close playback and retry.")));
+      const errors=el("pre","recipe");errors.textContent=result.pending.map(x=>x.path+"\n"+x.error).join("\n\n");done.append(errors);
+      actions(done,btn(tr("再試行","Retry"),()=>videoCleanupDialog(kind,target)));
+    }
+    actions(done,btn(t("cancel"),closeDlg));
+  },"danger");
+  run.disabled=!plan.count||plan.blocked||!!state.project?.readonly;
+  actions(p,btn(t("cancel"),closeDlg),run);
+}
+let batchVideoMode="draft",batchVideoScope="selected";
+function videoBar() {
+  const bar=$("videoBatch");bar.replaceChildren();
+  if(boardView==="video") {
+    const mode=el("select"),scope=el("select");mode.setAttribute("aria-label",tr("動画の生成方法","Video generation method"));
+    scope.setAttribute("aria-label",tr("生成対象","Generation scope"));
+    for(const value of ["rough","draft","final","upscale"]) mode.append(option(value,generationName(value)));
+    scope.append(option("selected",tr("選択シーン","Selected scenes")),option("missing",tr("未生成・未仕上げ","Missing clips")));
+    mode.value=batchVideoMode;scope.value=batchVideoScope;
+    mode.onchange=()=>batchVideoMode=mode.value;scope.onchange=()=>batchVideoScope=scope.value;
+    bar.append(mode,scope,btn(tr("生成を予約","Queue generation"),()=>videoBatch(mode.value,scope.value==="missing"),"primary"));
+    const adoption=el("span","stage-adoption");
+    for(const [value,ja,eng] of [["rough","ラフ","Rough"],["draft","1パス","Pass 1"],["final","完成動画","final clips"],["upscale","超解像","Upscale"]]) {
+      const latest=btn(tr(ja+"を一括採用…","Adopt "+eng+"…"),()=>chooseLatestVideos(value));
+      latest.id="chooseLatestVideo-"+value;
+      latest.title=tr("この段階が未採用のシーンに、最新の完成候補を採用","Adopt latest completed candidates where this stage is undecided");
+      latest.disabled=!!state.project?.readonly||!latestClipCandidates(value).length;adoption.append(latest);
+    }
+    bar.append(adoption);
+    const cleanup=el("span","video-cleanup");
+    for(const kind of ["unadopted","finished-bases"]){
+      const button=btn(cleanupName(kind)+"…",()=>videoCleanupDialog(kind));
+      button.id="cleanup-"+kind;button.disabled=!!state.project?.readonly;
+      button.title=tr("プロジェクト全体の不要な動画を整理","Clean up unnecessary videos across the project");cleanup.append(button);
+    }
+    bar.append(cleanup);
+  } else {
+    const cleanup=btn(tr("不採用を削除…","Delete unadopted…"),()=>videoCleanupDialog("unadopted-stills"));
+    cleanup.id="cleanup-stills";cleanup.disabled=!!state.project?.readonly||!state.cuts.length;
+    cleanup.title=tr("プロジェクト全体の不採用静止画を整理","Clean up unadopted stills across the project");bar.append(cleanup);
+  }
+  for(const id of ["count","batch","allrun","chooseLatest"]) {
+    const n=$(id);(id==="count"?n.parentElement:n).hidden=boardView==="video";
+  }
+}

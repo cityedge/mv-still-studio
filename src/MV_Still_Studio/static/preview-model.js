@@ -1,0 +1,42 @@
+"use strict";
+// Board ordering remains independent of the preview's stage/adoption priority.
+function orderedStills(scene) {
+  const items=[...(scene.takes||[])].reverse();
+  if(scene.chosen) items.sort((a,b)=>Number(b.job===scene.chosen)-Number(a.job===scene.chosen));
+  return items;
+}
+function orderedVideos(scene) {
+  return [...(scene.upscales||[]).map(x=>({...x,kind:"upscale"})),...(scene.clips||[]).map(x=>({...x,kind:"video"}))];
+}
+function previewSource(scene) {
+  if(scene.preview_source)return scene.preview_source;
+  const still=orderedStills(scene).find(x=>x.image);
+  const image=still?"/img/"+still.image:"";
+  for(const mode of ["upscale","final","draft","rough"]) {
+    const items=(mode==="upscale"?scene.upscales||[]:(scene.clips||[]).filter(x=>x.mode===mode)).filter(x=>x.status==="done"&&!(x.stale&&(x.external||x.imported_source)));
+    const chosen=scene[mode==="upscale"?"upscaled":mode];
+    const video=items.find(x=>x.job===chosen)||items[0];
+    if(video)return {kind:"video",url:(mode==="upscale"?"/upscaled/":"/videos/")+video.job+".mp4",
+      job:video.job,mode,...(video.external?{external:video.external}:{}),stale:!!video.stale,fallback:image};
+  }
+  return {kind:image?"image":"empty",url:image,job:still?.job||""};
+}
+function previewPlan(cuts,fps=24) {
+  // Match Python round() in ltx.frame, including exact half-frame ties.
+  const frame=ms=>{const n=Math.trunc(ms)*Math.trunc(fps)/1000,k=Math.floor(n);return n-k===.5?k+(k%2):Math.round(n);};
+  const scenes=[],invalid=[];
+  for(const s of cuts) {
+    const a=Number(s.f.start_ms),b=Number(s.f.end_ms);
+    if(s.f.start_ms==null||s.f.end_ms==null||s.f.start_ms===""||s.f.end_ms===""||!Number.isFinite(a)||!Number.isFinite(b)||a<0||b<=a) {invalid.push(s.id);continue;}
+    const start=frame(a)/fps,end=frame(b)/fps;
+    if(end<=start) {invalid.push(s.id);continue;}
+    const still=orderedStills(s).find(x=>x.image);
+    scenes.push({id:s.id,num:s.num||Number(s.f.order)||scenes.length+1,start,end,label:s.f.lyric||s.f.section||s.f.shot_ja||s.id,
+      thumbnail:still?"/thumb/"+still.image:"",source:previewSource(s)});
+  }
+  scenes.sort((a,b)=>a.start-b.start);
+  for(let i=1;i<scenes.length;i++) if(scenes[i].start<scenes[i-1].end) invalid.push(scenes[i].id);
+  return {scenes,invalid};
+}
+function previewSceneAt(scenes,time) {return scenes.find(s=>s.start<=time&&time<s.end)||null;}
+if(typeof module!=="undefined") module.exports={orderedStills,orderedVideos,previewSource,previewPlan,previewSceneAt};

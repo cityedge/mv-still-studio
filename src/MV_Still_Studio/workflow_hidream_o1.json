@@ -1,0 +1,16 @@
+{
+  "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "hidream_o1_image_fp8_scaled.safetensors"}},
+  "4": {"class_type": "ModelNoiseScale", "inputs": {"model": ["1", 0], "noise_scale": 8.0}},
+  "17": {"class_type": "HiDreamO1PatchSeamSmoothing", "inputs": {"model": ["4", 0], "start_percent": 0.8, "end_percent": 1.0, "pattern": "single_shift", "passes": "ramp_2_4", "blend": "median", "strength": 1.0}},
+  "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": ""}},
+  "9": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": ""}},
+  "6": {"class_type": "EmptyHiDreamO1LatentImage", "inputs": {"width": 2560, "height": 1440, "batch_size": 1}},
+  "7": {"class_type": "KSampler", "inputs": {"model": ["17", 0], "positive": ["5", 0], "negative": ["9", 0], "latent_image": ["6", 0], "seed": 401, "steps": 40, "cfg": 5.0, "sampler_name": "dpmpp_2m_sde_gpu", "scheduler": "normal", "denoise": 1.0}},
+  "8": {"class_type": "VAEDecode", "inputs": {"samples": ["7", 0], "vae": ["1", 2]}},
+  "10": {"class_type": "LoadImage", "inputs": {"image": ""}},
+  "15": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": ""}},
+  "11": {"class_type": "HiDreamO1ReferenceImages", "inputs": {"positive": ["15", 0], "negative": ["9", 0], "images.image_1": ["8", 0], "images.image_2": ["10", 0]}},
+  "12": {"class_type": "KSampler", "inputs": {"model": ["17", 0], "positive": ["11", 0], "negative": ["11", 1], "latent_image": ["6", 0], "seed": 2026, "steps": 40, "cfg": 5.0, "sampler_name": "dpmpp_2m_sde_gpu", "scheduler": "normal", "denoise": 1.0}},
+  "13": {"class_type": "VAEDecode", "inputs": {"samples": ["12", 0], "vae": ["1", 2]}},
+  "14": {"class_type": "SaveImage", "inputs": {"images": ["8", 0], "filename_prefix": "MV_Still_Studio"}}
+}

@@ -1,0 +1,95 @@
+"""File-to-file super-resolution. No generation-model or ComfyUI dependency."""
+import hashlib
+import math
+import os
+import tempfile
+from fractions import Fraction
+from pathlib import Path
+
+import media
+import upscale_stream
+
+MODEL = "realesr-animevideov3"
+MODELS = {
+    MODEL: {"label_ja":"アニメ動画（軽量）", "label_en":"Anime video (fast)", "scales":[2,3,4], "tile":0},
+    "realesrgan-x4plus": {"label_ja":"実写・一般（高負荷）", "label_en":"Live action / general (slower)", "scales":[4], "tile":256},
+}
+DEFAULT_EXE = Path(__file__).parent / "tools/realesrgan-ncnn-vulkan/realesrgan-ncnn-vulkan.exe"
+OUTPUT_SIZES = {
+    "landscape": ((1920,1080), (1280,720)),
+    "portrait": ((1080,1920), (720,1280)),
+    "square": ((1440,1440), (960,960)),
+}
+SIZES = tuple(size for group in OUTPUT_SIZES.values() for size in group)
+CONTRACT = "mv-h264-bt709-v1"
+
+
+def digest(path):
+    value=hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda:stream.read(1024*1024),b""):
+            value.update(chunk)
+    return value.hexdigest()
+
+
+def executable(value="", model=MODEL):
+    if model not in MODELS:
+        raise ValueError("Unknown upscaling model")
+    path=Path(value) if value else DEFAULT_EXE
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("Install_RealESRGAN.cmd を実行するか実行ファイルを指定してください / "
+                         "Run Install_RealESRGAN.cmd or select the executable path")
+    for scale in MODELS[model]["scales"]:
+        for ext in ("param","bin"):
+            name=f"{model}-x{scale}" if model==MODEL else model
+            if not (path.parent/"models"/f"{name}.{ext}").is_file():
+                raise ValueError(f"{model} が不足しています。Install_RealESRGAN.cmd を再実行 / Missing model; run Install_RealESRGAN.cmd")
+    return path
+
+
+def parameters(source, size, fps=None, model=MODEL, *, input_info=None):
+    if model not in MODELS:
+        raise ValueError("Unknown upscaling model")
+    if tuple(size) not in SIZES:
+        raise ValueError("超解像の出力サイズを確認してください / Unsupported upscale size")
+    info=input_info if input_info is not None else media.video_info(source)
+    fps=info["fps"] if fps is None else fps
+    if not info["cfr"] or Fraction(info["fps"])!=Fraction(str(fps)) or not 1<=float(Fraction(str(fps)))<=60:
+        raise ValueError("元動画とタイムラインのFPSが異なるか可変FPSです / Source must have the timeline's constant FPS")
+    if info.get("sample_aspect_ratio") not in (None,"N/A","0:1","1:1"):
+        raise ValueError("正方画素の動画を使用してください / Square-pixel input required")
+    if info.get("color_transfer") in ("smpte2084","arib-std-b67"):
+        raise ValueError("HDRは未対応です。SDR動画を使用してください / HDR is not supported; use SDR video")
+    if any(abs(float(x.get("rotation",0)))>.01 for x in info.get("side_data_list",[])):
+        raise ValueError("回転メタデータを適用済みの動画を使用してください / Bake video rotation before upscaling")
+    ratio=min(size[0]/info["width"],size[1]/info["height"])
+    if ratio>4:
+        raise ValueError("元動画が小さすぎます。出力サイズを下げるか、より大きい採用動画を使ってください / "
+                         "Target exceeds 4x. Choose a smaller output or a larger source clip")
+    scale=next(n for n in MODELS[model]["scales"] if n>=max(2,math.ceil(ratio)))
+    content=[max(2,round(n*ratio/2)*2) for n in (info["width"],info["height"])]
+    return {"input":info,"size":list(size),"content_size":content,"fps":str(Fraction(str(fps))),
+            "scale":scale,"model":model,"contract":CONTRACT}
+
+
+def execute(source, output, settings, report=lambda message:None, cancelled=lambda:False):
+    """Decode -> AI -> one H.264 encode; all later concatenation can stream-copy."""
+    model=settings.get("model",MODEL)
+    exe=executable(settings.get("executable",""),model)
+    spec=parameters(source,settings["size"],settings["fps"],model)
+    if digest(source)!=settings["source_sha256"]:
+        raise ValueError("元動画が変更されました。予約し直してください / Source changed; queue again")
+    output.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="upscale-",dir=output.parent) as tmp:
+        work=Path(tmp)
+        target,result=upscale_stream.process(source,work,exe,spec,MODELS[model]["tile"],
+            settings.get("audio_mode","keep"),report,cancelled)
+        actual=media.video_info(target)
+        if actual["frames"]!=spec["input"]["frames"] or not actual["cfr"] or Fraction(actual["fps"])!=Fraction(spec["fps"]):
+            raise ValueError("超解像後の尺が不一致 / Upscaled timing differs")
+        if digest(source)!=settings["source_sha256"]:
+            raise ValueError("処理中に元動画が変更されました / Source changed during processing")
+        upscale_stream.check_cancel(cancelled)
+        os.replace(target,output)
+    return {**spec,**result,"output":actual,
+            "source_sha256":settings["source_sha256"],"executable_sha256":digest(exe)}

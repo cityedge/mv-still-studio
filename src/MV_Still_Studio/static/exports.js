@@ -1,0 +1,62 @@
+"use strict";
+let activeExportView=null,exportSeen=new Map(),exportStatusKey="",previewExportPending=false;
+const exportName=mode=>mode==="final"?tr("本番MP4","Final MP4"):tr("プレビュー動画","Preview video");
+function exportResult(item,compact=false) {
+  const row=el("div","export-result");row.dataset.job=item.job;row.dataset.status=item.status;
+  const status=item.status==="done"?tr("完了","Complete"):item.status==="failed"?tr("失敗","Failed"):tr("書き出し中…","Exporting…");
+  row.append(el("strong",item.status==="failed"?"warn":"",exportName(item.mode)+" · "+status));
+  if(item.status==="done"&&item.available!==false) {
+    row.append(btn(tr("再生","Play"),()=>{const panel=openDlg(exportName(item.mode));mediaPlayer(panel,"/exports/"+item.job+".mp4");}));
+    if(item.path)row.append(btn(tr("保存先を開く","Show in folder"),()=>act("projects/reveal",{relative:item.path})));
+    if(!compact) {
+      const a=el("a","","MP4 ↓");a.href=mediaURL("/exports/"+item.job+".mp4?download=1");row.append(a);
+      if(item.path)row.append(el("small","export-path",item.path));
+    }
+  } else if(item.status==="done")row.append(el("small","warn",tr("保存ファイルが見つかりません","Output file is missing")));
+  if(item.detail&&(!compact||item.status==="failed"))row.append(el("small","export-detail "+(item.status==="failed"?"warn":"info"),item.detail));
+  return row;
+}
+function attachExportHistory(panel,mode=null) {
+  const history=el("div","export-history");history.setAttribute("aria-live","polite");panel.append(history);
+  activeExportView={owner:pid,history,mode,key:""};updateExportViews();
+}
+function updateExportViews() {
+  const items=state.video?.exports||[],key=JSON.stringify([pid,en,items]);
+  for(const item of items) {
+    const id=pid+"/"+item.job,previous=exportSeen.get(id);
+    if(previous==="running"&&item.status!=="running")toast(exportName(item.mode)+" · "+(item.status==="done"?tr("完了しました","Complete"):tr("失敗しました。結果を確認してください","Failed; review the result")));
+    exportSeen.set(id,item.status);
+  }
+  if(activeExportView&&$("dialog").open) {
+    const view=activeExportView;
+    if(view.owner!==pid){closeDlg();return;}
+    if(view.key!==key) {
+      const rows=items.filter(x=>!view.mode||x.mode===view.mode);
+      view.history.replaceChildren(...rows.map(x=>exportResult(x)));
+      if(!rows.length)view.history.append(el("p","info",tr("まだ書き出しはありません","No exports yet")));
+      view.key=key;
+    }
+    if(view.button)view.button.disabled=items.some(x=>x.mode==='final'&&x.status==='running')||!!state.project?.readonly;
+  }
+  const bar=$("exportStatus");
+  if(bar&&key!==exportStatusKey) {
+    const latest=["final","preview"].map(mode=>items.find(x=>x.mode===mode)).filter(Boolean);
+    bar.replaceChildren(...latest.map(x=>exportResult(x,true)));bar.hidden=!latest.length;exportStatusKey=key;
+  }
+  if(typeof timelinePreview!=="undefined"&&timelinePreview)timelinePreview.exportLabels();
+}
+async function generatePreviewVideo() {
+  if(previewExportPending)return;
+  previewExportPending=true;timelinePreview?.exportLabels();
+  try {
+    const result=await V("assemble",{mode:"preview"});await refresh(true);
+    const job=state.video.exports.find(x=>x.job===result.job);
+    toast(job?.status==='done'?tr("プレビュー動画が完成しました","Preview video complete"):
+      job?.status==='failed'?tr("プレビュー動画の生成に失敗しました。結果を確認してください","Preview video failed; review the result"):
+      tr("プレビュー動画を生成しています","Generating preview video"));
+  }
+  finally {previewExportPending=false;timelinePreview?.exportLabels();}
+}
+function previewExportsDialog() {
+  const p=openDlg(tr("プレビュー動画の結果","Preview video results"));attachExportHistory(p,"preview");
+}

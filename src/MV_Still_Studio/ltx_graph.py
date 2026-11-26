@@ -1,0 +1,116 @@
+"""Bind one Studio cut to the bundled two-pass ComfyUI API workflow."""
+import copy
+import json
+import ltx_msr
+from pathlib import Path
+
+TEMPLATE = json.loads(Path(__file__).with_name("workflow_ltx_i2v.json").read_text("utf-8"))
+
+
+def bind_loras(graph, options, base):
+    for pass_no, guider in enumerate(("218:185", "219:188"), 1):
+        model = base
+        count = int(options.get("lora_count", 0)) if options.get("use_custom_loras") else 0
+        if not 0 <= count <= 20:
+            raise ValueError("LoRA数を確認してください / Invalid LoRA count")
+        for slot in range(1, count + 1):
+            name = options.get(f"lora_{slot}")
+            strength_key = "first_pass_strength" if pass_no == 1 else "second_pass_strength"
+            strength = float(options.get(f"{strength_key}_{slot}", 1.0))
+            if not name or name.strip().lower() in ("none", "[none]") or not strength:
+                continue
+            node = str(91000 + pass_no * 100 + slot)
+            graph[node] = {"class_type": "LoraLoaderModelOnly",
+                           "inputs": {"model": model, "lora_name": name, "strength_model": strength}}
+            model = [node, 0]
+        graph[guider]["inputs"]["model"] = model
+
+
+def bind_io(graph, image, work, snap, before):
+    fps = snap["config"]["fps"]
+    graph["925"] = {"class_type": "LoadImage", "inputs": {"image": image}}
+    for node, name in (("927", "conditioning.wav"), ("297", "scene.wav")):
+        graph[node] = {"class_type": "VHS_LoadAudio", "inputs": {
+            "audio_file": str((work / name).resolve()), "seek_seconds": 0, "duration": 0}}
+    graph["231"]["inputs"]["text"] = snap["prompt"]
+    graph["181"]["inputs"]["frame_rate"] = float(fps)
+    video = graph["273"]["inputs"]
+    video["frame_rate"] = float(fps)
+    video["filename_prefix"] = "MV_Studio/preview"
+    # ComfyUI's ImageFromBatch accepts at most 4096 images per slice.
+    total = snap["b"] - snap["a"]
+    accumulated = None
+    for offset in range(0, total, 4096):
+        key = "530" if offset == 0 else "trim_" + str(offset)
+        graph[key] = {"class_type": "ImageFromBatch", "inputs": {
+            "image": ["936", 0], "batch_index": before + offset, "length": min(total - offset, 4096)}}
+        if accumulated is None:
+            accumulated = key
+        else:
+            joined = "join_" + str(offset)
+            graph[joined] = {"class_type": "ImageBatch", "inputs": {"image1": [accumulated, 0], "image2": [key, 0]}}
+            accumulated = joined
+    video["images"] = [accumulated, 0]
+    video["audio"] = ["297", 0]
+
+
+def build(snap, options, image, work, size, before, frames):
+    graph = copy.deepcopy(TEMPLATE)
+    version = str(options["ltx_version"])
+    if version not in ("2.3", "2.5"):
+        raise ValueError(f"LTX {version}: 未対応 / Unsupported LTX version")
+    if version == "2.3" and options["use_gguf_model"]:
+        graph["271:215"]["inputs"]["unet_name"] = options["unet_name"]
+    else:
+        name = options.get("diffusion_model_name")
+        if not name:
+            raise ValueError("動画モデル名を指定してください / Select a diffusion model")
+        graph["271:215"] = {"class_type": "UNETLoader", "inputs": {
+            "unet_name": name, "weight_dtype": "default"}}
+    if version == "2.5":
+        graph["271:216"] = {"class_type":"CLIPLoader", "inputs":{
+            "clip_name":options["clip_name1"], "type":"ltxv", "device":"default"}}
+    else:
+        graph["271:216"]["inputs"].update(clip_name1=options["clip_name1"], clip_name2=options["clip_name2"])
+    graph["271:254"]["inputs"]["vae_name"] = options["audio_vae_name"]
+    graph["271:256"]["inputs"]["vae_name"] = options["vae_name"]
+    graph["271:211"]["inputs"]["model_name"] = options["upscale_model_name"]
+    reference = snap.get("video_reference", {}).get("enabled", False)
+    if reference:
+        ltx_msr.add(graph, options)
+    bind_loras(graph, options, ["msr:loader" if reference else "271:215", 0])
+    for n, sampler, schedule, inplace in ((1, "218:186", "218:209", "218:222"), (2, "219:187", "219:208", "219:221")):
+        sigmas = options.get(f"pass{n}_sigmas")
+        if sigmas:
+            if isinstance(sigmas, list):
+                sigmas = ", ".join(map(str, sigmas))
+            graph[schedule]["inputs"]["sigmas"] = sigmas
+        if options.get(f"pass{n}_sampler_name"):
+            graph[sampler]["inputs"]["sampler_name"] = options[f"pass{n}_sampler_name"]
+        graph[inplace]["inputs"].update(strength=float(options.get(f"pass{n}_inplace_strength", 1.0)),
+                                        bypass=bool(options.get(f"pass{n}_inplace_bypass", False)))
+    graph["235"]["inputs"]["noise_seed"] = snap["seed"]
+    w, h = size
+    graph["218:183"]["inputs"].update(width=w, height=h, length=frames)
+    graph["218:246"]["inputs"].update(width=2*w, height=2*h)
+    bind_io(graph, image, work, snap, before)
+    if options.get("workflow_values"):
+        from workflow_settings import apply_video_values
+        apply_video_values(graph, options)
+    return graph
+
+
+def convert_saved_draft(full, image, work, snap, before):
+    """Translate the known v0.3.3 final branch, preserving its frozen weights and adapters."""
+    if full.get("530", {}).get("class_type") != "VRGDG_TrimImageBatch_SRTOnly":
+        raise ValueError("旧試写の形式を特定できません。1パス生成を作り直してください / Re-run pass 1")
+    lora = full.get("937", {}).get("inputs", {})
+    base = lora.get("model")
+    if not isinstance(base, list) or len(base) != 2 or base[0] not in full:
+        raise ValueError("旧試写のモデル接続が異なります。1パス生成を作り直してください / Re-run pass 1")
+    if full[base[0]]["class_type"] == "ComfySwitchNode":
+        switch = full[base[0]]["inputs"]
+        base = switch["on_true" if switch["switch"] else "on_false"]
+    bind_loras(full, lora, base)
+    bind_io(full, image, work, snap, before)
+    return full

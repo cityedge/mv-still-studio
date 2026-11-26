@@ -1,0 +1,191 @@
+"""Read-only inventory of supported standard bundles; never loads GPU models."""
+import copy
+import json
+import re
+import shutil
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+import comfy
+import diagnostics
+import ltx
+import ltx_graph
+import ltx_msr
+import project_store
+import upscale
+
+MODEL_FOLDERS = {"unet_name": "diffusion_models", "clip_name": "text_encoders",
+                 "clip_name1": "text_encoders", "clip_name2": "text_encoders",
+                 "vae_name": "vae", "lora_name": "loras", "ckpt_name": "checkpoints", "model_name": "diffusion_models"}
+MODEL_FIELDS = {**ltx.MODEL_FIELDS, "CheckpointLoaderSimple": {"ckpt_name": ""},
+                "AnimaRefAdapter": {"lora_name": ""}}
+PACKAGES = {
+    "DiffusionModelLoaderKJ": ("ComfyUI-KJNodes", "https://github.com/kijai/ComfyUI-KJNodes"),
+    "VAELoaderKJ": ("ComfyUI-KJNodes", "https://github.com/kijai/ComfyUI-KJNodes"),
+    "UnetLoaderGGUF": ("ComfyUI-GGUF", "https://github.com/city96/ComfyUI-GGUF"),
+    "DualCLIPLoaderGGUF": ("ComfyUI-GGUF", "https://github.com/city96/ComfyUI-GGUF"),
+    "AnimaRefAdapter": ("ComfyUI-Anima-Ref-Adapter", "https://github.com/ArcAnima/ComfyUI-Anima-Ref-Adapter"),
+    ltx_msr.LOADER: ("ComfyUI-LTX2.5-MSR", ltx_msr.REPO),
+    ltx_msr.GUIDE: ("ComfyUI-LTX2.5-MSR", ltx_msr.REPO),
+}
+
+
+def node_package(kind):
+    if kind.startswith("MVStudioNext"):
+        return "Studio · Install_LTX_Nodes.cmd", ""
+    if kind.startswith("VHS_"):
+        return "VideoHelperSuite", "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite"
+    return PACKAGES.get(kind, ("ComfyUI", "https://github.com/Comfy-Org/ComfyUI"))
+
+
+def default_urls(runtime):
+    settings = project_store.endpoint_settings(runtime)
+    return list(dict.fromkeys([settings["default"], *settings["overrides"].values()]))
+
+
+def normalize_urls(urls):
+    if not isinstance(urls, list) or len(urls) > 6 or not all(isinstance(x, str) and len(x) <= 2048 for x in urls):
+        raise ValueError("接続先は6件まで指定できます / Enter up to six ComfyUI URLs")
+    return list(dict.fromkeys(comfy.normalize_url(x) for x in urls if x.strip()))
+
+
+def bundles():
+    """Derive requirements from the same templates used to render, not a second node list."""
+    result = []
+    labels = {comfy.QWEN21: "Qwen Image 2.1 · T2I / I2I", comfy.ORIGINAL: "Qwen Image Lightning 4-step V2.0 · T2I",
+              comfy.ANIMA: "Anima · T2I / Ref Adapter v2", comfy.HIDREAM: "HiDream-O1 Full · T2I / I2I"}
+    for profile, template in comfy.TEMPLATES.items():
+        result.append({"id": profile, "group": "image", "label": labels[profile], "graph": copy.deepcopy(template)})
+        if profile == comfy.ORIGINAL:
+            result[-1]["subtitle"] = ["初代・FP8標準構成（ComfyUI標準ノード）", "Original · FP8 default (ComfyUI core nodes)"]
+        if profile in (comfy.QWEN21, comfy.ORIGINAL):
+            graph = copy.deepcopy(template)
+            graph["1"] = {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": ""}}
+            result.append({"id": profile+"-gguf", "group": "image", "label": labels[profile]+" · GGUF",
+                           "subtitle": ["任意構成・拡散モデルのみGGUF", "Optional · GGUF diffusion model only"],
+                           "graph": graph, "patterns": {("UnetLoaderGGUF", "unet_name"): comfy.QWEN_GGUF_PATTERNS[profile]},
+                           "expected": "Qwen Image 2.1 GGUF" if profile == comfy.QWEN21 else "Qwen Image GGUF"})
+    for version in ltx.VERSIONS:
+        options = ltx.model_options({"ltx_version": version})
+        if version == "2.3":
+            options["unet_name"] = "ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf"
+        config = {**ltx.DEFAULTS, "options": options}
+        snap = {"config": config, "seed": 1, "prompt": "", "a": 0, "b": 96}
+        graph = ltx_graph.build(snap, options, "", Path("."), (384, 192), 0, 97)
+        for stage, title in (("draft", ["1パス生成", "Pass 1"]), ("final", ["2パス・保存から再開", "Pass 2 / resume"])):
+            # Finishing from scratch uses both stages. A first pass alone needs no upscaler.
+            required = ltx.stage(graph, "draft", "check", "check")
+            if stage == "final":
+                required.update(ltx.stage(graph, "final", "check", "check"))
+            result.append({"id": "ltx"+version+"-"+stage, "group": "video", "label": "LTX "+version+(" · GGUF" if version == "2.3" else " · INT8 ConvRot"),
+                           "subtitle": title, "graph": required, "media": True})
+            if version == "2.3":
+                result[-1].update(patterns={("UnetLoaderGGUF", "unet_name"): r"ltx[-_. ]?2[._-]3[-_. ]22b[-_. ]distilled[-_. ]1[._-]1[-_. ](?:i?q[1-8]\w*|bf16|f16)\.gguf"},
+                                  expected="LTX 2.3 distilled 1.1 · GGUF")
+        if version == "2.5":
+            snap["video_reference"] = {"enabled": True}
+            graph = ltx_graph.build(snap, options, "", Path("."), (384, 192), 0, 97)
+            required = ltx.stage(graph, "draft", "check", "check")
+            required.update(ltx.stage(graph, "final", "check", "check"))
+            result.append({"id": "ltx25-msr", "group": "optional", "label": "LTX 2.5 · MSR",
+                           "subtitle": ["人物参照（両パス）", "Character reference (both passes)"], "graph": required, "media": True})
+    result.append({"id": "ltx-trial-node", "group": "optional", "label": "Studio · ComfyUI",
+                   "subtitle": ["設定用のお試し生成ノード", "Settings trial node"],
+                   "graph": {"trial": {"class_type": "MVStudioNextTrialVideo", "inputs": {}}}})
+    return result
+
+
+def graph_requirements(bundle, info):
+    checked = info is not None
+    info = info or {}
+    rows = {}
+    for node in bundle["graph"].values():
+        kind = node["class_type"]
+        package, link = node_package(kind)
+        rows[("node", kind)] = {"kind": "node", "name": kind, "package": package, "url": link,
+                                "status": "present" if kind in info else "missing" if checked else "unknown"}
+        for field in MODEL_FIELDS.get(kind, {}):
+            value = node["inputs"][field]
+            choices = ltx.choices_from_info(info, kind, field)
+            pattern = bundle.get("patterns", {}).get((kind, field))
+            matches = [name for name in choices if isinstance(name, str) and (
+                re.fullmatch(pattern, name.replace('\\', '/').rsplit('/', 1)[-1], re.I) if pattern else
+                name.replace('\\', '/').rsplit('/', 1)[-1] == value.replace('\\', '/').rsplit('/', 1)[-1])]
+            # LTX requires exact file names (except its automatic GGUF selection).
+            if bundle["group"] != "image" and not pattern:
+                matches = [value] if value in choices else []
+            elif not pattern:
+                # Match production's image resolver: an exact name wins, otherwise
+                # a basename must be unique. Two matching files are not usable.
+                matches = [value] if value in choices else matches if len(matches) == 1 else []
+            folder = "latent_upscale_models" if kind == "LatentUpscaleModelLoader" else MODEL_FOLDERS[field]
+            expected = bundle.get("expected", value) if pattern else value
+            rows[("model", kind, field, expected)] = {
+                "kind": "model", "name": expected, "folder": "models/"+folder,
+                "status": "present" if matches else "missing" if kind in info else "unknown",
+                "found": matches, "loader": kind}
+    return list(rows.values())
+
+
+def inspect_server(url):
+    try:
+        info = json.loads(comfy.request(url, "/object_info", timeout=8))
+        if (not isinstance(info, dict) or not info or not all(isinstance(v, dict) for v in info.values())
+                or not any("input" in v and "output" in v for v in info.values())):
+            raise ValueError("ComfyUIのノード一覧ではありません / Not a ComfyUI node inventory")
+        return {"url": url, "connected": True, "info": info}
+    except (ValueError, RuntimeError, OSError) as error:
+        return {"url": url, "connected": False, "detail": str(error)[:800]}
+
+
+def local_features(runtime):
+    ff = []
+    for name in ("ffmpeg", "ffprobe"):
+        path = shutil.which(name)
+        ff.append({"kind": "tool", "name": name, "status": "present" if path else "missing", "found": [path] if path else []})
+    rows = [{"id": "media", "label": "FFmpeg / ffprobe", "group": "local",
+             "subtitle": ["音源処理・動画書き出し", "Audio processing / video export"], "requirements": ff}]
+    exe = Path(runtime.get("upscale_executable") or upscale.DEFAULT_EXE)
+    for model, spec in upscale.MODELS.items():
+        needs = copy.deepcopy(ff)
+        needs.append({"kind": "tool", "name": str(exe), "status": "present" if exe.is_absolute() and exe.is_file() else "missing"})
+        for scale in spec["scales"]:
+            stem = f"{model}-x{scale}" if model == upscale.MODEL else model
+            for ext in ("param", "bin"):
+                target = exe.parent / "models" / (stem+"."+ext)
+                needs.append({"kind": "model", "name": target.name, "folder": str(target.parent),
+                              "status": "present" if target.is_file() else "missing"})
+        rows.append({"id": model, "label": model, "group": "local",
+                     "subtitle": [spec['label_ja']+" · 超解像", spec['label_en']+" · upscale"],
+                     "requirements": needs, "install": "Install_RealESRGAN.cmd"})
+    rows.append({"id": "diagnostics", "label": "websocket-client", "group": "optional", "install": "Install_Diagnostics.cmd",
+                 "subtitle": ["生成診断の詳細観測", "Detailed generation diagnostics"],
+                 "requirements": [{"kind": "tool", "name": "Python · websocket-client",
+                                   "status": "present" if diagnostics.websocket_client_available() else "missing"}]})
+    for row in rows:
+        row['status'] = 'available' if all(x['status'] == 'present' for x in row['requirements']) else 'needs_setup'
+    return rows
+
+
+def check(runtime, urls=None):
+    urls = normalize_urls(default_urls(runtime) if urls is None else urls)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        servers = list(pool.map(inspect_server, urls))
+    local = local_features(runtime)
+    features = []
+    for bundle in bundles():
+        checks = []
+        for server in servers:
+            requirements = graph_requirements(bundle, server['info']) if server['connected'] else []
+            status = ('available' if all(x['status'] == 'present' for x in requirements) else 'needs_setup') if server['connected'] else 'unknown'
+            checks.append({"url": server['url'], "status": status, "requirements": requirements})
+        status = 'available' if any(x['status'] == 'available' for x in checks) else 'needs_setup' if any(x['status'] == 'needs_setup' for x in checks) else 'unknown'
+        local_requirements = copy.deepcopy(local[0]['requirements']) if bundle.get('media') else []
+        if status == 'available' and any(x['status'] != 'present' for x in local_requirements):
+            status = 'needs_setup'
+        features.append({k: v for k, v in bundle.items() if k in ('id', 'group', 'label', 'subtitle')} |
+                        {"status": status, "servers": checks, "local_requirements": local_requirements})
+    return {"checked_at": datetime.now(timezone.utc).isoformat(), "urls": urls,
+            "servers": [{k: v for k, v in s.items() if k != 'info'} for s in servers],
+            "features": features+local}

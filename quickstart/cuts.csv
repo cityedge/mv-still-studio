@@ -1,0 +1,2 @@
+cut_id,order,start_ms,end_ms,lyric,aspect_ratio,image_profile,image_method,image_prompt,video_profile,video_prompt
+C001,1,0,4000,Window,landscape,qwen21-comfy,direct,"A wide shot of a sunlit open window with a light linen curtain and a small green plant on the sill. Warm morning light. No people.",ltx2-i2v,"The camera stays still. A light breeze slowly lifts the linen curtain. The plant remains on the sill."

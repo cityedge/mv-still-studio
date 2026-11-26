@@ -1,0 +1,1616 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MV Still Studio ユーザーマニュアル</title>
+<style>
+:root { color-scheme: dark; background: #171a1d; color: #f0eee9; font-family: system-ui, sans-serif; line-height: 1.8; }
+* { box-sizing: border-box; }
+body { max-width: 84rem; margin: auto; padding: 2rem clamp(1rem, 3vw, 3rem); display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 2.5rem; align-items: start; }
+nav { position: sticky; top: 1rem; max-height: 93vh; overflow: auto; border-left: 2px solid #ffc477; padding-left: 1rem; }
+nav strong { display: block; margin-bottom: .7rem; }
+nav a { display: block; padding: .25rem; text-decoration: none; }
+a { color: #ffd08f; text-underline-offset: .18em; }
+a:hover, a:focus-visible { text-decoration: underline; color: #fff; }
+article { padding-bottom: 2.5rem; margin-bottom: 2.5rem; border-bottom: 1px solid #45494b; overflow-wrap: anywhere; }
+h1,h2,h3 { line-height: 1.45; }
+h1 { margin: 0 0 .8rem; font-size: clamp(1.55rem, 3vw, 2.1rem); }
+h2 { margin-top: 2rem; font-size: 1.4rem; }
+h3 { font-size: 1.13rem; }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+td, th { border: 1px solid #45494b; padding: .5rem .65rem; vertical-align: top; text-align: left; }
+th { background: #292d31; } blockquote { margin: 1em 0; padding: .2rem 1rem; border-left: 3px solid #8ccab4; background: #22282a; }
+code, pre { font-family: ui-monospace, monospace; } pre { overflow-x: auto; padding: 1rem; background: #22272a; }
+img { display: block; max-width: 100%; height: auto; margin: 1rem 0; }
+li + li { margin-top: .35rem; }
+@media (max-width: 820px) { body { display: block; } nav { position: static; max-height: none; padding-bottom: .5rem; margin-bottom: 2rem; } nav a { display: inline-block; margin-right: .5rem; } }
+@media print { :root { color-scheme: light; background: white; color: black; } body { display: block; padding: 0; } nav { display: none; } a { color: #20474b; } th, pre, blockquote { background: #f0f1f1; } article + article { break-before: page; } h2,h3 { break-after: avoid; } tr, img { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<nav aria-label="マニュアルの目次">
+<strong>MV Still Studio</strong>
+<a href="#contents">使い方を選ぶ</a>
+<a href="#quick-guide">自分の曲で作る</a>
+<a href="#setup">セットアップと4秒の試運転</a>
+<a href="#project">1　企画と作品の準備</a>
+<a href="#environment">2　環境と生成設定</a>
+<a href="#stills">3　開始画像とプレビュー</a>
+<a href="#video">4　動画クリップ</a>
+<a href="#export">5　超解像と書き出し</a>
+<a href="#recovery">6　スキルとの往復と復旧</a>
+</nav>
+<main>
+<article id="contents">
+<h1 id="contents-mv-still-studio-100-ユーザーマニュアル">MV Still Studio 1.0.0 ユーザーマニュアル</h1>
+<p>曲を渡してカット割りを相談する場所は、別配布の <code>plan-music-video</code> スキルです。Studioでは、各カットの最初の1枚を決め、曲に合わせて動かし、気に入った動画をつないでMVを書き出します。</p>
+<table>
+<thead>
+<tr>
+<th>最初にしたいこと</th>
+<th>開くガイド</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>自分の曲を使ってMVを1本作る</td>
+<td><a href="#quick-guide">制作クイックマニュアル</a>。スキルへの依頼例、1シーンの試作、全曲の完成まで</td>
+</tr>
+<tr>
+<td>このPCで4秒のクリップを生成してみる</td>
+<td><a href="#setup">初回セットアップと試運転</a>。必要モデル8本、配置先、確認音、同梱カット表での操作</td>
+</tr>
+<tr>
+<td>外部サービスで生成し、Studioで選んで結合する</td>
+<td><a href="#stills-外部で作った静止画動画をシーンに使う">素材取り込み</a>と<a href="#export-シーン別の音声を書き出す">外部生成用の音声</a></td>
+</tr>
+<tr>
+<td>別配布サンプルの完成作を見る</td>
+<td><a href="#project-別配布サンプルを開く">サンプルを開く</a>。作品ZIPを展開し、<code>.mvproj</code> を開く</td>
+</tr>
+</tbody>
+</table>
+<h2 id="contents-読み方">読み方</h2>
+<table>
+<thead>
+<tr>
+<th>やりたいこと</th>
+<th>読む章</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>最初の作品を作る、サンプルを見る</td>
+<td><a href="#project">1. 始め方とプロジェクト</a></td>
+</tr>
+<tr>
+<td>ComfyUI・モデル・生成設定を用意する</td>
+<td><a href="#environment">2. 実行環境と生成設定</a></td>
+</tr>
+<tr>
+<td>画面を理解する、開始画像を作る</td>
+<td><a href="#stills">3. 画面と開始画像</a></td>
+</tr>
+<tr>
+<td>ラフ・1パス・2パスを使い分ける</td>
+<td><a href="#video">4. 動画クリップの制作</a></td>
+</tr>
+<tr>
+<td>超解像する、完成MVを書き出す</td>
+<td><a href="#export">5. 超解像と書き出し</a></td>
+</tr>
+<tr>
+<td>スキルへ戻す、部分修正する、失敗から戻す</td>
+<td><a href="#recovery">6. 受け渡し・整理・復旧</a></td>
+</tr>
+</tbody>
+</table>
+<p>以下の章番号は説明を探すための番号です。制作中に戻り先に迷ったら、Studioの画面上部にある「制作フロー」で、対象シーン数と次に開く操作を確認できます。</p>
+<h2 id="contents-6つの制作フロー">6つの制作フロー</h2>
+<table>
+<thead>
+<tr>
+<th>フロー</th>
+<th>主に使う場所</th>
+<th>その段階で行うこと</th>
+<th>表示される進捗の意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>① 企画・カット割り</td>
+<td>スキル</td>
+<td>曲の演出、シーン、開始画像と仮動画プロンプトを作る</td>
+<td>Studioへ読み込んだカット数</td>
+</tr>
+<tr>
+<td>② 制作準備</td>
+<td>Studio</td>
+<td>プロジェクト、CSV、MV用SRT、音源、参照画像、生成設定を用意</td>
+<td>主な表示は音源・MV用SRTの登録数。詳細に参照登録状況</td>
+</tr>
+<tr>
+<td>③ 開始画像を作る</td>
+<td>Studioとスキル</td>
+<td>生成、比較、修正、採用</td>
+<td>画像があるシーン数と採用数</td>
+</tr>
+<tr>
+<td>④ 動画指示を確認</td>
+<td>スキルとStudio</td>
+<td>採用画像と動画文の対応を確認し、必要な文だけ直す</td>
+<td>実行用動画プロンプトが揃えば「準備OK」。画像確認記録は別</td>
+</tr>
+<tr>
+<td>⑤ 動画クリップを作る</td>
+<td>Studio</td>
+<td>ラフ、1パス、2パスを比較し、描写を採用</td>
+<td>各段階の完成件数、2パスの採用件数</td>
+</tr>
+<tr>
+<td>⑥ 超解像・結合</td>
+<td>Studio</td>
+<td>必要なら超解像し、完成素材を採用して本番MP4を作る</td>
+<td>超解像の完成・採用、本番MP4の出力状態</td>
+</tr>
+</tbody>
+</table>
+<p>フローのボタンは、説明・進捗・関連操作を開きます。順番を強制するロックではありません。 開始画像が1枚できたら、そのシーンだけ動画にして試せます。超解像は任意です。 ②の登録数が揃ってもモデル導入の完了を意味せず、④の準備OKも実際の画像確認や生成成功を保証する表示ではありません。</p>
+<p>本書の①〜⑥はStudio画面の番号です。スキル内部の工程番号とは分け、通常の説明では「初回セット」「採用画像の確認」と呼びます。</p>
+<h2 id="contents-用語">用語</h2>
+<table>
+<thead>
+<tr>
+<th>用語</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>シーン／カット</td>
+<td>作品の1区間。<code>C001</code> などの <code>cut_id</code> で識別する</td>
+</tr>
+<tr>
+<td>開始画像</td>
+<td>動画生成の出発点になる静止画</td>
+</tr>
+<tr>
+<td>候補</td>
+<td>同じシーンに対して作った1枚の画像、または1本の動画</td>
+</tr>
+<tr>
+<td>採用</td>
+<td>次の段階や本番出力に使いたい候補を選ぶこと</td>
+</tr>
+<tr>
+<td>Seed</td>
+<td>生成に使う乱数の値。同じ値でも条件が変われば同じ描写になるとは限らない</td>
+</tr>
+<tr>
+<td>ラフ</td>
+<td>動き・構図を早く試す低負荷の動画</td>
+</tr>
+<tr>
+<td>1パス</td>
+<td>完成サイズの縦横半分で生成し、続きに必要な中間データも保存した動画</td>
+</tr>
+<tr>
+<td>2パス</td>
+<td>1パスをもとにフル解像度へ仕上げた完成クリップ</td>
+</tr>
+<tr>
+<td>超解像</td>
+<td>完成クリップをReal-ESRGANで拡大・処理する後処理</td>
+</tr>
+<tr>
+<td>プレビュー動画</td>
+<td>途中の候補・静止画もつないで見返す確認用MP4</td>
+</tr>
+<tr>
+<td>本番MP4</td>
+<td>採用した完成クリップを結合した完成MV</td>
+</tr>
+<tr>
+<td>updates.json</td>
+<td>指定したシーンの指定した項目だけを変更する、スキルからの返答</td>
+</tr>
+</tbody>
+</table>
+<h2 id="contents-最初に覚える3点">最初に覚える3点</h2>
+<ol type="1">
+<li><strong>作品はフォルダー全体で保存する。</strong> <code>.mvproj</code> だけを持ち出しても画像や動画は入りません。</li>
+<li><strong>試しに作ることと採用することは別。</strong> 完成した候補が自動的に全部採用されるわけではありません。</li>
+<li><strong>スキルからの修正は通常 <code>updates.json</code> を読む。</strong> 古い全曲CSVの読み直しは、手直ししたプロンプトまで戻すことがあります。</li>
+</ol>
+<p>日本語表示のボタン名で説明します。英語表示では <a href="#setup-english-quick-start">English quick start</a> で試運転から書き出しまでをたどれます。</p>
+</article>
+<article id="quick-guide">
+<h1 id="quick-guide-自分の曲で最初のmvを作る">自分の曲で最初のMVを作る</h1>
+<p><a href="#contents">詳細マニュアルの目次</a> · <a href="#setup">インストールと4秒の試運転</a></p>
+<p>ここでは静止画にQwen Image 2.1、動画にLTX 2.5を使います。まず1カットで「この絵が、この曲に合わせて動く」ところを確かめてから全曲へ広げます。試運転用のカット表で始める場合は、下の「開始画像を1枚作る」から同じ操作を試せます。</p>
+<h2 id="quick-guide-1-スキルに曲を渡す">1. スキルに曲を渡す</h2>
+<p>Studio本体を入手したGitHubのリリースを開き、同じ版の <strong>Assets</strong> から <strong><code>plan-music-video.zip</code></strong> をダウンロードします。これが曲の企画とカット割りを担当する「MV制作プランナー」です。使うチャットに合わせて、次のどちらかで追加します。</p>
+<ul>
+<li><strong>ChatGPTで使う</strong>　サイドバーの <strong>Plugins → Skills → Create → Upload from your computer</strong> を開き、<code>plan-music-video.zip</code> をそのまま選びます。スキャンが済んだら、新しいチャットの入力欄に <code>@</code> を入力し、「MV制作プランナー」または <code>plan-music-video</code> を選びます。アップロード項目の有無はワークスペースの設定によります。<a href="https://help.openai.com/en/articles/20001066-skills-in-chatgpt">ChatGPTのスキル登録手順</a></li>
+<li><strong>Codexで使う</strong>　制作に使う作業フォルダーに <code>.agents/skills/</code> を作り、ZIP内の <code>plan-music-video</code> フォルダーごとそこに置きます。<code>.agents/skills/plan-music-video/SKILL.md</code> が見えれば正しい配置です。その作業フォルダーをCodexで開き、依頼の先頭に <code>$plan-music-video</code> を付けます。一覧に出ないときはCodexを再起動してください。<a href="https://learn.chatgpt.com/docs/build-skills">Codexのスキル配置と呼び出し方</a></li>
+</ul>
+<p>そのスキルを使うチャットに、歌詞、歌詞の発声時刻が入ったSRT、前奏・後奏を含む正確な曲尺を渡します。音源を渡せる場合は添付し、同じ音源を後でStudioにも登録します。例えば、こう頼めます。</p>
+<blockquote>
+<p>この曲を横長のMVにしたいです。歌詞と歌詞SRTを添えます。前奏・後奏を含む曲尺は［分:秒.ミリ秒］です。開始画像はQwen Image 2.1、動画はLTX 2.5を使います。まずセクションごとの見せ方と、どこで人物が歌うかを相談したいです。</p>
+</blockquote>
+<p>画面の向き、人物・場所、各セクションの演出を決め、時間の入ったカット案を確認します。曲頭の無歌唱部分や最後の余韻も見て、よければ「このカット割りで、開始画像と仮の動画プロンプトまで作ってください」と伝えます。</p>
+<p>受け取るのは <strong>全シーンの <code>cuts.csv</code>、その区切りに対応する <code>mv.srt</code>、企画メモ <code>mv_plan.md</code></strong> です。参照画像を使う場合は実ファイルも揃えます。ZIPなら展開します。最初にスキルに渡した歌詞SRTは資料として保管してください。</p>
+<h2 id="quick-guide-2-studioを開いて作品を準備する">2. Studioを開いて作品を準備する</h2>
+<ol type="1">
+<li>本体ZIPを展開し、初回は <code>Setup.cmd</code>、以後は <code>Start.cmd</code> を開きます。ローカルで生成する場合はComfyUIも起動します。初回はホームの「導入環境」で、使用するURLを確認し、Qwen Image 2.1、LTX 2.5の1パスと仕上げ、FFmpeg／ffprobeを確認します。モデルの配置先は<a href="#setup">導入ガイド</a>にあります。</li>
+<li><strong>「＋ 新規プロジェクト」</strong> で名前と作品フォルダーを指定します。「素材 → プロンプトを読み込む」で <code>cuts.csv</code> を選びます。シーンボードにカット案と同じ数の行が並びます。</li>
+<li><strong>「素材 → 原曲・SRT・画像セット」</strong> で「MV用SRTファイルを選ぶ」から同じセットの <code>mv.srt</code> を選び、対応確認が出たら時刻・歌詞と引き継ぐシーンを照合して適用します。続いて「原曲を選ぶ」で完成音源を登録します。フロー②が「音源・SRT 2 / 2」になり、タイムラインで正しい曲が聞こえます。</li>
+<li>人物参照を使う場合は「素材 → 参照画像」で画像を追加し、対象シーンの「プロンプト編集」で割り当てを確かめます。「生成設定 → 動画生成設定」で既定モデル・本番サイズ・FPSを確認します。画面の向きは初回カット表から設定されます。<a href="#stills-開始画像の出力サイズ">作品の向きと寸法</a></li>
+</ol>
+<h2 id="quick-guide-3-開始画像を1枚作る">3. 開始画像を1枚作る</h2>
+<p>シーンボードの「静止画」で、試したい行だけをチェックします。読み込み直後は複数行が選ばれることがあるので、ボタン行の選択件数を<strong>1件</strong>にし、候補数を<strong>1</strong>にします。「選択シーンを生成」を押すと、その条件で予約されます。</p>
+<p>候補のサムネイルを開いて、構図と人物、歌う場面なら口元が見えるかを確認します。よければその候補の <strong>「採用」</strong> を押します。気になる場合は「プロンプト編集」で直し、新しい候補を作って比較できます。外部で描いた絵を使う場合は、同じ行の「静止画を取り込む」から登録し、採用します。</p>
+<p><img src="images/still-candidate.png" alt="採用した開始画像の例。右側に「✓ 採用」「ラフ試写」「この画像で1パス生成」が並ぶ" /></p>
+<h2 id="quick-guide-4-その画像から1シーンを完成させる">4. その画像から1シーンを完成させる</h2>
+<ol type="1">
+<li>「動画」タブに切り替え、同じシーンの「動画の文」で、今回の数秒に収まる動き・カメラ・歌唱になっているかを見ます。LTXで実行する文の生成先は <code>ltx2-i2v</code> です。仮の文でもここから試せます。</li>
+<li>「静止画」に戻り、画像候補の <strong>「この画像で1パス生成」</strong> を押します。予約が通ると動画タブへ移ります。「1パス生成」の候補を開き、原曲に対する動きや口の動きを再生して確かめます。</li>
+<li>よければ**その候補の「この1パスを仕上げる」**を押します。「2パス完成」の候補ができたら開き、指定サイズの構図と動きを確認し、**完成候補の「採用」**を押します。本番に使う動画がこのシーンに1本決まります。</li>
+</ol>
+<p>動きから変えたい場合は「動画の文」を直し、画像から新しく1パスを作ります。以前の1パスを仕上げると、その候補を作ったときの文と動きを引き継ぎます。<a href="#video">ラフ・1パス・2パスの選び方</a></p>
+<h2 id="quick-guide-5-残りの画像を作りスキルと動画の指示を確認する">5. 残りの画像を作り、スキルと動画の指示を確認する</h2>
+<p>残りのシーンにも開始画像を用意し、採用します。<strong>「書き出し → 採用画像を書き出す」</strong> でZIPを作り、スキルに渡します。一部だけ先に確認する場合は、採用済みの画像だけを書き出す確認に進みます。</p>
+<blockquote>
+<p>このZIPの採用画像と仮の動画プロンプトを照合してください。構図と動きが食い違うカットだけ文を直し、そのまま使えるカットは画像を確認した記録だけ、updates.jsonで返してください。</p>
+</blockquote>
+<p><strong>「素材 → プロンプトを読み込む」</strong> で返答の <code>updates.json</code> を読みます。Studioで手直しした画像文を保ったまま、対象カットの動画指示を反映できます。フロー④を開くと、実行できる文の数と、採用画像で確認した数を別々に見られます。<a href="#recovery">1シーンの別案と差分の反映</a></p>
+<p>残りのシーンを動画タブでチェックし、段階と「選択シーン」を選んで「生成を予約」します。各シーンで手順4と同様に完成版を採用します。「完成動画を一括採用…」を使うと、まだ完成動画を採用していないシーンをまとめて埋められます。</p>
+<h2 id="quick-guide-6-全曲を見て本番mp4を保存する">6. 全曲を見て、本番MP4を保存する</h2>
+<ol type="1">
+<li>タイムラインで曲を通して再生します。作業途中に確認用のファイルが欲しければ <strong>「プレビュー動画を生成」</strong> を押します。動画ができていない区間には開始画像が使われ、画像もない区間は黒画面で曲が続きます。</li>
+<li>フロー⑤で「完成動画の採用」が全シーン分になったら、<strong>「書き出し → 動画・WAVを書き出す」</strong> を開きます。「完成MVに使用する動画」は「元の採用動画」を選びます。大きく仕上げたい場合は先に全シーンを超解像して採用し、ここで「採用した超解像動画」を選びます。<a href="#export">超解像の手順</a></li>
+<li>「本番の結合方法」を「無劣化結合（形式不一致なら停止）」にして、<strong>「本番MP4を書き出す」</strong> を押します。取り込み動画などで尺や形式が揃わず停止した場合は、対象シーンを確認し、「変換して結合（再圧縮あり）」を選ぶと全曲を変換して仕上げられます。</li>
+<li><strong>「本番MP4 · 完了」→「再生」</strong> で曲の先頭・カットのつなぎ・最後を確認します。<strong>「保存先を開く」</strong> で作品フォルダー内の <code>exports/final/</code> が開きます。完成MP4を渡すときはこのファイルを使います。制作を後から再開するためのバックアップには、<code>.mvproj</code> を含む作品フォルダー全体を保存します。</li>
+</ol>
+</article>
+<article id="setup">
+<h1 id="setup-zipから最初の1シーンを作る">ZIPから最初の1シーンを作る</h1>
+<p>対象は <strong>MV Still Studio 1.0.0</strong>（Windows 64ビット向けのプロトタイプ版）です。開発機の構成とローカル生成・外部素材での検証結果は、マニュアル第2章で確認できます。<a href="#environment">開発・検証環境</a></p>
+<p>同梱のカット表を使って朝の窓辺をQwen Image 2.1で描き、カーテンが揺れる4秒の動画をLTX 2.5で作ります。第1パスで動きを確認し、第2パスで768×384に仕上げ、音声付きの本番MP4を保存します。RTX 5060 Ti 16GBを基準にしています。</p>
+<p>自分の曲で始める場合は、Studio本体と同じリリースの <strong>Assets → plan-music-video.zip</strong> も入手してください。ChatGPT・Codexそれぞれの追加手順と、最初に曲を渡す依頼例があります。<a href="#quick-guide">自分の曲で最初のMVを作る</a></p>
+<h2 id="setup-1-studioを起動する">1. Studioを起動する</h2>
+<ol type="1">
+<li><p>本体ZIPを右クリックして「すべて展開」し、書き込み可能な場所に置きます。<code>README.md</code>、<code>Setup.cmd</code>、<code>Start.cmd</code> が並ぶフォルダーが配布ルートです。</p></li>
+<li><p>Windows用の64ビット版Python 3.10以上を用意します。Studioのファイル選択に使うTcl/Tkと、pip、venvを含む通常のPythonを使用します。開発には3.10.6、公開用ZIPのセットアップから本番出力までの試験には3.12.10を使用しました。<a href="https://www.python.org/downloads/windows/">Python公式のWindows配布</a></p></li>
+<li><p>配布ルートで <strong><code>Setup.cmd</code></strong> を実行します。ここにStudio専用の <code>.venv</code> を作り、Pillowをインストールします。初回はパッケージを取得できるネットワーク接続が必要です。</p>
+<ul>
+<li><strong>LTXで動画を作る場合</strong>は、<code>Install the Studio LTX video nodes into ComfyUI? [Y/n]</code> で <strong>Enter</strong> を押します。使うComfyUIの <code>main.py</code> と <code>custom_nodes</code> があるフォルダーを入力してEnterを押してください。たとえば <code>C:\ComfyUI\main.py</code> があれば、入力するのは <code>C:\ComfyUI</code> です。</li>
+<li><strong>後で導入する場合</strong>は <strong>n または N を入力してEnter</strong> を押します。後から <code>Start.cmd</code> と同じ場所の <code>Install_LTX_Nodes.cmd</code> で導入できます。</li>
+</ul>
+<p><code>Studio is ready</code> と表示されたらキーを押して閉じます。</p></li>
+<li><p><strong><code>Start.cmd</code></strong> を開きます。ブラウザに「最近使ったプロジェクト」が表示されます。次回からはこのファイルだけで起動できます。ブラウザが自動で開かない場合は <code>http://127.0.0.1:8196</code> を開きます。終了は画面右上の「Studioを終了」です。</p></li>
+<li><p>動画にはWindows側から実行できる <strong>ffmpeg と ffprobe</strong> が必要です。Windows用ビルドの両方のexeが入った <code>bin</code> フォルダーをユーザーのPATHに追加します。新しく開いたPowerShellで次の2行が両方ともバージョンを返したら、StudioとComfyUIも起動し直します。<a href="https://ffmpeg.org/download.html">FFmpeg公式のダウンロード案内</a></p></li>
+</ol>
+<div class="sourceCode" id="setup-cb1"><pre class="sourceCode powershell"><code class="sourceCode powershell"><span id="setup-cb1-1"><a href="#setup-cb1-1" aria-hidden="true" tabindex="-1"></a>ffmpeg <span class="op">-</span>version</span>
+<span id="setup-cb1-2"><a href="#setup-cb1-2" aria-hidden="true" tabindex="-1"></a>ffprobe <span class="op">-</span>version</span></code></pre></div>
+<h2 id="setup-2-最小構成をcomfyuiに入れる">2. 最小構成をComfyUIに入れる</h2>
+<p>この例では、Studioと<strong>同じWindows PC</strong>で動くComfyUIを1つ使います。Studioは画像をアップロードし、動画用の区間音声と再開用の潜在データは作品内のファイルパスで受け渡します。</p>
+<h3 id="setup-モデル">モデル</h3>
+<p><strong>最小構成は次の8ファイルすべて</strong>です。開始画像用に3本、動画用に第2パスの仕上げモデルを含む5本を用意します。表のフォルダーは<strong>実際に起動するComfyUIの</strong> <code>models/</code> からの相対パスです。表の名前で各フォルダーの直下に置けば、Studioの標準設定を使えます。LTXは配布ページでログインと利用条件への同意を求められる場合があります。<a href="https://huggingface.co/Comfy-Org/Qwen-Image-2.1">Qwen Image 2.1 配布元</a> · <a href="https://huggingface.co/Lightricks/LTX-2.5">LTX 2.5 配布元</a> · <a href="https://docs.ltx.io/open-source-model/integration-tools/comfy-ui">LTX公式のComfyUI構成</a></p>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>フォルダー</th>
+<th>ダウンロードするファイル</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Qwen 2.1 開始画像</td>
+<td><code>diffusion_models/</code></td>
+<td><a href="https://huggingface.co/Comfy-Org/Qwen-Image-2.1/blob/main/diffusion_models/qwen_image_2.1_int8_convrot.safetensors">qwen_image_2.1_int8_convrot.safetensors</a></td>
+</tr>
+<tr>
+<td>同上</td>
+<td><code>text_encoders/</code></td>
+<td><a href="https://huggingface.co/Comfy-Org/Qwen-Image-2.1/blob/main/text_encoders/qwen3vl_8b_w4a8.safetensors">qwen3vl_8b_w4a8.safetensors</a></td>
+</tr>
+<tr>
+<td>同上</td>
+<td><code>vae/</code></td>
+<td><a href="https://huggingface.co/Comfy-Org/Qwen-Image-2.1/blob/main/vae/qwen_image_2.1_vae_bf16.safetensors">qwen_image_2.1_vae_bf16.safetensors</a></td>
+</tr>
+<tr>
+<td>LTX 2.5 動画・1パス</td>
+<td><code>diffusion_models/</code></td>
+<td><a href="https://huggingface.co/Lightricks/LTX-2.5/blob/main/diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors">ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors</a></td>
+</tr>
+<tr>
+<td>同上</td>
+<td><code>text_encoders/</code></td>
+<td><a href="https://huggingface.co/Lightricks/LTX-2.5/blob/main/text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors">gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors</a></td>
+</tr>
+<tr>
+<td>同上</td>
+<td><code>vae/</code></td>
+<td><a href="https://huggingface.co/Lightricks/LTX-2.5/blob/main/vae/ltx-2.5-video-vae-conv-bf16.safetensors">ltx-2.5-video-vae-conv-bf16.safetensors</a></td>
+</tr>
+<tr>
+<td>同上</td>
+<td><code>vae/</code></td>
+<td><a href="https://huggingface.co/Lightricks/LTX-2.5/blob/main/vae/ltx-2.5-audio-vae-bf16.safetensors">ltx-2.5-audio-vae-bf16.safetensors</a></td>
+</tr>
+<tr>
+<td>LTX 2.5 動画・第2パスの仕上げ（必須）</td>
+<td><code>latent_upscale_models/</code></td>
+<td><a href="https://huggingface.co/Lightricks/LTX-2.5/blob/main/latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors">ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors</a></td>
+</tr>
+</tbody>
+</table>
+<h3 id="setup-カスタムノード">カスタムノード</h3>
+<ul>
+<li><strong>Qwen Image 2.1</strong> は対応版ComfyUIの標準ノードを使います。<code>QwenImage21Cache</code> と <code>TextEncodeQwenImage21</code> が使える版を用意してください。上の3ファイルでテキストからの画像生成と画像参照の両方に対応します。</li>
+<li><strong>動画の読み書き</strong>には、対象ComfyUIのManagerで <code>ComfyUI-VideoHelperSuite</code> を検索してインストールします。手動導入の場合は配布元の手順に沿い、ノード側の依存をそのComfyUIのPythonへ入れます。<a href="https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite">VideoHelperSuite</a> · <a href="https://docs.comfy.org/installation/install_custom_node">ComfyUI公式の導入手順</a></li>
+<li><strong>1パス保存と再開</strong>には、<code>Setup.cmd</code> で導入したStudioノードを使います。<code>custom_nodes/mv_studio_next/</code> に保存、読み込み、お試し入力の3ノードが入ります。初回にスキップした場合や導入先を指定し直す場合は、配布ルートの <strong><code>Install_LTX_Nodes.cmd</code></strong> を実行します。モデルとノードを配置したら、そのComfyUIを再起動してください。</li>
+</ul>
+<h2 id="setup-3-接続先と導入状況を確認する">3. 接続先と導入状況を確認する</h2>
+<ol type="1">
+<li>ブラウザでComfyUIを開き、そのURLを控えます。Studioの画面は既定で8196を使い、ComfyUIの初期確認先は <code>http://127.0.0.1:8188</code> の1件です。別のポートでComfyUIを起動した場合は、「確認するComfyUIの接続先」に<strong>自分のComfyUIが開くURL</strong>を入力します。</li>
+<li>Studioのホームで「導入環境 → 使える機能を確認」を開き、確認する接続先にそのURLを入力して再確認します。<strong>Qwen Image 2.1のT2I／I2I、LTX 2.5の「1パス生成」と「2パス・保存から再開」の両方、ローカルのFFmpeg／ffprobe</strong> が利用可能か確認してください。不足行を開くと、該当ノード・モデルの名前と配置先が分かります。</li>
+<li>使うURLの「確認時に稼働中」の横で <strong>「既定の接続先に指定」</strong> を押します。「既定の接続先」と表示されていれば設定済みです。画像・動画ともこのPCの既定を使います。特定の画像モデルや動画だけ別のComfyUIを使う場合は、その生成設定に個別のURLを保存します。</li>
+</ol>
+<h2 id="setup-4-4秒の素材を読み込む">4. 4秒の素材を読み込む</h2>
+<ol type="1">
+<li><p>配布ルートのフォルダー内でPowerShellを開き、次のコマンドで小さな確認音を作ります。<code>quickstart</code> にあるカット表とMV用SRTに合わせた4秒のWAVです。</p>
+<div class="sourceCode" id="setup-cb2"><pre class="sourceCode powershell"><code class="sourceCode powershell"><span id="setup-cb2-1"><a href="#setup-cb2-1" aria-hidden="true" tabindex="-1"></a>ffmpeg <span class="op">-</span>n <span class="op">-</span>f lavfi <span class="op">-</span>i <span class="st">&quot;sine=frequency=440:duration=4&quot;</span> <span class="op">-</span>af <span class="st">&quot;volume=0.2&quot;</span> <span class="op">-</span>ar <span class="dv">48000</span> <span class="op">-</span>ac <span class="dv">2</span> <span class="st">&quot;.\quickstart\test.wav&quot;</span></span></code></pre></div></li>
+<li><p>ホームで <strong>「＋ 新規プロジェクト」</strong>。作品名を入力し、ZIPの展開先とは別の、書き込み可能な空フォルダーを指定して作成します。</p></li>
+<li><p><strong>「素材 → プロンプトを読み込む」</strong> から <a href="../../quickstart/cuts.csv">quickstart/cuts.csv</a> を読み込みます。シーンボードに <code>C001</code> が1行出ます。</p></li>
+<li><p><strong>「素材 → 原曲・SRT・画像セット → MV用SRTファイルを選ぶ」</strong> から <a href="../../quickstart/mv.srt">quickstart/mv.srt</a> を選びます。対応確認が出たら <code>0:00–0:04</code> が <code>C001</code> に割り当たっていることを確認して適用します。同じ画面の <strong>「原曲を選ぶ」</strong> で <code>quickstart/test.wav</code> を登録します。</p></li>
+<li><p>カット表の横長指定により、開始画像は1024×576、動画は896×512になります。この試運転では <strong>「生成設定 → 動画生成設定」</strong> でLTX 2.5、本番サイズ768×384、24 fpsを選び、「保存」を押します。画像・動画のComfyUI URL欄は空欄で既定の接続先を使います。開始画像の寸法は「生成設定 → 画像生成設定」で変更できます。</p></li>
+</ol>
+<p><strong>自分の曲で始める場合</strong>は、別配布の <code>plan-music-video</code> スキルに音源・歌詞・元の歌詞SRTと曲の長さを渡し、「Qwen Image 2.1、LTX 2.5で制作。開始画像と仮の動画プロンプトを含めて」と伝えます。戻ってきたセットを展開し、上の3、4で <strong>その作品の <code>cuts.csv</code> → 同じセットのMV用SRT → 実際の原曲</strong> の順に登録します。画像参照を使うシーンは「素材 → 参照画像」で登録し、シーンの「プロンプト編集」で割り当てます。試運転のC001は参照なしで描けます。</p>
+<p>スキルで決めた横長・縦長・正方形は、初回の <code>cuts.csv</code> を通して開始画像・動画・超解像の向きに反映されます。たとえば正方形なら開始画像768×768、動画704×704、超解像1440×1440から始まり、超解像は960×960にも変更できます。開始画像には27種類のプリセットとカスタム入力があります。</p>
+<h2 id="setup-5-静止画を1枚作りその画像を動画にする">5. 静止画を1枚作り、その画像を動画にする</h2>
+<ol type="1">
+<li>シーンボードを <strong>「静止画」</strong> にします。<code>C001</code> のみチェックし、候補数を1枚にして <strong>「選択シーンを生成」</strong> を押します。窓辺の画像候補が表示されたら「採用」を押します。</li>
+<li><code>C001</code> の画像候補の <strong>「この画像で1パス生成」</strong> を押します。予約が通ると「動画」タブに移ります。第1パスの候補を開き、カーテンの動きを確認します。この時点では指定した幅・高さの半分（384×192）です。</li>
+<li>その候補の <strong>「この1パスを仕上げる」</strong> を押します。Studioが保存した第1パスの潜在データを使って、第2パスを実行します。<strong>「2パス完成」の動画候補</strong>を開き、指定解像度（この例では768×384）、約4秒の映像、確認音を確かめて「採用」すれば、最初のシーンは完成です。作品フォルダーの <code>generated/images/</code> に開始画像のPNG、<code>generated/clips/</code> に各パスのMP4があります。</li>
+</ol>
+<p>この試運転素材で確認した第2パスのクリップは768×384、24 fps、96フレーム（4.00秒）、音声はAACでした。</p>
+<h2 id="setup-6-本番mp4を保存する">6. 本番MP4を保存する</h2>
+<ol type="1">
+<li>「書き出し → 動画・WAVを書き出す」を開きます。「元の採用動画」と「無劣化結合（形式不一致なら停止）」を選び、「本番MP4を書き出す」を押します。</li>
+<li>「本番MP4 · 完了」の「再生」で4秒の映像と確認音を確かめます。「保存先を開く」で作品内の <code>exports/final/</code> を開けます。途中の候補やプレビュー動画とは別に、ここに作品として渡せるMP4が保存されます。</li>
+</ol>
+<h2 id="setup-任意機能を足すとき">任意機能を足すとき</h2>
+<table>
+<thead>
+<tr>
+<th>使いたい機能</th>
+<th>追加するもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>LTX 2.5で動画の人物を参照</td>
+<td><code>ComfyUI-LTX2.5-MSR</code> と <code>models/loras/LTX-2.5-Licon-MSR-V2.safetensors</code>。使用するシーンの人物参照を有効にして参照画像を設定します。<a href="https://github.com/liconstudio/ComfyUI-LTX2.5-MSR">ノード</a> · <a href="https://huggingface.co/LiconStudio/LTX-2.5-Multiple-Subject-Reference">LoRA</a></td>
+</tr>
+<tr>
+<td>LTX 2.3を選ぶ</td>
+<td>2.3専用の本体、テキストエンコーダーとprojection、映像・音声VAE、仕上げ用latent upscaler。Studioの標準2.3構成はGGUFローダーを使います。正確な選択名はホームの2.3の行を開いて確認できます。<a href="https://huggingface.co/Lightricks/LTX-2.3">モデル</a> · <a href="https://github.com/city96/ComfyUI-GGUF">ComfyUI-GGUF</a></td>
+</tr>
+<tr>
+<td>初代Qwen Imageで静止画を作る</td>
+<td>下表のFP8本体・テキストエンコーダー・VAE・Lightning 4-step V2.0 LoRAの4点。ComfyUI標準ノードでT2Iを実行します。</td>
+</tr>
+<tr>
+<td>Qwenの拡散モデルだけをGGUFで使う</td>
+<td><a href="https://github.com/city96/ComfyUI-GGUF">ComfyUI-GGUF</a>と、選んだ世代の拡散モデルを追加します。初代なら <code>qwen-image-Q4_K_M.gguf</code> などを選び、下表のテキストエンコーダー、VAE、LoRAを使います。2.1には2.1用の重みを選びます。<a href="https://huggingface.co/city96/Qwen-Image-gguf/tree/main">初代QwenのGGUF</a></td>
+</tr>
+<tr>
+<td>Anima・HiDream-O1で静止画を作る</td>
+<td>Animaの標準構成はBase、Qwen3 0.6B、VAE、Ref Adapter v2と専用ノード。HiDream-O1 Fullは専用チェックポイントを使う試用構成です。必要ファイルは「導入環境」の各モデル行に表示されます。<a href="https://huggingface.co/circlestone-labs/Anima">Anima</a> · <a href="https://github.com/ArcAnima/ComfyUI-Anima-Ref-Adapter">Anima参照ノード</a></td>
+</tr>
+<tr>
+<td>完成クリップの超解像</td>
+<td><code>Setup.cmd</code> の実行後、同じフォルダーの <strong><code>Install_RealESRGAN.cmd</code></strong> を開きます。Real-ESRGANのVulkan実行ツールと重みを使う、動画生成後の処理です。</td>
+</tr>
+<tr>
+<td>生成のノード・ステップ時間を見る</td>
+<td><code>Setup.cmd</code> を済ませ、同じフォルダーの <strong>Install_Diagnostics.cmd</strong> を実行します。Studio用Pythonに <code>websocket-client</code> が入ります。Studioを再起動し、「ツール → 生成診断」で「導入済み」を確認してから生成してください。過去の記録はそのままです。</td>
+</tr>
+</tbody>
+</table>
+<h3 id="setup-初代qwen-image--lightning-4-step-v20-の標準構成">初代Qwen Image · Lightning 4-step V2.0 の標準構成</h3>
+<p>「導入環境」で初代のFP8行が「利用可能な構成」と表示されたら、この構成で開始画像を生成できます。初期値は4ステップ、CFG 1、LoRA強度1です。<a href="https://docs.comfy.org/tutorials/image/qwen/qwen-image">ComfyUIのQwen-Image導入例</a> · <a href="https://huggingface.co/lightx2v/Qwen-Image-Lightning">Lightning LoRA配布元</a></p>
+<table>
+<thead>
+<tr>
+<th>配置先（ComfyUI内）</th>
+<th>ファイル</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>models/diffusion_models/</code></td>
+<td><code>qwen_image_fp8_e4m3fn.safetensors</code></td>
+</tr>
+<tr>
+<td><code>models/text_encoders/</code></td>
+<td><code>qwen_2.5_vl_7b_fp8_scaled.safetensors</code></td>
+</tr>
+<tr>
+<td><code>models/vae/</code></td>
+<td><code>qwen_image_vae.safetensors</code></td>
+</tr>
+<tr>
+<td><code>models/loras/</code></td>
+<td><code>Qwen-Image-Lightning-4steps-V2.0-bf16.safetensors</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="setup-途中で止まったとき">途中で止まったとき</h2>
+<table>
+<thead>
+<tr>
+<th>表示・症状</th>
+<th>確認する場所</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>py</code> が見つからない・Pythonを指定したい</td>
+<td>PowerShellで <code>.\Setup.cmd "C:\実際の場所\python.exe"</code> としてWindows用Pythonを指定します。既存の有効な <code>.venv</code> は再利用します。壊れた環境や別のPythonで作った環境を切り替えるときはStudioを終了し、展開先の <code>.venv</code> を別名で退避してから再実行します。</td>
+</tr>
+<tr>
+<td>pipで止まる・Pillowが見つからない</td>
+<td>パッケージ取得時のエラーとネットワーク設定を確認し、同じフォルダーで <code>Setup.cmd</code> を再実行します。</td>
+</tr>
+<tr>
+<td><code>LTX node installation did not finish</code> と出る</td>
+<td>StudioのPython環境は準備済みです。配布ルートの <code>Install_LTX_Nodes.cmd</code> を開き、書き込み可能で <code>main.py</code> と <code>custom_nodes</code> のあるComfyUIフォルダーを指定してください。導入後はそのComfyUIを再起動します。</td>
+</tr>
+<tr>
+<td>導入環境が「未確認」、または作品だけ生成に失敗</td>
+<td>ComfyUIのURLをブラウザで開き、既定の接続先と画像・動画の個別指定を確認します。「プロジェクト → 必要なモデル・機能」で、その作品が実際に使う構成を照合できます。</td>
+</tr>
+<tr>
+<td>モデルやノードの名前が不足一覧に出る</td>
+<td>対象ComfyUIのフォルダー、ファイル名、Managerの導入結果を確認してComfyUIを再起動します。標準ノードが見つからない場合は、そのモデルを扱える版に更新します。</td>
+</tr>
+<tr>
+<td><code>generic-video</code> で動画を予約できない</td>
+<td>シーンの「動画の文」で生成先をローカルLTXにし、英語の動画プロンプトを保存します。スキルからそのシーンだけの <code>updates.json</code> を受け取って更新する方法もあります。</td>
+</tr>
+<tr>
+<td>VRAM不足</td>
+<td>まず1シーン・候補1つで試します。動画生成設定で小さい本番サイズを選べます。8～12GBで動く範囲はモデル、量子化、尺・解像度に依存します。</td>
+</tr>
+</tbody>
+</table>
+<h2 id="setup-english-quick-start">English quick start</h2>
+<p>For your own MV, open the separately distributed <code>plan-music-video</code> skill in your chat. Provide section-tagged lyrics, the original lyric SRT and the exact song length, including the outro. Agree on the framing, sections and shots, then request the still and provisional video prompts for your chosen models. In step 3, use the returned <code>cuts.csv</code>, its matching <strong>MV</strong> SRT, and your song. After choosing stills, use <strong>Export → Export chosen</strong> and give that ZIP to the skill for review. Import the returned <code>updates.json</code> via <strong>Assets → Import prompts</strong>, then finish and choose a final clip for each scene. For the four-second setup exercise, use the supplied files below.</p>
+<p>For your own song, choose landscape, portrait or square with the planner. Importing the first cut sheet sets the still, video and upscale sizes. You can then change each independently. Stills have 27 presets and custom dimensions. Square upscales offer 1440×1440 and 960×960.</p>
+<ol type="1">
+<li>Extract the entire ZIP on Windows. With 64-bit Python 3.10+ including Tcl/Tk installed, run <strong>Setup.cmd</strong>. At the LTX prompt, press <strong>Enter</strong> to install the bundled nodes and enter the ComfyUI folder containing <code>main.py</code> and <code>custom_nodes</code>. To defer, type <strong>n</strong> or <strong>N</strong> and press Enter. Once setup finishes, run <strong>Start.cmd</strong> from the extracted root. Use <strong>EN</strong> to switch the UI. Put both FFmpeg and ffprobe on PATH.</li>
+<li>Use one ComfyUI instance on the same PC. Install <strong>all eight model files</strong> from the table under <code>models/</code>, including the LTX latent spatial upscaler required to finish at the target resolution. Install <strong>ComfyUI-VideoHelperSuite</strong> through Manager. If you skipped the Studio nodes during setup, run <strong>Install_LTX_Nodes.cmd</strong> beside <strong>Start.cmd</strong>. Restart ComfyUI after installing the nodes and models. Check that Qwen Image 2.1, both LTX 2.5 passes, and FFmpeg/ffprobe are available on the Studio home screen.</li>
+<li>On the Studio home screen, the initial ComfyUI URL is <code>http://127.0.0.1:8188</code>. If yours differs, enter it under <strong>ComfyUI servers to check</strong>, click <strong>Check available features</strong>, then choose <strong>Set as default server</strong> next to your running ComfyUI. Create a new project in a separate folder. Run the FFmpeg command in section 4 from the ZIP root to make the four-second test audio. Import <strong>quickstart/cuts.csv</strong> via <strong>Assets → Import prompts</strong>, then <strong>quickstart/mv.srt</strong> and <strong>quickstart/test.wav</strong> via <strong>Song, SRT &amp; image bundle</strong>.</li>
+<li>Both Qwen Image 2.1 and LTX use this PC's default when their URL fields are blank. Choose LTX 2.5 in video settings and set the production size to 768×384 at 24 fps. In <strong>Stills</strong>, select C001 and generate one candidate. Choose the still, click <strong>Pass 1 from this still</strong>, and check the motion in the 384×192 preview.</li>
+<li>On that candidate, click <strong>Finish this pass 1</strong>. Play the <strong>Pass 2 final</strong> clip, check the sound and the 768×384 picture, and choose it. The project keeps the candidates in <code>generated/clips/</code>. Real-ESRGAN is optional.</li>
+<li>Open <strong>Export → Export video / WAV</strong>, select <strong>Original adopted clips</strong> and <strong>Lossless join (stop on incompatibility)</strong>, then click <strong>Export final MP4</strong>. When the result reads <strong>Complete</strong>, use <strong>Play</strong> or <strong>Show in folder</strong>. The finished music video is in <code>exports/final/</code>.</li>
+</ol>
+<p>For detailed timing of ComfyUI nodes and steps, run <strong>Install_Diagnostics.cmd</strong> next to <strong>Start.cmd</strong> after setup. Restart Studio, open <strong>Tools → Generation diagnostics</strong> to check the installation, then generate a clip. Basic records are available with the standard setup.</p>
+</article>
+<article id="project">
+<h1 id="project-1-始め方とプロジェクト">1. 始め方とプロジェクト</h1>
+<p><a href="#contents">目次</a> · <a href="#environment">次：実行環境と生成設定</a></p>
+<h2 id="project-何を用意するか">何を用意するか</h2>
+<p>初めてのMV制作には、次の材料を用意します。</p>
+<table>
+<thead>
+<tr>
+<th>材料</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>完成した曲の音源</td>
+<td>タイムライン再生、動画生成への音声入力、完成MVの音声</td>
+</tr>
+<tr>
+<td>正しい歌詞</td>
+<td>スキルでの企画と歌詞区間の確認</td>
+</tr>
+<tr>
+<td>歌詞の発声時刻が入った元のSRT</td>
+<td>スキルが映像のカット割りを考えるための資料</td>
+</tr>
+<tr>
+<td>曲の正確な長さ</td>
+<td>前奏・間奏・後奏も含めた全体の区切り</td>
+</tr>
+<tr>
+<td>人物などの参照画像</td>
+<td>参照を使う画像生成で必要。T2Iだけなら必須ではない</td>
+</tr>
+</tbody>
+</table>
+<h3 id="project-カット割りを決めるまで">カット割りを決めるまで</h3>
+<ol type="1">
+<li>制作スキルを使えるチャットで、セクションタグ付きの歌詞、元の歌詞SRT、曲尺を渡します。例えば最後の歌詞が1:18で終わっても音源が1:24まであれば、曲尺は1:24です。スキルは残りの6秒も映像に割り当てます。</li>
+<li>横長・縦長・正方形を選び、実写／アニメ、人物、舞台、歌うカットと情景カットを相談します。「サビに入ると初めて顔を見せる」などの意図はここで伝えます。</li>
+<li>セクション案の後で、カットごとの時刻・歌詞・構図を見ます。前奏・間奏・後奏にも絵があるか、カメラの動きが決めた尺に収まるかを確認し、分割・統合したい箇所を伝えます。</li>
+<li>英文の生成指示を作る前に、静止画モデル・動画モデルと参照画像の用途を伝えます。ローカル動画ではLTX 2.3または2.5を指定します。最初のカット表で開始画像と仮の動画指示の両方を受け取れば、Studioで1シーンずつ試せます。</li>
+</ol>
+<p>スキルから最初に受け取る主なものは、<code>cuts.csv</code>、<strong>MV用SRT</strong>、企画書です。 <code>cuts.csv</code> には、各シーンの開始画像プロンプトと仮の動画プロンプトが含まれます。 参照画像を新しく作った場合はそれも受け取ります。</p>
+<p><strong>元の歌詞SRTとMV用SRTは別物です。</strong> 元のSRTは発声の区切り、MV用SRTは映像の区切りを表します。 ファイル名だけで判断せず、同じ初回セットのCSVとMV用SRTを組み合わせてください。</p>
+<h2 id="project-studioを起動する">Studioを起動する</h2>
+<p>StudioはPythonのサーバーを起動し、ブラウザに画面を表示するアプリです。 公開ZIPでは、展開したルートの <strong>Setup.cmd</strong> で初回セットアップを行い、<strong>Start.cmd</strong> で起動します。<a href="#setup">配布版の導入ガイド</a> 既定の画面は <code>http://127.0.0.1:8196</code> です。ComfyUIの画面とは別です。</p>
+<p>生成する場合は、使うモデルとノードを入れたComfyUIも起動します。 サンプルの閲覧・既存の画像や動画の再生にはComfyUIは不要です。 必要環境の詳細は<a href="#environment">第2章</a>を参照してください。</p>
+<p>起動直後は、最近使った最大9作品と新規作成・開くボタンが表示されます。 作品をまだ開いていなくても6つのフローの説明を読めます。 「導入環境 → 使える機能を確認」では、モデル・ノード・超解像ツールの導入状況を確認できます。使わない任意機能の不足は異常ではありません。詳しくは<a href="#environment">導入環境チェック</a>を参照してください。</p>
+<h2 id="project-最初のプロジェクトを作る">最初のプロジェクトを作る</h2>
+<ol type="1">
+<li>ホームの「＋ 新規プロジェクト」、上部の「＋」、または「プロジェクト → 新規プロジェクト」を押します。</li>
+<li>プロジェクト名を入力します。</li>
+<li>保存先フォルダーを選びます。1フォルダーを1作品に使います。</li>
+<li>「作成」を押します。</li>
+</ol>
+<p>指定した場所に <code>作品名.mvproj</code> と、制作状態を保存する領域が作られます。 音源・歌詞などをすでに置いたフォルダーでも、別のStudioプロジェクトがなければ使えます。 プロジェクトの中にさらに別のプロジェクトを作る運用は避け、作品ごとに独立した場所を選んでください。</p>
+<p>例：</p>
+<pre class="text"><code>MV作品/
+  新しい曲/
+    新しい曲.mvproj
+    inputs/
+    refs/
+    generated/
+    exports/
+    handoff/
+    _studio/</code></pre>
+<p>フォルダーが全て最初から同じ内容で埋まるわけではありません。各操作に応じてファイルが増えます。</p>
+<h2 id="project-初回セットを登録する順序">初回セットを登録する順序</h2>
+<h3 id="project-1cutscsvを読む">1：cuts.csvを読む</h3>
+<p>「素材 → プロンプトを読み込む」から、初回セットの全曲 <code>cuts.csv</code> を選びます。 空の作品では「カット表を開く」からも進めます。 シーンボードに <code>C001</code> などのID、区間、シーンの説明が並ぶことを確認します。</p>
+<h3 id="project-2同じセットのmv用srtを登録する">2：同じセットのMV用SRTを登録する</h3>
+<p>「素材 → 原曲・SRT・画像セット」を開き、「MV用SRTファイルを選ぶ」で登録します。 パス欄を使う場合は対象SRTを指定して「SRT更新」を押します。</p>
+<p>対応確認の画面が出たら、映像区間と引き継ぐシーンが合っているか確かめます。 右側が空欄の行は新規シーンとして扱われます。すでにプロンプトがあるシーンを、誤って新規扱いにしないよう確認してください。 判断できなければキャンセルできます。この時点では対応は確定していません。</p>
+<h3 id="project-3音源を登録する">3：音源を登録する</h3>
+<p>同じ「原曲・SRT・画像セット」画面の「原曲を選ぶ」で完成音源を登録します。 MP3、WAV、M4A、FLAC、OGG、AACを選べます。読み込みにはFFmpegを使います。 曲頭から曲末まで再生・シークでき、MV用SRTの最終区間が曲の長さと合っていることを確認します。</p>
+<h3 id="project-4参照画像を登録する">4：参照画像を登録する</h3>
+<p>「素材 → 参照画像」の「画像を追加」で、必要なPNG／JPEG／WebPを登録します。 その後、各シーンの「プロンプト編集」で、参照の入力順と使うファイルを確認します。 ファイルを登録するだけで、全シーンに自動で同じ参照が割り当たるとは限りません。</p>
+<h3 id="project-5生成環境を確認する">5：生成環境を確認する</h3>
+<p>画像用と動画用の接続先、モデル、設定ワークフローを確認します。 いきなり全曲を予約せず、まず1シーンで画像と動画が生成できることを確認すると、不足設定を見つけやすくなります。</p>
+<p>音源と参照画像の登録順は柔軟に変えられますが、最初の区切り合わせは <strong>CSV → 同じセットのMV用SRT</strong> で行います。</p>
+<h2 id="project-ファイルを置くこととstudioへ反映すること">ファイルを置くことと、Studioへ反映すること</h2>
+<p>歌詞や企画書を作品フォルダーに保存するだけでは、Studioのシーンやプロンプトは更新されません。 資料の保管には「プロジェクト → 資料をコピー…」も使えます。 CSV／JSONを制作状態へ反映するには「プロンプトを読み込む」、SRTには専用の読み込み操作を使います。</p>
+<p>スキルから渡された初回ZIPを、何でも「完成画像セットZIPを開く」に渡すわけではありません。 通常の初回セットは展開してCSVとMV用SRTをそれぞれ登録します。完成画像セットの読み込みは、対応する形式の画像確認用セットに使います。</p>
+<h2 id="project-別配布サンプルを開く">別配布サンプルを開く</h2>
+<ol type="1">
+<li>サンプルZIPを任意の書き込み可能な場所に展開します。</li>
+<li>「プロジェクトを開く」で、展開先の <code>.mvproj</code> を選びます。</li>
+<li>完成済みの画像・動画を再生し、必要なら編集します。</li>
+</ol>
+<p>サンプルも普通のプロジェクトです。編集内容は展開先へ自動保存されます。 元の状態を残す場合は、編集前に「名前を付けて保存」でコピーするか、元のZIPを保管します。 CSV／SRTは登録済みです。生成し直したいときだけ「プロジェクト → 必要なモデル・機能」を開きます。作品の現在の設定で新しい1パスを作る場合と、サンプルに保存済みの1パスを仕上げる場合では、必要なモデル・ノードが違うことがあります。</p>
+<h2 id="project-保存開き直し別名保存">保存、開き直し、別名保存</h2>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>動作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>自動保存</td>
+<td>採用・設定・プロンプトなど、確定した操作を作品に保存</td>
+</tr>
+<tr>
+<td>保存／Ctrl+S</td>
+<td>状態を保存し、不足素材を確認。内部DBの保存時点も記録</td>
+</tr>
+<tr>
+<td>名前を付けて保存</td>
+<td>空の別フォルダーへ、素材・候補・履歴を含む独立コピーを作り、そちらを開く</td>
+</tr>
+<tr>
+<td>閉じる</td>
+<td>選択中の作品を閉じる。作品ファイルは消さない</td>
+</tr>
+<tr>
+<td>プロジェクトを開く</td>
+<td><code>.mvproj</code> を選んで再開。上部ドロップダウンからも開ける</td>
+</tr>
+</tbody>
+</table>
+<p>テキスト入力欄に打っただけの文は、編集画面の「保存」等で確定してください。 自動保存は「画面に入力途中の内容を全て常時保存する」という意味ではありません。</p>
+<p>複数作品を開いて切り替えられます。生成は予約した作品に対して続きます。 同じ作品を別のStudioが使用中の場合、後から開いた方は読み取り専用です。</p>
+<h2 id="project-移動と終了">移動と終了</h2>
+<p>作品を移すときは、生成・書き出しを完了または停止し、作品を閉じてから<strong>フォルダー全体</strong>を移します。 移動先の <code>.mvproj</code> を開きます。最近使った一覧が旧場所を指していたら、新しい場所を指定し直します。 別PCでの生成には、そのPCのComfyUI・モデル・実行ツールの設定が必要です。</p>
+<p>Studioを終了するときは、上部の「Studioを終了」を押して確認します。 生成・予約・書き出しなどが進行中なら終了できないため、表示された処理を確認します。 ComfyUIはStudioとは別のプログラムなので、この操作では停止しません。 ブラウザのタブを閉じるだけではStudioのサーバー終了にはなりません。</p>
+<p>旧版の共有DB形式を新版へ直接読み込むことはできません。旧作品は旧版で扱います。</p>
+</article>
+<article id="environment">
+<h1 id="environment-2-実行環境と生成設定">2. 実行環境と生成設定</h1>
+<p><a href="#contents">目次</a> · <a href="#project">前：始め方</a> · <a href="#stills">次：画面と開始画像</a></p>
+<h2 id="environment-studioと生成環境の役割">Studioと生成環境の役割</h2>
+<table>
+<thead>
+<tr>
+<th>構成</th>
+<th>担当</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>StudioのPython環境</td>
+<td>プロジェクト、UI、候補、採用、受け渡し、生成予約の管理</td>
+</tr>
+<tr>
+<td>ブラウザ</td>
+<td>操作画面と再生</td>
+</tr>
+<tr>
+<td>ComfyUI</td>
+<td>ローカルの画像・LTX動画生成</td>
+</tr>
+<tr>
+<td>FFmpeg／ffprobe</td>
+<td>音源の処理、動画検査、プレビュー・結合・超解像の前後処理</td>
+</tr>
+<tr>
+<td>Real-ESRGAN実行ツールと重み</td>
+<td>動画の超解像。ComfyUIとは独立</td>
+</tr>
+</tbody>
+</table>
+<h2 id="environment-100の開発検証環境">1.0.0の開発・検証環境</h2>
+<p>初版はWindows 64ビット向けのプロトタイプです。次の表は開発機の実構成です。ご自身のPCに用意するものは、次の「使い方別の必要環境」で選べます。</p>
+<table>
+<thead>
+<tr>
+<th>項目</th>
+<th>開発・検証で使用した構成</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>OS・ブラウザ</td>
+<td>Windows 11 Home 64ビット（26H2、ビルド26300.9974）、Microsoft Edge</td>
+</tr>
+<tr>
+<td>CPU・メモリ</td>
+<td>Intel Core i5-12400F、システムRAM 96 GB</td>
+</tr>
+<tr>
+<td>生成用GPU</td>
+<td>NVIDIA GeForce RTX 5060 Ti、専用VRAM 16 GB、ドライバー617.42</td>
+</tr>
+<tr>
+<td>Studio用Python</td>
+<td>開発は3.10.6。公開用ZIPの初回セットアップと通し試験は3.12.10、Pillow 13.0.0</td>
+</tr>
+<tr>
+<td>ComfyUI側</td>
+<td>ComfyUI 0.37.0、フロントエンド1.53.6、Python 3.12.10、PyTorch 2.14.0+cu130</td>
+</tr>
+<tr>
+<td>映像・音声処理</td>
+<td>FFmpeg／ffprobeのWindowsビルド <code>2026-02-02-git-7e9fe341df</code></td>
+</tr>
+</tbody>
+</table>
+<p>公開前の通し試験では、Qwen Image 2.1で開始画像を作り、LTX 2.5の第1パスを保存してStudioを再起動しました。保存した候補から第2パスを再開し、4秒・24 fps・768×384の音声付きMP4を書き出せました。外部素材のみでも、ComfyUIへの接続を遮断した状態で3シーンを取り込み、本番MP4まで確認しました。</p>
+<p>VRAM 8〜12 GBのGPUで同じ手順が完走するかは未検証です。macOS・Linuxでのセットアップと生成も未検証です。</p>
+<h2 id="environment-使い方別の必要環境">使い方別の必要環境</h2>
+<table>
+<thead>
+<tr>
+<th>使い方</th>
+<th>準備するもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>完成したサンプルを開いて再生</td>
+<td>Windowsの64ビット版Python 3.10以上（Tcl/Tk・pip・venv付き）。本体を展開し、<code>Setup.cmd</code> → <code>Start.cmd</code>。別途展開した作品の <code>.mvproj</code> を開く</td>
+</tr>
+<tr>
+<td>外部生成した素材を取り込み、原曲に合わせて結合</td>
+<td>上記に加え、WindowsのPATHにFFmpegとffprobe。素材を各シーンに取り込み、完成動画を採用する</td>
+</tr>
+<tr>
+<td>開始画像から指定解像度の動画までローカルで生成</td>
+<td>上記に加え、同じPCの対応版ComfyUI、Qwen Image 2.1の3ファイル、LTX 2.5の5ファイル、VideoHelperSuite、Studio用LTXノード。LTXの5本目は第2パスの仕上げ用</td>
+</tr>
+<tr>
+<td>完成映像の超解像／詳細な速度計測</td>
+<td>使う機能に応じて <code>Install_RealESRGAN.cmd</code>／<code>Install_Diagnostics.cmd</code>。いずれも配布ルートにある</td>
+</tr>
+</tbody>
+</table>
+<p><code>Setup.cmd</code> はStudio専用のPython環境にPillowを入れます。モデルやVideoHelperSuiteは、生成を担当するComfyUI側に用意します。モデルごとの正確なファイル名・取得先と配置先は<a href="#setup">最小構成のファイル一覧と試運転</a>にあります。</p>
+<h2 id="environment-起動画面で導入状況を確認する">起動画面で導入状況を確認する</h2>
+<p>プロジェクト未選択のホームにある「導入環境 → 使える機能を確認」を押します。生成設定に登録されたComfyUIを調べ、静止画モデル、LTX 2.3／2.5の各段階、MSR等の任意機能、FFmpeg・超解像を一覧表示します。</p>
+<ul>
+<li><strong>利用可能な構成</strong>：必要なノードと標準モデルのファイル名を確認できたもの。項目を開くと、利用できる接続先と確認したファイルが分かります。</li>
+<li><strong>追加導入が必要</strong>：そのモデル・機能を使う場合に必要なものが不足しています。項目を開くとノード名、ノードパッケージ、モデル名と配置先が分かります。使わない機能はそのままで構いません。</li>
+<li><strong>未確認</strong>：ComfyUIが未起動・未接続などで確認できません。未導入と断定しません。起動後に「再確認」を押してください。</li>
+</ul>
+<p>GGUFやMSRの不足は、それを使う構成だけに反映します。別々のComfyUIにあるモデルとノードを合算して利用可能とは判定しません。LTXの1パスと仕上げは別に確認し、音源処理に必要なこのPCのFFmpeg／ffprobeもチェックします。</p>
+<p>初回の既定接続先は <code>http://127.0.0.1:8188</code> です。「確認するComfyUIの接続先」には現在の既定と個別指定が並びます。確認先は1行に1件、最大6件です。空欄ならこのPCのツールだけを確認します。「確認時に稼働中」の横で <strong>「既定の接続先に指定」</strong> を押すと、このPCの全作品で、個別指定のない生成先にそのURLを使います。</p>
+<p>この一覧は<strong>Studioの標準構成</strong>を基準にした導入チェックです。Animaは現在のT2I／Ref Adapter v2構成、HiDreamはFull構成として確認します。既知のモデル系列のGGUFも識別しますが、別の量子化・独自のファイル名・プロジェクトで選んだ別構成をすべて判定するものではありません。設定ワークフローで選択した値は、従来どおり生成時にも確認されます。</p>
+<p>モデルのロードやGPU生成、インストールは行いません。利用可能表示はVRAM容量・生成品質・実行成功の保証ではありません。Real-ESRGANも実行ファイルと各モデルファイルの存在を確認するもので、Vulkan動作は試運転で確認します。詳細診断の <code>websocket-client</code> はStudio側Pythonの任意依存であり、なくても基本記録と生成は使えます。</p>
+<h2 id="environment-このプロジェクトに必要な構成を確認する">このプロジェクトに必要な構成を確認する</h2>
+<p>作品を開いて <strong>「プロジェクト → 必要なモデル・機能」</strong> を押します。起動画面の標準構成一覧とは別に、作品で選択中の設定と保存された生成履歴から集計します。読み取り専用で開いた作品でも使用できます。</p>
+<table>
+<thead>
+<tr>
+<th>表示区分</th>
+<th>集計するもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>静止画・現在の設定</td>
+<td>各シーンの生成先・生成方式と、そのプロジェクトの設定ワークフローで選んだモデル／LoRA／ノード。再生成する場合の要件</td>
+</tr>
+<tr>
+<td>動画・現在の設定で新規生成</td>
+<td>プロジェクトの既定LTXとシーン別上書き、人物参照MSR、モデル別設定。1パスから2パスまでの構成</td>
+</tr>
+<tr>
+<td>保存済み1パス・第2パスの再開</td>
+<td>完了した各1パス候補の保存ワークフローから、第2パスの実行部分だけを抽出。採用候補の印と、現在の設定との違いを表示</td>
+</tr>
+<tr>
+<td>超解像・書き出し</td>
+<td>選択中のReal-ESRGANモデルと実行ツール、FFmpeg／ffprobe。超解像は実行する場合の任意要件</td>
+</tr>
+</tbody>
+</table>
+<p>各行に使用シーンを表示します。行を開くと、不足項目・確認済みファイル・ノードの配布元・モデルの配置先が分かります。保存済み1パスではシーン番号と候補番号、採用の有無、当時の参照画像名も表示します。</p>
+<p>例えば、MSRで1パスを生成した後にシーンのMSRを解除しても、その1パスの再開にはMSRが必要です。以前のKJローダーで保存した1パスを続行する場合も、そのノードが必要構成に残ります。保存したワークフローを現在の設定で置き換えることはしません。latentやワークフローが失われている候補は、その不足を表示します。</p>
+<p>現在のシーンで使っていないモデル設定の保存枠、アーカイブ済みシーン、再開対象でない完成動画の過去のモデルは追加しません。完成済み素材の閲覧・再生には、生成モデルは不要です。超解像も、完成済み動画を再生するだけなら導入不要です。</p>
+<p>一覧を開くと、一度だけ<strong>実際の生成先</strong>に接続してモデル・ノードを照合します。別のComfyUIに導入されていても、生成先にない場合は不足として表示します。未接続は「未確認」です。LTX 2.3のGGUFが自動選択で、該当モデルが複数あって決められない場合は、設定確認の案内が出ます。</p>
+<p>結果は確認時点の情報です。「設定と環境を再確認」で更新できます。モデルのロード・生成・導入・設定の書き換えは行いません。また、素材やプロンプトの準備、VRAM容量、生成成功を検証する画面ではありません。</p>
+<h2 id="environment-接続先を取り違えない">接続先を取り違えない</h2>
+<p>Studioの画面URL（既定8196）とComfyUIのURLは別です。 ホームで、<strong>実際に使うモデルが入っているComfyUI</strong>を既定の接続先に指定します。 ポート番号だけで「このモデル用」と決まるわけではありません。</p>
+<p>例：<code>http://127.0.0.1:8189</code> で起動したComfyUIが、別フォルダーのモデルを自動的に認識するとは限りません。 モデルファイルを入れた環境と、起動しているComfyUIの環境が一致しているかを確認してください。 Studioを再起動しても、ComfyUIのモデル一覧やカスタムノードは更新されません。</p>
+<p>別の接続先が必要なときは「生成設定 → 画像生成設定」で画像モデルを選び、URLを入力して「接続を確認して保存」を押します。「動画生成設定」の個別URLはLTX 2.3と2.5で共通です。従来保存した個別URLも優先されます。「個別指定を解除」で既定の接続先に戻せます。</p>
+<p>「ツール → GPUメモリを解放」には既定・すべての個別指定・直前に使った接続先が並びます。同じURLは1行にまとまります。解放したい接続先にチェックを入れて「解放する」を押します。 接続先URLと超解像の実行ファイルの場所はPC側の設定です。作品を別PCへ移したときは再設定します。</p>
+<h2 id="environment-画像モデルの選択">画像モデルの選択</h2>
+<p>シーンで実際に使う画像モデルは、初回のカット表または各シーンの「プロンプト編集」で指定します。「生成設定 → 画像生成設定」のモデル選択は、そのモデルの接続先や設定ワークフローを編集するためのものです。例えばC007だけAnimaを試すときは、Anima用の文・参照を用意してC007の生成先を変えます。</p>
+<table>
+<thead>
+<tr>
+<th>生成先</th>
+<th>現在の使い方</th>
+<th>参照の注意</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Qwen Image 2.1</td>
+<td>T2I、参照つき一段階、背景に人物追加、人物差し替え</td>
+<td>プロンプト内の参照番号と実際の入力順を合わせる</td>
+</tr>
+<tr>
+<td>初代Qwen Image · Lightning 4-step V2.0</td>
+<td>T2Iのみ。標準はFP8本体＋Lightning LoRA、4ステップ・CFG 1</td>
+<td>年代・髪型・衣装等を揃える人物表現をスキルで設計できる</td>
+</tr>
+<tr>
+<td>Anima Base + Ref Adapter v2</td>
+<td>T2I、人物参照からの一段階生成</td>
+<td>人物参照は1枚。完成場面の指示は画像プロンプトへ書く</td>
+</tr>
+<tr>
+<td>HiDream-O1 Full</td>
+<td>お試し対応</td>
+<td>他モデルの文を自動変換しない。高解像度での負荷・品質を確認して使う</td>
+</tr>
+</tbody>
+</table>
+<p>画像モデルを切り替えるだけでは、プロンプトの方言も自動的に最適化されるわけではありません。 変更後のモデルで使う文と生成方式をスキルへ相談してください。 <code>generic-image</code> は保存用の汎用プロファイルで、選ぶだけで任意のローカル画像モデルが動く設定ではありません。</p>
+<p>初代QwenのFP8標準構成はComfyUIの標準ノードで使えます。「導入環境」のGGUF行は独立した任意構成です。StudioではComfyUI-GGUFで初代の拡散モデルだけを読み替え、テキストエンコーダー、VAE、4-step LoRAには標準構成と同じファイルを使います。</p>
+<h3 id="environment-animaの参照生成">Animaの参照生成</h3>
+<p>現在の構成はAnima Base、Qwen3 0.6B、VAE、Ref Adapter v2です。 参照I2Iには <strong>ComfyUI-Anima-Ref-Adapter</strong> と <code>anima_ref_adapter_v2_r64.safetensors</code> が必要です。 モデルの設定ワークフローの初期値は1280×720・30ステップです。作品共通の開始画像サイズを保存している場合はその寸法で生成します。モデル固有の寸法を使うには「画像生成設定」の「モデルのワークフロー設定を使う」を選び、「画像サイズを保存」を押します。</p>
+<p>参照人物を、新しい場所・姿勢・構図で直接描きます。先に背景画像を作る必要はありません。 参照画像の人物がモデルの画風に合わせて描き直される場合があります。作品内で統一されているかと、元の参照に忠実かは分けて確認します。</p>
+<h2 id="environment-ltx-2325の選択">LTX 2.3／2.5の選択</h2>
+<p>新しい作品の既定は2.5です。以前からあるNext作品の未指定は2.3を維持します。 「動画生成設定」の「プロジェクトの既定モデル」で全体の初期値を指定し、動画ボードのシーンカードにあるLTXボタンでシーン別に上書きできます。</p>
+<p>両モデルの設定は別々に保存します。 「設定ワークフローを編集するモデル」の選択は、プロジェクトの既定モデルを切り替える操作とは別です。 本番サイズ・FPS・全体の追加フレームは共通です。</p>
+<table>
+<thead>
+<tr>
+<th>構成</th>
+<th>現行テンプレート</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>LTX 2.3</td>
+<td>GGUFまたはSafetensors。既存の導入構成を使用</td>
+</tr>
+<tr>
+<td>LTX 2.5</td>
+<td>Safetensors。Distilled INT8 ConvRot、専用のGemma／VAE／latent upscaler構成</td>
+</tr>
+</tbody>
+</table>
+<p>2.5の標準構成と2.3の追加導入先は<a href="#setup">導入ガイド</a>を参照してください。別名のモデルを入れた場合は設定ワークフローのローダーで実際のファイルを選んで作品に適用します。 2.3用のテキストエンコーダーやVAEを、名前が似ているという理由で2.5へ流用しないでください。</p>
+<p>制作例では2.5が速く、表情や動作が大きめになった観測がありますが、全シーンで同じ差になるとは限りません。 まず同じ開始画像・区間で試し、曲の演出に合う方を選びます。</p>
+<h2 id="environment-studio用ltxノードを導入する">Studio用LTXノードを導入する</h2>
+<ol type="1">
+<li>公開ZIPの <code>Setup.cmd</code> で、LTXノードをインストールするか聞かれたら <strong>Enter</strong> を押します。<strong>n または N を入力してEnter</strong> でスキップできます。後日導入するときや別のComfyUIへ入れるときは、<code>Start.cmd</code> と同じフォルダーの <code>Install_LTX_Nodes.cmd</code> を実行します。</li>
+<li><code>main.py</code> と <code>custom_nodes</code> がある、対象ComfyUIのフォルダーを指定します。</li>
+<li>導入先のComfyUIを再起動します。</li>
+</ol>
+<p><code>custom_nodes/mv_studio_next/</code> に保存・再開・試運転用ノードを配置します。 これはモデル本体や、ワークフローが使う他のカスタムノードを全て導入する操作ではありません。 VideoHelperSuite、GGUFを使う場合のComfyUI-GGUF等、選んだ構成に必要なノードも用意します。新規生成にKJNodesは不要です。 旧版用ノードだけでは新版の保存・再開には足りません。参考元アプリのBuilderノードを使うことは前提にしていません。</p>
+<p>現行のLTX再開用データの共有は、Studioと同じPC上のComfyUIを対象にしています。</p>
+<h3 id="environment-人物参照msrは任意導入">人物参照MSRは任意導入</h3>
+<p>LTX 2.5で人物参照を使う場合だけ、ComfyUI-LTX2.5-MSRとMSR V2 LoRAを追加します。通常の生成には不要です。 未導入でもプロジェクトを開けますが、MSRを有効にした生成は不足を表示して停止します。参照の選び方と保存済み候補への影響は<a href="#video-動画で人物を参照する">第4章の人物参照</a>を参照してください。</p>
+<h2 id="environment-設定ワークフローの使い方">設定ワークフローの使い方</h2>
+<p>Studioでは、モデル固有の細かな設定をComfyUIのワークフローで編集します。</p>
+<ol type="1">
+<li>画像または動画の生成設定を開き、対象モデルとComfyUI URLを確認します。</li>
+<li>「ワークフローの構成」を選びます。例えば2.3ならGGUF／Safetensorsです。</li>
+<li>必要に応じて「お試し生成の方式」、動画ならLoRAの枠数を選びます。</li>
+<li>「設定ワークフローを書き出す」を押し、保存先を開きます。</li>
+<li>そのJSONをComfyUIで開き、モデル名・量子化モデル・許可されたパラメータを変更します。</li>
+<li>試運転用画像・音源・プロンプトを選び、お試し生成で確認します。</li>
+<li>ComfyUIで<strong>通常のワークフローJSON</strong>として保存します。API形式のJSONではありません。</li>
+<li>Studioへ戻り「保存した設定ワークフローを読み込む」で選びます。</li>
+<li>「取り込む設定」を確認し、「この設定を適用」を押します。</li>
+</ol>
+<p>書き出し・適用時は接続先のComfyUIが起動している必要があります。 設定ファイルは、その作品から書き出したものを編集して戻す流れを基本とします。 他作品や別モデルのワークフローを、そのまま万能の設定ファイルとして扱わないでください。</p>
+<h3 id="environment-変更できるものできないもの">変更できるもの、できないもの</h3>
+<table>
+<thead>
+<tr>
+<th>変更</th>
+<th>扱い</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>テンプレートが指定するモデルファイル・steps等</td>
+<td>許可された項目を読み込む</td>
+</tr>
+<tr>
+<td>ノードの位置・見た目</td>
+<td>生成条件とは別</td>
+</tr>
+<tr>
+<td>ノード追加・削除・交換、配線変更、ミュート／バイパス</td>
+<td>読み込みで拒否</td>
+</tr>
+<tr>
+<td>試運転の素材・プロンプト・出力先</td>
+<td>本番の各シーンには取り込まない</td>
+</tr>
+<tr>
+<td>LTX試運転の第1パスSeed</td>
+<td>本番には取り込まない</td>
+</tr>
+<tr>
+<td>LTXの第2パスSeed</td>
+<td>設定として取り込む</td>
+</tr>
+<tr>
+<td>動画の本番サイズ・FPS</td>
+<td>Studioの動画生成設定で管理</td>
+</tr>
+</tbody>
+</table>
+<p>必要なノード構成が違う場合は、元のファイルを改造し続けるのではなく、Studioが対応する別構成を選びます。 生成を予約した後の設定変更は、すでに予約済みの候補を書き換えません。</p>
+<h2 id="environment-超解像と診断の準備">超解像と診断の準備</h2>
+<p>Real-ESRGANを使う場合は、公開ZIPの <code>Setup.cmd</code> を実行してから、同じフォルダーの <code>Install_RealESRGAN.cmd</code> を開きます。別の場所に導入済みなら、超解像画面で実行ファイルを指定できます。 超解像にComfyUIの追加ノードは不要です。FFmpeg／ffprobeと、選んだ超解像モデルのファイルが必要です。</p>
+<p>生成診断は生成条件、総時間、取得できたメモリとログを自動記録します。ノード・ステップごとの時間も調べたい場合は次の手順で準備します。</p>
+<ol type="1">
+<li>初回セットアップ後、<code>Start.cmd</code> と同じフォルダーの <strong><code>Install_Diagnostics.cmd</code></strong> を開きます。Studioの仮想環境に <code>websocket-client</code> が入ります。</li>
+<li>起動中のStudioを終了し、<code>Start.cmd</code> で起動します。ComfyUIは起動したままで構いません。</li>
+<li>「ツール → 生成診断」で「websocket-client 導入済み」を確認します。この確認はプロジェクトを開く前にもできます。</li>
+<li>プロジェクトを開き、比較したいシーンを生成します。追加の計測対象は、導入後にWebSocketで観測できた生成です。</li>
+</ol>
+<p>公開ZIPの展開先からPowerShellで手動導入する場合も、同じStudio用Pythonを指定します。</p>
+<div class="sourceCode" id="environment-cb1"><pre class="sourceCode powershell"><code class="sourceCode powershell"><span id="environment-cb1-1"><a href="#environment-cb1-1" aria-hidden="true" tabindex="-1"></a><span class="op">.</span>\<span class="op">.</span><span class="fu">venv</span>\Scripts\python<span class="op">.</span><span class="fu">exe</span> <span class="op">-</span>m pip install <span class="op">-</span>r <span class="op">.</span>\src\MV_Still_Studio\requirements-diagnostics<span class="op">.</span><span class="fu">txt</span></span></code></pre></div>
+<p>取得できない診断値がある場合は未取得として残り、生成を止める理由にはしません。 数値を比較する方法と書き出し先は<a href="#video-速度の比較と診断">第4章の生成診断</a>を参照してください。</p>
+</article>
+<article id="stills">
+<h1 id="stills-3-画面の使い方開始画像プレビュー">3. 画面の使い方、開始画像、プレビュー</h1>
+<p><a href="#contents">目次</a> · <a href="#environment">前：生成環境</a> · <a href="#video">次：動画制作</a></p>
+<h2 id="stills-画面の構成">画面の構成</h2>
+<p>上部のメニューは、作品、素材、生成設定、書き出し、補助ツールに分かれています。 「EN／日本語」で表示言語を切り替えられます。プロンプト本文の翻訳機能ではありません。</p>
+<p><img src="images/scene-board.jpg" alt="4秒の窓辺のシーン。左上に再生映像、右上に制作フローとタイムライン、下の動画行に採用済み2パスと元の1パスが並ぶ" /></p>
+<p>この例では左側の「2パス完成」が採用中です。右側にある元の1パスも候補として開けます。下の行で候補を押すとそのテイクだけ、上の「再生」を押すと原曲に合わせたタイムラインを確認できます。</p>
+<table>
+<thead>
+<tr>
+<th>場所</th>
+<th>使い方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>左上のプレビュー</td>
+<td>現在の再生位置の動画・開始画像を表示</td>
+</tr>
+<tr>
+<td>右上の6つのフロー</td>
+<td>各段階の説明、進捗、関連する操作を表示</td>
+</tr>
+<tr>
+<td>右上の再生操作とタイムライン</td>
+<td>曲全体の再生位置を変える。シーンブロックを押すとその開始へ移動</td>
+</tr>
+<tr>
+<td>下部のシーンボード</td>
+<td>シーンを縦に、同一シーンの生成候補を横に並べる</td>
+</tr>
+<tr>
+<td>「静止画」「動画」タブ</td>
+<td>同じシーンの画像制作と動画制作を切り替える</td>
+</tr>
+<tr>
+<td>各シーンの左端カード</td>
+<td>シーンID、時刻、説明、プロンプト編集などの操作</td>
+</tr>
+<tr>
+<td>候補の画像・動画</td>
+<td>押すと大きく表示し、生成時の条件や個別操作を確認</td>
+</tr>
+</tbody>
+</table>
+<p>候補が画面幅を超えたら、そのシーンの横スクロールで右側へ移動します。 シーン一覧は縦にスクロールします。上ペインの「プレビューをたたむ」でフローとタイムラインもたたみ、ボードを広く使えます。 この操作では再生を停止し、位置を保持します。</p>
+<p>フローは操作案内です。番号順に全曲を完成させないと次へ進めない、という制限はありません。 例えば1シーンの開始画像を作った時点で、動画の試作まで進められます。</p>
+<h2 id="stills-シーンの選択と候補の採用">シーンの選択と候補の採用</h2>
+<p>左端の<strong>チェックボックス</strong>は、一括生成などの対象シーンを選ぶためのものです。 候補の<strong>採用ボタン</strong>は、そのシーンで使う候補を決めるものです。この2つは別の操作です。</p>
+<p>生成が完了しただけでは、自動で採用したことにはなりません。 画像候補の「採用」を押すと、その画像が開始画像として選ばれます。「✓ 採用」をもう一度押すと解除できます。 別の画像を採用すれば、そのシーンの画像採用はそちらへ移ります。</p>
+<p>「最新画像をまとめて採用」は、まだ採用画像がないシーンへ最新の完成画像をまとめて採用します。 静止画の一括採用はシーンのチェックにかかわらず全体に効き、すでに採用がある行は維持します。1シーンだけ決めたいときは、その画像の「採用」を押します。</p>
+<h2 id="stills-開始画像の出力サイズ">開始画像の出力サイズ</h2>
+<p>スキルとの企画で選んだ画面の向きは、初回の <code>cuts.csv</code> の <code>aspect_ratio</code> 列でStudioに渡ります。新規作品の初期値は次のとおりです。</p>
+<table>
+<thead>
+<tr>
+<th>作品の向き</th>
+<th>開始画像</th>
+<th>動画の本番サイズ（超解像前）</th>
+<th>超解像の初期サイズ</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>横長</td>
+<td>1024 × 576</td>
+<td>896 × 512</td>
+<td>1920 × 1080</td>
+</tr>
+<tr>
+<td>縦長</td>
+<td>576 × 1024</td>
+<td>512 × 896</td>
+<td>1080 × 1920</td>
+</tr>
+<tr>
+<td>正方形</td>
+<td>768 × 768</td>
+<td>704 × 704</td>
+<td>1440 × 1440</td>
+</tr>
+</tbody>
+</table>
+<p>「生成設定 → 画像生成設定」の「開始画像の出力サイズ（作品共通）」でプリセットを選ぶか、「カスタム」で幅・高さを入力し、「画像サイズを保存」を押します。作品共通のカスタム寸法は各辺64～4096ピクセルの32の倍数です。「モデルのワークフロー設定を使う」を選ぶと、そのモデルに読み込んだワークフローの寸法に戻せます。</p>
+<p>静止画と動画はそれぞれ変更できます。変更後に予約した生成から適用され、カット表を再読み込みしても設定は維持されます。</p>
+<h2 id="stills-開始画像プロンプトを確認する">開始画像プロンプトを確認する</h2>
+<p>シーン左端の「プロンプト編集」を開きます。主に次を確認します。</p>
+<ul>
+<li>生成先：Qwen Image 2.1、初代Qwen Image、Anima等。</li>
+<li>作り方：直接生成、参照つき一段階生成、背景への人物追加、下絵の人物差し替え。</li>
+<li>開始画像／下絵のプロンプト：画面に何をどのように描くか。</li>
+<li>人物編集のプロンプト：二段階生成で、人物をどう追加・差し替えするか。</li>
+<li>参照の入力順：実際に使用する参照画像と、その番号。</li>
+</ul>
+<p>画面の説明や演出メモは日本語、生成モデルへ送る本文は英語を基本にします。 プロンプトの書き方は画像モデルで異なります。別モデルの文へ変えたいときは、スキルにモデル名を伝えて相談します。</p>
+<h3 id="stills-作り方による違い">作り方による違い</h3>
+<table>
+<thead>
+<tr>
+<th>作り方</th>
+<th>描画の順序</th>
+<th>主な注意</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>直接生成</td>
+<td>文から開始画像を作る</td>
+<td>参照画像による人物の指定は行わない</td>
+</tr>
+<tr>
+<td>参照つき一段階生成</td>
+<td>参照と文から完成場面を一度で作る</td>
+<td>参照の最初の画像が入力1になる</td>
+</tr>
+<tr>
+<td>背景に人物を追加</td>
+<td>背景を生成し、次に人物を追加する</td>
+<td>下絵が入力1、人物参照は入力2以降</td>
+</tr>
+<tr>
+<td>下絵の人物を差し替え</td>
+<td>不特定の人物を含む下絵を生成し、人物を置き換える</td>
+<td>下絵が入力1、人物参照は入力2以降</td>
+</tr>
+</tbody>
+</table>
+<p>方式はモデルの対応範囲に限られます。Animaの人物参照は1枚で、完成場面の指示を開始画像プロンプトへ書きます。 初代Qwen Imageは直接生成で使います。人物の年代・髪型・服装・画風を揃えるレシピは利用できますが、画像参照I2Iとは異なります。</p>
+<p>参照ファイル名と、プロンプトで言及する <code>image 1</code>、<code>image 2</code> 等の意味を揃えてください。 「参照画像」画面へ追加しただけでは、プロンプト内の参照番号は書き換わりません。</p>
+<h2 id="stills-保存再生成生成履歴">保存、再生成、生成履歴</h2>
+<p>編集画面の「保存」は、今後の生成に使うシーンの文を保存します。 「保存して新しいSeedで生成」なら、保存と同時に新しい候補を作ります。 既存候補から開き、Seedが記録されている場合は、その候補のSeedで生成する操作も選べます。</p>
+<p>同じSeedは比較条件を揃えるために使えますが、モデル・設定・参照・解像度等を変えれば結果も変わります。 別の環境でも必ず同一画像になる、という保証ではありません。</p>
+<p>各候補には、生成時のプロンプト・設定が保存されます。 後からシーンのプロンプトを編集しても、過去の候補の履歴は書き換わりません。 候補の生成文と現在の編集文が違うときは、どちらを見ているか確認してください。</p>
+<p>「初期値に戻す」は、取り込んだシーンの初期プロンプトを戻す操作です。作品全体を過去へ戻す操作ではありません。</p>
+<h2 id="stills-一括生成と取り消し">一括生成と取り消し</h2>
+<p>対象シーンをチェックし、静止画のボタン行で生成条件・候補数を確認して予約します。 まず少数シーンでモデル・参照・構図を確かめてから全曲へ広げると、修正する範囲を小さくできます。</p>
+<p>予約済みの候補は、予約した時点の条件で作られます。 後からプロンプトや設定を直しても、待機中の予約へ変更が自動反映されるわけではありません。 変更後の条件で作りたい場合は、待機分を取り消してから予約し直します。</p>
+<p>「待機分を取り消す」は待機中の予約を対象にします。現在生成している候補は完了を待ちます。 失敗した候補の詳細に表示されるエラーを確認し、モデルや参照を修正して再生成します。</p>
+<h2 id="stills-画像から動画を早めに試す">画像から動画を早めに試す</h2>
+<p>画像候補から「ラフ試写」や「この画像で1パス生成」を押すと、その画像を使って試作します。 予約が成功すると動画タブへ移ります。 採用画像を全シーン揃える前でも、歌唱の寄り、手の動作、反射など、動画で成立するか心配な場面を先に確認できます。</p>
+<p>シーン側から生成する場合と、特定の画像候補のボタンから生成する場合で、開始画像の指定方法が異なります。 画像を明示したいときは、その画像候補のボタンを使ってください。<a href="#video">動画の進め方</a></p>
+<h2 id="stills-タイムラインで再生する">タイムラインで再生する</h2>
+<p>再生ボタンで曲を通して確認し、シークバーまたはシーンブロックで移動します。 先頭移動は曲の<strong>最初のシーンの先頭</strong>、末尾移動は<strong>最後のシーンの先頭</strong>へ移動します。 現在のシーン内の頭・末尾へ移動するボタンではありません。</p>
+<p>タイムラインの「−」で広い範囲を表示し、全曲を見渡せるところまで縮められます。「＋」で拡大します。 シーンブロックの幅は区間の長さに対応します。開始画像がある場合はサムネイルが付きます。</p>
+<p>「ボードを自動追従」を有効にすると、再生位置に合わせてボードをスクロールします。 現在のシーンは行全体で強調されます。別の候補を見比べながら曲を流したいときは、自動追従を外します。 生成が完了して候補が増えた際は、閲覧中のボード位置を維持します。</p>
+<h3 id="stills-再生素材の優先順位">再生素材の優先順位</h3>
+<p>各シーンで次の順に、再生できる完成素材を探します。</p>
+<ol type="1">
+<li>採用した超解像 → 最新の超解像</li>
+<li>採用した完成動画 → 最新の完成動画（2パスと外部からの取り込みが同じ段階）</li>
+<li>採用した1パス → 最新の1パス</li>
+<li>採用したラフ → 最新のラフ</li>
+<li>採用した開始画像 → 最新の開始画像</li>
+<li>画像もなければ黒画面</li>
+</ol>
+<p>音声は登録した原曲を連続して再生します。 画像だけのシーンでは、その開始画像を区間中表示します。</p>
+<p>例えば、採用2パスがあるシーンに新しい1パスを追加しても、タイムラインには2パスが出ます。 また、採用1パスよりも、未採用の2パスが優先されます。 タイムラインの表示と「採用」は同じ意味ではありません。新しい候補を個別に確認したいときは、その候補を開いてください。</p>
+<h2 id="stills-拡大して確認する">拡大して確認する</h2>
+<p>「拡大プレビュー」を押すと、現在の再生位置を引き継いだブラウザ内の拡大画面になります。 サイズ変更と全画面表示ができ、開いている間はメイン画面を操作できません。 閉じると、拡大画面の再生位置をメインへ引き継ぎます。 全画面表示中のEscは、まずブラウザの全画面解除として働きます。</p>
+<p>候補の動画サムネイルを押した詳細画面では、自動再生します。ループはしません。 再生がブラウザ側に止められた場合は、プレーヤーの再生ボタンを押してください。 超解像の輪郭や崩れの確認には、タイムラインの小さな表示だけでなく拡大表示も使います。</p>
+<h2 id="stills-外部で作った静止画動画をシーンに使う">外部で作った静止画・動画をシーンに使う</h2>
+<ol type="1">
+<li>シーン左端の「静止画を取り込む」または動画タブの「動画を取り込む」を押します。</li>
+<li>ファイルを選ぶか、作品フォルダーからの相対パスまたは絶対パスを入力します。静止画はPNG・JPEG・WebP、動画はH.264のMP4／M4V、またはWebMに対応します。</li>
+<li>「登録内容を確認」で登録先シーンを確認します。ファイル選択から進む場合はそのまま確認画面が開きます。複数選択では <code>C001_take2.mp4</code> のように名前に含まれるシーンIDから対応を提案します。一度に登録できるのは各シーン1候補です。同じシーンに2案を残したい場合は1案ずつ登録します。</li>
+<li>作品内の素材はその場所のまま登録します。作品外の素材にはサイズとコピー先の扱いが表示され、「作品外の素材をコピーして登録」で作品内へ保存します。候補を削除しても原本は残ります。</li>
+<li>追加した「取り込み」候補を確認して「採用」を押します。採用した静止画は動画生成とスキルに渡す採用画像セットに、採用した動画は完成MVと超解像に使えます。</li>
+</ol>
+<p>タイムラインは原曲を連続再生し、取り込み動画の先頭からシーンの終わりまでを使います。短い動画は最後のフレームを保持します。「ループ」にすると、シーンの終わりまで映像を繰り返します。この設定は候補を開いて変更できます。プレビュー動画と本番書き出しにも同じ設定が適用されます。</p>
+<h2 id="stills-シーンの最終フレームを次の開始画像にする">シーンの最終フレームを次の開始画像にする</h2>
+<p>カットをまたいで動きをつなぐときは、動画タブで前のシーンの「最終フレーム → C002 の画像候補」を押します。ボタンには次のシーンのIDが表示され、タイムラインのプレビューに使われる動画から1枚を取り出します。別のテイクを使いたいときは、その動画候補を開いて同じボタンを押します。ラフ、1パス、2パス、超解像、取り込み動画のいずれでも使えます。</p>
+<p>取り出すのは、作品のフレームレートでそのシーンに上映される最後の1コマです。取り込み動画が長ければカット位置の直前、短ければ「最終フレーム保持」または「ループ」を適用した後の1コマを使います。生成時に余分に付けた前後のフレームは上映区間に含まれません。</p>
+<p>PNGは作品内の <code>inputs/stills/last-frames/</code> に保存され、次のシーンの「取り込み」候補として開きます。その画像で続けるときに「採用」を押してください。保存した時点では既存の採用画像を維持します。同じ動画から同じ上映条件でもう一度保存しても、候補は重複しません。曲の最終シーンでは「最終フレームをPNG保存」からファイルだけを保存できます。</p>
+</article>
+<article id="video">
+<h1 id="video-4-ltxで動画を制作する">4. LTXで動画を制作する</h1>
+<p><a href="#contents">目次</a> · <a href="#stills">前：開始画像とプレビュー</a> · <a href="#export">次：超解像と書き出し</a></p>
+<h2 id="video-動画を作る前に">動画を作る前に</h2>
+<p>次を確認します。</p>
+<ul>
+<li>原曲と、シーンの区切りに対応したMV用SRTが登録されている。</li>
+<li>使いたい開始画像が完成している。</li>
+<li>そのシーンに動画プロンプトがある。</li>
+<li>LTX 2.3／2.5の必要モデルとノードが、接続先ComfyUIにある。</li>
+<li>Studio用LTXノードを導入し、ComfyUIを再起動している。</li>
+</ul>
+<p>シーン左端や一括操作から新しく生成する場合は、開始画像を採用しておきます。 特定の画像候補のボタンから生成する場合は、その画像を直接指定できます。</p>
+<p>シーンの「動画の文」で「生成に送る文」を確認します。 動画の生成先は <code>ltx2-i2v</code>、追加指示の欄は空を基本とします。 <code>generic-video</code> は汎用の仮案を表す値で、ローカルLTXを実行する設定ではありません。 旧データの空プロファイルはLTX互換として扱われますが、新しく用意する文には実行先を明示します。</p>
+<p>6段階のフローの「動画指示を確認」が準備OKでも、採用画像を見て演出を確認済みとは限りません。 ここでは、全シーンに実行できる動画指示があるかを数えています。 仮プロンプトで早めに試作し、採用画像が揃ったらスキルと画像・動きを確認します。</p>
+<p>「現在の採用画像で確認済みにする」は、実際に画像と文を照合してから使います。 画像を差し替えると、以前の画像での確認は新しい画像の確認にはなりません。</p>
+<h2 id="video-本番サイズとfpsを決める">本番サイズとFPSを決める</h2>
+<p>「生成設定 → 動画生成設定」の「本番サイズ」は第2パスの出力です。縦長なら512×896、正方形なら704×704などのプリセットを選べます。カスタム寸法では入力欄の下に表示される「1パス生成」と「本番」の実効サイズを見てから「保存」を押します。第1パスの横と縦は本番の半分です。</p>
+<p>FPSは1秒あたりのコマ数です。シーンの開始・終了もこのFPSでコマに割り当てるため、全曲を作り始める前に決めると、完成済みの動画を同じ条件でつなげます。途中で変更した場合は、各候補の「旧タイミング・音源」の表示を確認してください。納品用にさらに大きくする寸法は超解像の画面で指定します。</p>
+<h2 id="video-プロジェクトとシーンのモデル">プロジェクトとシーンのモデル</h2>
+<p>「生成設定 → 動画生成設定」でプロジェクトの既定モデルを指定します。 動画タブのシーン左端にあるLTXボタンで、そのシーンだけ2.3または2.5へ変更できます。 上書きを解除するとプロジェクトの既定へ戻ります。</p>
+<p>モデルを変更しても、既存の候補や採用は消えません。 予約済み・生成済み候補には、生成時のモデルが記録されています。 古い候補の続行では、現在の既定よりも<strong>その候補の元モデル</strong>を使います。 現在の指定と違う場合は確認画面で、元モデルで続行するか、指定モデルで最初から作るかを選びます。</p>
+<p>2.3と2.5の候補を同じシーンに並べて比べられます。ただし、片方の1パス潜在データを、もう片方の2パスに流用はしません。 モデルを交互に切り替える予約は、ロードの時間が増える可能性があります。予約順は維持されます。</p>
+<h2 id="video-動画で人物を参照する">動画で人物を参照する</h2>
+<p>開始画像に顔が映らず、カメラを引いて初めて顔が見えるカットでは、LTX 2.5の人物参照（MSR）をシーンごとに試せます。</p>
+<ol type="1">
+<li>動画タブで対象シーンのLTXボタンを確認し、実効モデルを2.5にします。左端の「人物参照」を開きます。</li>
+<li>「このシーンで人物参照を使う」を選び、「参照画像1枚（pic1）」から人物の画像を選びます。作品への登録がまだなら、同じ画面の「参照画像を登録」を使います。プレビューで顔を確認して保存します。</li>
+<li>「動画の文」で、どの人物が何をするかを確認し、開始画像から新しく1パスを作って仕上げます。カメラが動き始める部分、顔の似方、背景に参照画像の縁が出ていないかを動画で確認します。</li>
+</ol>
+<p>開始画像を描くときの人物参照と、動画で使うpic1は別々に指定します。標準のLoRA強度・第1／第2パスのGuide強度はすべて1です。調整する場合だけ、2.5の設定ワークフローの「人物参照MSR」を使います。MSRを使って作った1パスは、後で人物参照を解除しても、元の設定と参照を使って仕上げます。</p>
+<h2 id="video-4つの段階">4つの段階</h2>
+<table>
+<thead>
+<tr>
+<th>段階</th>
+<th>用途</th>
+<th>次に進めるときに利用するもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ラフ試写</td>
+<td>小さいサイズ・少ないステップで動きの方向を試す</td>
+<td>開始画像、Seed、モデル</td>
+</tr>
+<tr>
+<td>1パス生成</td>
+<td>低解像度側の生成を終え、動きや表情を確認する</td>
+<td>保存した潜在データと生成条件</td>
+</tr>
+<tr>
+<td>2パス完成</td>
+<td>1パスから解像度を上げ、仕上げる</td>
+<td>完成動画</td>
+</tr>
+<tr>
+<td>超解像</td>
+<td>Real-ESRGANで完成動画を拡大・改善する</td>
+<td>独立した後処理。<a href="#export">第5章</a></td>
+</tr>
+</tbody>
+</table>
+<p>標準構成では1パスが8ステップ、その後の仕上げが3ステップです。 本番896×512なら、1パスは448×256となり、縦横が半分、画素数が4分の1です。 ラフはさらに小さいサイズで試します。ステップ数等を設定ワークフローで変更した場合は、その設定が適用されます。</p>
+<p>ラフと1パスは同一動画の単純な解像度違いではありません。同じ画像・Seedを使っても、サイズやステップ数の差で描写は変わります。 1パスから2パスは、保存した生成途中のデータを使って仕上げる仕組みです。</p>
+<h2 id="video-採用が次の生成に与える影響">「採用」が次の生成に与える影響</h2>
+<p>動画では、ラフ・1パス・2パス・超解像ごとに採用を持ちます。 「この描写を基に先へ進めたい」という候補を採用してください。再度押すと、その段階の採用を解除します。</p>
+<h3 id="video-シーンから生成するとき">シーンから生成するとき</h3>
+<table>
+<thead>
+<tr>
+<th>操作と状態</th>
+<th>動作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1パス生成：採用ラフがある</td>
+<td>そのラフの開始画像・Seed・モデルを引き継ぎ、現在の文と対象モデルの設定で1パスを生成</td>
+</tr>
+<tr>
+<td>1パス生成：採用ラフがない</td>
+<td>新しいSeedで生成</td>
+</tr>
+<tr>
+<td>完成まで生成：採用1パスがある</td>
+<td>その1パスの保存データから、2パス目だけ実行</td>
+</tr>
+<tr>
+<td>完成まで生成：採用1パスはなく、採用ラフがある</td>
+<td>ラフの開始画像・Seed・モデルを使い、1パスから仕上げまで実行</td>
+</tr>
+<tr>
+<td>完成まで生成：採用1パスも採用ラフもない</td>
+<td>新しいSeedで、最初から2パス通し生成</td>
+</tr>
+</tbody>
+</table>
+<p>1パス候補があるのに未採用の場合は、完成まで生成する前に警告します。 再利用したい候補を採用するか、最初から作ることを確認して進みます。 一部シーンだけ採用済みで一括生成した場合も、各シーンがこの規則に従います。全シーンが同じルートになるわけではありません。</p>
+<h3 id="video-候補から直接続けるとき">候補から直接続けるとき</h3>
+<p>ラフ候補の「このラフから1パス生成」は、指定したラフのモデル・開始画像・Seedを使います。採用操作を挟む必要はありません。 1パス候補の「この1パスを仕上げる」は、その候補の保存データを指定して続けます。再開データが欠けている場合は、その候補に「仕上げには1パスの再生成が必要」と表示されます。 他の候補の採用状態を変えずに、特定の結果から試作できます。</p>
+<p>「1パスを採用してからシーンの完成生成」と「その1パスを直接仕上げる」は、同じ候補を基にする限り、使う保存データは同じです。</p>
+<h2 id="video-1パス後にプロンプトを変えた場合">1パス後にプロンプトを変えた場合</h2>
+<p>1パスからの仕上げは、<strong>1パスを作ったときの文、モデル、設定、音声区間、追加フレーム</strong>を引き継ぎます。 現在の編集欄の文に差し替えて2パス目だけを行う操作ではありません。</p>
+<p>例：1パスを作った後、「カメラ固定」を「ゆっくり寄る」に変えた場合、その変更を反映するには新たに1パスから作ります。 追加フレームやモデルを変更した場合も同様です。 古い1パスの採用を残したままシーンの完成生成を押すと、古い条件から続行するため注意してください。</p>
+<p>開始画像や音源・区切りの変更によって候補が現状と合わなくなった場合は、画面の状態表示も確認します。 過去の動画が使えないと決まるわけではありませんが、履歴と現在の制作条件を混同しないことが大切です。</p>
+<h2 id="video-シーン別の追加フレーム">シーン別の追加フレーム</h2>
+<p>歌唱が途中で止まるなど、区間の端で余裕が欲しい場合に使います。 動画生成設定にある全体値を基準に、シーン左端の「追加フレーム」で前後を個別に上書きできます。</p>
+<table>
+<thead>
+<tr>
+<th>設定</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全体設定を使う</td>
+<td>プロジェクトの値を継承する</td>
+</tr>
+<tr>
+<td>シーン別に指定する</td>
+<td>前・後それぞれのフレーム数を指定する。0も明示指定</td>
+</tr>
+</tbody>
+</table>
+<p>現在の入力範囲は前・後それぞれ0〜250フレームです。 これは秒数ではありません。例えば24fpsで24フレームなら1秒相当です。 生成のための余裕を増やす設定であり、完成クリップの上映区間をSRTより長くする設定ではありません。</p>
+<p>値を増やすと生成時間・メモリ負荷も増える場合があります。少量ずつ変えて結果を確認します。 設定後に新しく生成する候補へ反映されます。既存1パスの仕上げには、その1パスの元の値を使います。</p>
+<h2 id="video-一括生成と一括採用">一括生成と一括採用</h2>
+<p>動画ボードで対象シーンをチェックし、段階と対象範囲を確認して「生成を予約」を押します。 候補ごとに生成時のモデル、段階、Seed、所要時間を確認できます。 待機分の取り消し後に条件を変えた場合は、変更した条件で予約し直します。</p>
+<p>一括採用は「ラフを一括採用…」「1パスを一括採用…」「完成動画を一括採用…」（2パス・取り込み）「超解像を一括採用…」に分かれています。 それぞれ全シーンまたはチェックしたシーンへ適用できます。 各段階で、まだ採用のないシーンへ最新の有効な完成候補を採用します。 音源・区間・FPSが変わった候補や、ファイルがない候補は、一括採用の対象にしません。 開始画像やプロンプトの変更だけで、過去の完成動画が自動的に全て無効になるわけではありません。描写も確認して選びます。</p>
+<p>例えばラフを選ぶ作業が終わったらラフを一括採用し、1パスを生成して比較し、次に1パスを採用する、という使い方です。 すでに選んだ候補を全て最新へ更新するボタンではありません。</p>
+<h2 id="video-速度の比較と診断">速度の比較と診断</h2>
+<p>「ツール → 生成診断」、または候補の詳細から、その生成の条件と計測結果を開けます。 モデル、段階、Seed等で絞り込み、生成時間、メモリ推移、ロード・退避ログを比較します。</p>
+<p><strong>ノード・ステップごとの時間を調べたいとき</strong>は、次の生成前に <code>Start.cmd</code> の隣の <code>Install_Diagnostics.cmd</code> を実行し、Studioを再起動します。「ツール → 生成診断」で <code>websocket-client 導入済み</code> と表示されれば準備完了です。導入前の生成も基本記録を比較できます。過去のステップ時間は後から補えません。<a href="#environment-超解像と診断の準備">導入手順</a></p>
+<p>初回のモデルロードを含む生成と、ロード済みの連続生成は区別してください。 解像度、区間の長さ、FPS、追加フレーム、同時に動かしているアプリも比較条件です。 <code>loaded completely</code> と表示された事実だけで、速い／遅い原因が確定するわけではありません。</p>
+<p>診断は観測です。自動でGPUのロード上限や生成設定を変える機能ではありません。 一覧のCSVは複数の生成を時間・段階・モデルで並べるときに使います。詳しく調べる1件は、候補の診断から「この候補のログZIPを保存」を押します。作品の <code>exports/diagnostics/</code> に出力されます。ZIPには生成条件、時刻付きの観測値、取得できたロード・退避ログが入り、プロンプトやローカルパスを含む場合があります。</p>
+<p>一覧の「—」は未取得です。WebSocketで観測するノード時間にはモデルのロードを含む場合があります。メモリ・コンソールログには同じPCやComfyUIで動く他の処理も含まれるため、同じシーン・サイズ・FPSで比べ、初回ロードの有無も合わせて読みます。</p>
+</article>
+<article id="export">
+<h1 id="export-5-超解像プレビュー動画完成mv">5. 超解像、プレビュー動画、完成MV</h1>
+<p><a href="#contents">目次</a> · <a href="#video">前：動画制作</a> · <a href="#recovery">次：スキルとの往復と復旧</a></p>
+<h2 id="export-超解像の位置づけ">超解像の位置づけ</h2>
+<p>Studioの超解像は、2パス動画や取り込み動画をReal-ESRGANで処理する後処理です。 LTXとは別のエンジンを使い、輪郭や細部の見え方を改善しながら出力サイズへ拡大します。 単なる画素の引き伸ばしではありませんが、元にない情報を正しく復元できる保証はありません。 顔・髪・細い線・背景模様が不自然になっていないか、拡大して確認します。</p>
+<p>動画制作では3段階目の仕上げとして扱いますが、LTXの第3サンプリングパスではありません。 元の2パス動画は保持し、超解像結果を別候補として追加します。</p>
+<h2 id="export-完成動画をまとめて超解像する">完成動画をまとめて超解像する</h2>
+<ol type="1">
+<li>動画ボードで、必要なら対象シーンをチェックします。</li>
+<li>「ツール → 採用動画の超解像」を開きます。1本だけ指定する場合は、完成候補の「この2パスを超解像」など、候補に付いたボタンから開きます。</li>
+<li>モデルと「MVの出力サイズ」を選びます。</li>
+<li>対象件数を確認し、「全シーンの完成動画を超解像」または「選択シーンの完成動画を超解像」を押します。</li>
+<li>完了した候補を開き、元動画と見比べます。</li>
+<li>使う超解像候補の「採用」を押します。未採用のシーンは「超解像を一括採用…」でもまとめて選べます。</li>
+</ol>
+<p>一括処理が使う元動画は、各シーンで <strong>採用した完成動画 → 最新の完成候補</strong> の順です。 完成候補には2パス動画と取り込み動画が含まれます。 特定の2パス候補のボタンから開いた場合は、その候補を明示して処理します。</p>
+<p>超解像の採用は2パスの採用とは別です。超解像が完成しただけでは、完成MV用に採用したことにはなりません。 一方、タイムラインは未採用でも最新の超解像を優先するため、再生されていることと採用済みであることを混同しないでください。</p>
+<h3 id="export-モデルと出力サイズ">モデルと出力サイズ</h3>
+<table>
+<thead>
+<tr>
+<th>モデル</th>
+<th>主な用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>realesr-animevideov3</code></td>
+<td>アニメ系。線画を含む動画を比較的軽く処理</td>
+</tr>
+<tr>
+<td><code>realesrgan-x4plus</code></td>
+<td>実写・一般画像系。アニメ用より重めの構成</td>
+</tr>
+</tbody>
+</table>
+<p>横長は1920×1080と1280×720、縦長は1080×1920と720×1280、正方形は1440×1440と960×960を選べます。初回のカット表に作品の向きがあると、その向きの大きい方がMV超解像の初期値になります。単体動画の超解像でも同じ6種類を選べます。 入力の構図と縦横比を維持し、足りない余白は黒帯にします。被写体を引き伸ばして埋めません。 実装の拡大上限は4倍です。入力が小さすぎて目的サイズへ届かない場合は、より大きい元動画を用意します。</p>
+<p>取り込み動画はシーンの尺・FPSに合わせてから超解像します。 同じ作品では出力サイズ・FPS・形式を揃えると、最後に再圧縮せず結合できます。</p>
+<h2 id="export-超解像と無劣化結合">超解像と無劣化結合</h2>
+<p>超解像後のフレームは、共通のH.264形式で動画へエンコードします。 この処理では動画の内容が変わるため、元動画の圧縮データをそのまま保存するわけではありません。</p>
+<p>その後の完成MVへの<strong>結合</strong>では、互換性のあるクリップの映像を再圧縮せずにつなげられます。 ここでいう「無劣化」は、この結合時に追加の映像再圧縮を行わないという意味です。 超解像、結合、再結合のたびに映像を圧縮し直す流れを避けます。</p>
+<p>超解像は任意です。元の2パス動画が必要な品質・サイズに達していれば、その採用動画を完成MVへ結合できます。</p>
+<h2 id="export-完成済みのmvを1本だけ超解像する">完成済みのMVを1本だけ超解像する</h2>
+<p>「ツール → 単体動画の超解像」を使います。 別のアプリで結合済みのMVも処理できます。Studioのプロジェクト、MV用SRT、ComfyUIは必要ありません。</p>
+<ol type="1">
+<li>「入力動画の絶対パス」へファイルの場所を入れるか、「動画ファイルを選ぶ」で指定します。</li>
+<li>「動画を確認」でサイズ、FPS、長さ、音声の有無を確認します。</li>
+<li>超解像モデルと出力サイズを選びます。</li>
+<li>音声付き、または映像のみを選びます。</li>
+<li>処理を開始し、履歴の完了表示から再生・保存先の確認を行います。</li>
+</ol>
+<p>MP4、M4V、MOV、MKV、WebM、AVIを入力として選べますが、内部の映像形式も検査されます。 対象はSDR・固定FPSの動画です。元のFPS、尺、構図を維持します。</p>
+<p>音声付きの場合は先頭の音声トラックを使います。 AAC・MP3・ALACは再圧縮せず保持し、それ以外はAACへ変換します。 「映像のみ」では音声を出力しません。複数音声トラックを全て維持する機能ではありません。</p>
+<p>ファイル選択ではStudio側へ入力をコピーします。絶対パス指定ではブラウザ経由のコピーを省けます。 ただし、作品を開いている場合、作品外の入力は持ち運べるように作品の <code>inputs/videos/</code> へコピーして登録します。 作品を開かずに使う場合はPC側の単体処理領域に履歴・出力を保存します。 元の動画ファイルは変更しません。</p>
+<p>処理履歴から待機・実行中のジョブを中止できます。 長いMVはフレーム数に応じて時間と作業ディスクを使うため、短いクリップの所要時間をそのまま1本全体の時間と考えないでください。</p>
+<h2 id="export-プレビュー動画を生成する">プレビュー動画を生成する</h2>
+<p>タイムラインの「プレビュー動画を生成」を押すと、今の制作状態を通して見られる軽量なMP4を作ります。 採用が未完了でも使えます。</p>
+<p>素材の選び方はタイムラインと同じです。 超解像 → 完成（2パス・取り込み）→ 1パス → ラフの順に、各段階の採用、なければ最新の完成候補を使います。 動画がなければ採用画像または最新画像を表示し、画像もなければ黒画面になります。 音声は原曲を先頭から連続して使います。</p>
+<p>これは途中確認用にサイズ等を変換する出力です。 全シーンの本番動画を選び終えた後の高品質な成果物には、次の「本番MP4」を使います。</p>
+<h2 id="export-本番mp4を書き出す">本番MP4を書き出す</h2>
+<ol type="1">
+<li>全シーンの完成動画を確認し、使用する段階の候補を採用します。</li>
+<li>「書き出し → 動画・WAVを書き出す」を開きます。</li>
+<li>「完成MVに使用する動画」で、元の採用動画または採用した超解像動画を選びます。</li>
+<li>「本番の結合方法」を選びます。</li>
+<li>「本番MP4を書き出す」を押します。</li>
+<li>完了表示から再生し、「保存先を開く」でファイルを確認します。</li>
+</ol>
+<p><img src="images/final-export.png" alt="書き出し画面。「元の採用動画」と「無劣化結合」を選び、「本番MP4 · 完了」の行に再生と保存先を開くボタンが出ている" /></p>
+<p>上図は同梱の4秒素材で作った作品です。結果欄の「映像無再圧縮 / Video stream copied」で、映像を再圧縮せずに結合できたことが分かります。</p>
+<p>「元の採用動画」は、各シーンで採用した2パス動画または取り込み動画を使います。 「採用した超解像動画」は、全シーンで超解像の採用が必要です。 未採用の最新動画へ自動的に代替したり、足りないシーンを静止画で補ったりはしません。 途中状態を書き出したいときはプレビュー動画を使います。</p>
+<table>
+<thead>
+<tr>
+<th>本番の結合方法</th>
+<th>動作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>無劣化結合（形式不一致なら停止）</td>
+<td>映像を再圧縮せず結合。サイズ・FPS・コーデック等が適合しなければエラーで停止</td>
+</tr>
+<tr>
+<td>変換して結合（再圧縮あり）</td>
+<td>形式を揃えて映像を再圧縮し、結合</td>
+</tr>
+</tbody>
+</table>
+<p>無劣化結合でエラーになった場合、知らないうちに変換へ切り替わることはありません。 表示されたシーンIDと項目を確認します。尺合わせが必要なシーンや映像形式が異なる組み合わせが一つでもあれば、全曲の無劣化結合は停止します。「変換して結合」を選ぶと全編を再圧縮します。 例えばC001・C005だけが外部素材でも、全シーンの尺と形式が合えば無劣化結合できます。C005に末尾のカットや最終フレーム保持が必要なら、この設定では全曲の出力が止まります。すぐ仕上げるには「変換して結合」を選びます。各シーンを同じ設定で超解像して採用している場合は、その超解像版で改めて無劣化結合を試せます。</p>
+<p>完成MVの音声は各クリップの音声をつなぐのではなく、登録した原曲からAACへ1回変換します。 原曲を差し替える場合は、シーンの区切りと内容が一致しているか再確認してください。</p>
+<p>書き出し状態は自動更新され、画面を閉じてもシーンボード上部で結果を確認できます。 同じ種類の書き出しが実行中なら重複して開始しません。 「完了」になっているのにファイルが見つからない場合は、出力後に移動・削除していないかを確認します。</p>
+<h2 id="export-シーン別の音声を書き出す">シーン別の音声を書き出す</h2>
+<p>動画・WAVの書き出し画面では、原曲とMV用SRTから各区間のWAVをZIPにできます。 「全シーンのWAVを保存」か「選択シーンのWAVを保存」を押します。後者は先にボード左端でシーンをチェックしておきます。保存済みFPSに合わせたカット境界で切り出します。</p>
+<p>外部サービスで動画を作る場合は、対象シーンの採用開始画像、同じIDの区間WAV、動画プロンプトを揃え、区間の長さも伝えます。戻ってきた動画を作品フォルダーに置き、動画タブの「動画を取り込む」で登録します。採用すると内製の2パスと同じ完成枠から本番に使えます。完成MVの音声はStudioに登録した原曲です。</p>
+<h2 id="export-保存場所">保存場所</h2>
+<p>作品を開いている場合、主な出力は作品フォルダー内に保存します。</p>
+<table>
+<thead>
+<tr>
+<th>場所</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>generated/clips/</code></td>
+<td>ラフ・1パス・2パスの候補動画</td>
+</tr>
+<tr>
+<td><code>generated/upscaled/</code></td>
+<td>超解像候補。単体動画処理の結果も作品内ではここへ保存</td>
+</tr>
+<tr>
+<td><code>exports/previews/</code></td>
+<td>通し確認用MP4</td>
+</tr>
+<tr>
+<td><code>exports/final/</code></td>
+<td>本番MP4</td>
+</tr>
+<tr>
+<td><code>exports/scene-audio/</code></td>
+<td>シーン音声の書き出し</td>
+</tr>
+<tr>
+<td><code>exports/diagnostics/</code></td>
+<td>診断CSV・ZIP</td>
+</tr>
+<tr>
+<td><code>handoff/outgoing/</code></td>
+<td>スキルへ返す採用画像セットなど</td>
+</tr>
+</tbody>
+</table>
+<p>実際のファイルは画面の「保存先を開く」から確認すると確実です。 ブラウザのダウンロードでさらに保存した場合は、それは作品内の出力とは別コピーです。</p>
+<p>MV用SRTはシーン区切りとして使用します。字幕文字を完成MVへ焼き込む機能ではありません。 完成MVへ歌詞字幕やタイトル等を重ねたい場合は、必要に応じて別の編集工程を用意します。</p>
+</article>
+<article id="recovery">
+<h1 id="recovery-6-スキルとの往復修正復旧">6. スキルとの往復、修正、復旧</h1>
+<p><a href="#contents">目次</a> · <a href="#export">前：超解像と書き出し</a></p>
+<h2 id="recovery-studioを現在の制作状態の基準にする">Studioを現在の制作状態の基準にする</h2>
+<p>最初のカット割りを読み込んだ後は、Studioで画像文を直したり、候補を生成・採用したりします。 スキル側の古い全曲CSVは、その後の変更を含んでいないことがあります。 以後の修正は、Studioから最新状態を渡し、必要な部分だけ戻す流れにします。</p>
+<table>
+<thead>
+<tr>
+<th>場面</th>
+<th>スキルから受け取るもの</th>
+<th>Studioでの操作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>初回のカット割りとプロンプト</td>
+<td><code>cuts.csv</code>、MV用SRT、企画書。必要なら新しい参照画像</td>
+<td>新規作品へCSV、対応するMV用SRT、音源・参照を登録</td>
+</tr>
+<tr>
+<td>画像を見て動画指示を確認・修正</td>
+<td>通常 <code>updates.json</code> だけ</td>
+<td>プロンプトの部分読み込み</td>
+</tr>
+<tr>
+<td>1シーンだけ画像の別案を出す</td>
+<td>通常 <code>updates.json</code> だけ</td>
+<td>対象シーンの画像指示だけ更新</td>
+</tr>
+<tr>
+<td>動画の文だけ直す</td>
+<td>通常 <code>updates.json</code> だけ</td>
+<td>対象シーンの動画指示だけ更新</td>
+</tr>
+<tr>
+<td>新しい参照画像が必要</td>
+<td>更新JSONと必要な新参照</td>
+<td>参照登録と部分読み込み</td>
+</tr>
+<tr>
+<td>カットを分割・統合し、時刻も変える</td>
+<td>変更内容に必要なカット表・MV用SRT等</td>
+<td>対応を確認しながら区切りを更新</td>
+</tr>
+</tbody>
+</table>
+<p>通常の差分修正に、古い全体ZIPや変更のないCSVを追加で戻す必要はありません。 別のファイルが必要なケースでは、その処理に必要なものだけを受け取ります。</p>
+<h2 id="recovery-採用画像をスキルへ返す">採用画像をスキルへ返す</h2>
+<ol type="1">
+<li>確認したいシーンの開始画像を採用します。</li>
+<li>「書き出し → 採用画像を書き出す」で、その時点の採用画像セットを作ります。</li>
+<li>ZIPをスキルへ渡し、動画プロンプトを実際の画像と照合するよう依頼します。</li>
+<li>修正が必要な文と、文を変えずに確認できた画像の記録を、<code>updates.json</code> で受け取ります。</li>
+<li>「素材 → プロンプトを読み込む」から更新を反映します。</li>
+<li>対象シーンの動画文と画像確認状態を確認します。</li>
+</ol>
+<p>書き出し後のダイアログに保存先が表示されます。「フォルダーで表示」から、作品内の <code>handoff/outgoing/</code> にできた今回のZIPを選んでチャットに添付します。セットには採用画像に加え、カット表、区間・採用情報、プロジェクトの受け渡し情報が含まれます。 画像を見せずに「確認済み」にする運用はしません。 全画像を一度に完成させる必要はなく、途中の採用画像を渡して確認できます。 未採用シーンがある場合は、部分書き出しの確認が出ます。シーンのチェックボックスで書き出し範囲を絞る操作ではありません。</p>
+<p>書き出しCSVの画像欄には、採用画像を生成した時点の文が使われる場合があります。 Studioの現在の編集欄と、その画像の生成文が違うことがあります。 そのため、<strong>動画文を直すだけなら画像欄を再送しない</strong>ことが大切です。 最新セットを読んだというだけで、全CSVの再読み込みが安全になるわけではありません。</p>
+<h2 id="recovery-updatesjsonの最小例">updates.jsonの最小例</h2>
+<p>形式は、<code>cut_id</code> を持つ行の配列です。 次はC007の開始画像プロンプトだけを置き換える例です。<code>C007</code> は実際に存在するIDへ合わせます。</p>
+<div class="sourceCode" id="recovery-cb1"><pre class="sourceCode json"><code class="sourceCode json"><span id="recovery-cb1-1"><a href="#recovery-cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ot">[</span></span>
+<span id="recovery-cb1-2"><a href="#recovery-cb1-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">{</span></span>
+<span id="recovery-cb1-3"><a href="#recovery-cb1-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;cut_id&quot;</span><span class="fu">:</span> <span class="st">&quot;C007&quot;</span><span class="fu">,</span></span>
+<span id="recovery-cb1-4"><a href="#recovery-cb1-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;image_prompt&quot;</span><span class="fu">:</span> <span class="st">&quot;An empty seaside bus stop at dusk, soft blue shadows, wide composition.&quot;</span></span>
+<span id="recovery-cb1-5"><a href="#recovery-cb1-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="recovery-cb1-6"><a href="#recovery-cb1-6" aria-hidden="true" tabindex="-1"></a><span class="ot">]</span></span></code></pre></div>
+<p>次は動画文だけの更新例です。</p>
+<div class="sourceCode" id="recovery-cb2"><pre class="sourceCode json"><code class="sourceCode json"><span id="recovery-cb2-1"><a href="#recovery-cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ot">[</span></span>
+<span id="recovery-cb2-2"><a href="#recovery-cb2-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">{</span></span>
+<span id="recovery-cb2-3"><a href="#recovery-cb2-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;cut_id&quot;</span><span class="fu">:</span> <span class="st">&quot;C007&quot;</span><span class="fu">,</span></span>
+<span id="recovery-cb2-4"><a href="#recovery-cb2-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;video_prompt&quot;</span><span class="fu">:</span> <span class="st">&quot;The camera stays fixed. Her hair moves gently in the breeze as she looks toward the sea.&quot;</span><span class="fu">,</span></span>
+<span id="recovery-cb2-5"><a href="#recovery-cb2-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;video_profile&quot;</span><span class="fu">:</span> <span class="st">&quot;ltx2-i2v&quot;</span><span class="fu">,</span></span>
+<span id="recovery-cb2-6"><a href="#recovery-cb2-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;video_controls&quot;</span><span class="fu">:</span> <span class="st">&quot;&quot;</span></span>
+<span id="recovery-cb2-7"><a href="#recovery-cb2-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="recovery-cb2-8"><a href="#recovery-cb2-8" aria-hidden="true" tabindex="-1"></a><span class="ot">]</span></span></code></pre></div>
+<p>実際の文は選んだ画像・モデル・演出に合わせます。 方式や参照も変える場合は、関連する欄も必要です。文だけ変えて二段階生成の古い編集指示を残す、といった不整合を作らないようにします。</p>
+<table>
+<thead>
+<tr>
+<th>指定</th>
+<th>動作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>行にないシーン</td>
+<td>変更しない</td>
+</tr>
+<tr>
+<td>行にない項目</td>
+<td>現在の値を保持</td>
+</tr>
+<tr>
+<td>空文字 <code>""</code></td>
+<td>対応する値を空にする指定</td>
+</tr>
+<tr>
+<td>動画文・生成先・追加指示を変更し、確認画像を指定しない</td>
+<td>画像との確認状態を未確認へ戻す</td>
+</tr>
+<tr>
+<td>文を変えず、正しい確認画像だけ指定</td>
+<td>その画像で確認したことを記録</td>
+</tr>
+</tbody>
+</table>
+<p><code>null</code>、存在しないID、重複ID、余計な項目を作らないでください。 通常のプロンプト更新に時刻や採用指定を混ぜません。 JSONの例にコメントを書くこともできません。</p>
+<p>画像確認には <code>video_source_image</code> を使いますが、値は受け渡しセットに記録された<strong>実際の採用画像の版</strong>と一致させます。 適当なファイル名を作ったり、確認していない画像を指定したりしません。 現行版に、古い返答と現在の編集の衝突を全て自動判定する仕組みはありません。 複数の相談を並行した場合は、どの書き出しへの返答か確認してから反映してください。</p>
+<p><strong>反映結果を確かめる例</strong>　C007だけの返答を取り込んだら、動画タブのC007で「動画の文」を開きます。新しい文または「採用画像で確認済み」が見え、C006・C008の文や静止画側の手直しを保っていれば完了です。画像採用を後から変えた場合は、新しい採用版をもう一度スキルに渡します。モデルの切り替え、追加フレーム、動画の人物参照はStudioのシーン設定で変更します。</p>
+<h2 id="recovery-1シーンだけ別案をもらう">1シーンだけ別案をもらう</h2>
+<p>例えば、スキルへ次のように依頼します。</p>
+<blockquote>
+<p>C007の画像がうまく作れません。現在の人物と作品の画風は維持し、構図をもっと単純にした別案をください。変更する画像関係の項目だけをupdates.jsonにしてください。</p>
+</blockquote>
+<p>現在の画像・失敗例・対象シーンの文を一緒に伝えると、意図が共有しやすくなります。 <code>updates.json</code> を反映して新しい候補を生成しても、過去の候補や採用は自動で消えません。 新しい画像を採用した後は、それに対応した動画文を確認します。</p>
+<p>動画の場合も同様です。例えば「C010のリップシンクが弱い」「C012のカメラ移動を止めたい」と依頼し、対象の動画文だけを戻します。 変更後の演出を反映するには新たに1パスから生成します。古い1パスの仕上げだけでは新しい文へ置き換わりません。</p>
+<h2 id="recovery-間違ったsrtを読み込んだ場合">間違ったSRTを読み込んだ場合</h2>
+<p>正しいMV用SRTを読み直すだけでは、誤った区切りで生まれたシーンとプロンプトの対応が完全には戻らない場合があります。 通常のCSV読み込みも、適用済みSRTの区切りを復元する操作とは別です。</p>
+<h3 id="recovery-直前の区切り変更を戻す">直前の区切り変更を戻す</h3>
+<p>「素材 → 原曲・SRT・画像セット」の「区切り・シーン対応の復旧」を開きます。 「区切り・対応を1つ前に戻す」が表示されていれば、直前の区切り・対応変更へ戻せます。 その後、正しいMV用SRTを選び、対応確認を行います。</p>
+<h3 id="recovery-全曲のカット表から復元する">全曲のカット表から復元する</h3>
+<ol type="1">
+<li>同じ復旧欄で「cuts.csvから区切り・対応を復元…」を押します。</li>
+<li>元の正しい<strong>全曲</strong>カット表を選びます。1シーンだけの差分ではありません。</li>
+<li>シーンID、復元する時刻と順序、再表示・非表示になる件数を確認します。</li>
+<li>「このカット表で復元」を押します。</li>
+</ol>
+<p>この復元は <code>cut_id</code> で順序・時刻・歌詞・表示状態を戻し、現在のプロンプト、生成済み候補、採用を保持します。 誤ったSRTで増えた不要な行は非表示にし、その素材をいきなり削除しません。 復元した区切りによって既存動画が現状と合わなくなる場合は、動画の状態を確認して必要なものを作り直します。</p>
+<p>生成・書き出しなどが進行中の間は、終了を待ってから復旧します。 復旧操作も戻せます。保存されている区切り変更の履歴があれば、繰り返し1つ前へ戻せます。 ただし、プロンプト・採用・削除など全操作を戻す一般的なUndo機能ではありません。</p>
+<h2 id="recovery-候補を整理する">候補を整理する</h2>
+<p>まとめて削除する操作は、<strong>プロジェクト全体が対象</strong>です。 チェックしたシーンだけに限定せず、非表示になっているシーンも含みます。実行前に件数と対象を確認します。</p>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>削除するもの</th>
+<th>残すもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>静止画タブの「不採用を削除」</td>
+<td>採用画像があるシーンの他の画像候補。取り消し・失敗は採用に関係なく削除</td>
+<td>採用がないシーンの完成画像、継続生成に必要な画像</td>
+</tr>
+<tr>
+<td>動画タブの「不採用を削除」</td>
+<td>ラフ・1パス・2パスそれぞれに採用がある場合、その段階の他候補。取り消し・失敗は採用に関係なく削除</td>
+<td>採用のない段階の完成動画</td>
+</tr>
+<tr>
+<td>「仕上げ前を削除」</td>
+<td>完成2パスの元になった1パスと再開用データ</td>
+<td>別の1パス候補、完成2パス、超解像</td>
+</tr>
+<tr>
+<td>候補の詳細 →「この候補を削除…」</td>
+<td>指定した候補と、その再開用データ</td>
+<td>別候補として完成している動画・超解像、生成条件・診断記録</td>
+</tr>
+</tbody>
+</table>
+<p>「仕上げ前を削除」は、採用済みの1パスでも対象です。その1パスの採用は解除されます。 同じシーンに2パスがあるからといって、無関係な1パスを全て消す操作ではありません。</p>
+<p>ラフ・1パスの続行に必要な開始画像は保護します。先に、それに依存する動画候補を整理します。 個別削除で採用中の候補を消す場合、その採用も解除します。 生成・予約中の候補は個別削除できません。画面に処理中の警告があれば、終了後に開き直します。</p>
+<p>削除は元に戻せません。残したい比較結果は、実行前に「名前を付けて保存」などで作品ごとコピーしてください。 削除後に残る生成条件や診断ログだけでは、削除した動画や潜在データを復元できません。</p>
+<h2 id="recovery-バックアップと持ち運び">バックアップと持ち運び</h2>
+<p><code>.mvproj</code> は作品の入口です。このファイルだけをコピーしても素材は付いてきません。 <code>inputs/</code>、<code>refs/</code>、<code>generated/</code>、<code>exports/</code>、<code>handoff/</code>、<code>_studio/</code> を含む<strong>作品フォルダー全体</strong>を保管します。 <code>_studio/</code> には状態や再開用データがあるため、見慣れない内部フォルダーだからと削除しないでください。</p>
+<p>Studioで独立した作業コピーを作るには「名前を付けて保存」を使います。 手作業でZIPにする場合は、生成・書き出しを終えて作品を閉じてから、フォルダー全体を圧縮します。 現行UIには、作品全体をZIPへまとめる専用操作はまだありません。</p>
+<p>保存時のDBバックアップは、作品媒体を全て過去へ戻す完全バックアップではありません。 現在の画面にも、任意の保存日時を選ぶ総合的な復元操作はありません。 重要な区切りでは、フォルダー全体を独立したコピーとして残すのが確実です。</p>
+<h2 id="recovery-困ったときの確認表">困ったときの確認表</h2>
+<table>
+<thead>
+<tr>
+<th>症状</th>
+<th>最初に確認すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ComfyUIへ接続できない</td>
+<td>Studio自身のURLと混同していないか。設定URLのComfyUIが起動しているか</td>
+</tr>
+<tr>
+<td>モデルが見つからない</td>
+<td>モデルを入れたComfyUIのフォルダーと、実際に起動した環境が一致しているか</td>
+</tr>
+<tr>
+<td><code>Install_LTX_Nodes.cmd</code> の案内が出る</td>
+<td>実行した導入先が正しいか。そのComfyUIを再起動したか。ほかの不足ノードも表示されていないか</td>
+</tr>
+<tr>
+<td><code>Unsupported local video profile: generic-video</code></td>
+<td>「動画の文」の生成先。スキルからLTX用の更新を受け取り、<code>ltx2-i2v</code> を反映したか</td>
+</tr>
+<tr>
+<td>差し替えた文で仕上がらない</td>
+<td>古い採用1パスを再開していないか。新しい文は新たな1パスから反映</td>
+</tr>
+<tr>
+<td>新しい1パスがタイムラインに出ない</td>
+<td>超解像や2パスが優先されていないか。新候補は個別に開いて確認</td>
+</tr>
+<tr>
+<td>一括採用で候補が選ばれない</td>
+<td>すでに採用があるか。ファイルがあり、現在の音源・区間・FPSと一致しているか</td>
+</tr>
+<tr>
+<td>超解像の対象が0件</td>
+<td>現在の音源・区間で使える完成2パスまたは取り込み動画があるか。ラフ・1パスは対象外</td>
+</tr>
+<tr>
+<td>本番MP4を書き出せない</td>
+<td>選んだ出力元の採用が全シーンにあるか。ファイル・尺・FPS・結合形式のエラー内容を確認</td>
+</tr>
+<tr>
+<td><code>Unknown video cleanup operation</code></td>
+<td>古いStudioサーバーと新しいブラウザ画面の組み合わせ。処理終了後にStudioを再起動し、画面を再読み込み</td>
+</tr>
+<tr>
+<td>削除画面で対象を確認できない</td>
+<td>エラー内容を確認。確認に失敗した時点では削除は実行されていない</td>
+</tr>
+<tr>
+<td>作品が読み取り専用</td>
+<td>同じ作品を別のStudioが開いていないか。書き込み可能な場所か</td>
+</tr>
+<tr>
+<td>最近使った作品が開けない</td>
+<td>フォルダーを移動した場合は、移動先の <code>.mvproj</code> を「開く」で指定</td>
+</tr>
+<tr>
+<td>Studioを終了できない</td>
+<td>他に開いている作品や単体超解像も含め、予約・実行・書き出しが残っていないか</td>
+</tr>
+<tr>
+<td>同じ条件なのに生成が遅い</td>
+<td>診断でロード済み状態、メモリ推移、退避、区間長、追加フレーム等を比較</td>
+</tr>
+</tbody>
+</table>
+<p>実行ファイルやコードを更新した後は、ブラウザの再読み込みだけでなくStudioの再起動も必要です。 ComfyUIのモデル・ノード更新は、それとは別にComfyUI側で反映させます。 問題を相談する際は、シーンID、操作、エラー文、対象候補の生成診断を添えると、条件を追いやすくなります。</p>
+</article>
+</main>
+</body>
+</html>

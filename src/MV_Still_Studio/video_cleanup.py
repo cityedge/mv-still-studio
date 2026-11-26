@@ -1,0 +1,222 @@
+"""Candidate cleanup. Keep provenance; delete only owned output files."""
+import hashlib
+import json
+from pathlib import Path
+import re
+
+import external_media
+import project_store
+
+PICKS = {"rough": "rough_pick", "draft": "draft_pick", "final": "final_pick"}
+ALL_PICKS = {**PICKS, "image": "chosen", "upscale": "upscale_pick"}
+TABLES = {**dict.fromkeys(PICKS, "clips"), "image": "takes", "upscale": "post_jobs"}
+KINDS = ("unadopted", "finished-bases", "unadopted-stills", "single")
+
+
+def owned_paths(root, job, mode):
+    if not re.fullmatch(r"[0-9a-f]{32}", job):
+        raise ValueError("候補IDを確認してください / Invalid candidate ID")
+    portable = isinstance(root, (project_store.Paths, project_store.BoundPaths))
+    folders = project_store.LAYOUT if portable else {}
+    if mode == "image":
+        return [(Path(folders.get(folder, folder))/(job+suffix)).as_posix() for folder,suffix in
+                (("images", ".png"), ("images", ".part"), ("thumbs", ".png.jpg"))]
+    if mode == "upscale":
+        return [(Path(folders.get("upscaled", "upscaled"))/(job+suffix)).as_posix() for suffix in (".mp4", ".part")]
+    if mode not in PICKS:
+        raise ValueError("Unknown candidate type")
+    paths = [Path(folders.get("videos", "videos"))/(job+suffix) for suffix in (".mp4", ".part")]
+    paths += [Path(folders.get("jobs", "jobs"))/job/name for name in ("scene.wav", "conditioning.wav")]
+    if mode == "draft":
+        paths.append(Path(folders.get("latents", "latents"))/(job+".safetensors"))
+    return [p.as_posix() for p in paths]
+
+
+def checked_path(root, relative):
+    base = Path(root).resolve()
+    path = base/relative
+    resolved = path.resolve()
+    if Path(relative).is_absolute() or ".." in Path(relative).parts or not resolved.is_relative_to(base) or resolved != path:
+        raise ValueError("削除先が作品内の生成ファイルと一致しません / Unsafe output path: " + relative)
+    if path.exists() and not path.is_file():
+        raise ValueError("削除先が通常ファイルではありません / Not a file: " + relative)
+    return path
+
+
+def busy(c, pid):
+    # Serialize with queue/export insertion through studio.db's write transaction.
+    return any(c.execute("SELECT 1 FROM "+table+" WHERE status IN ('queued','running') LIMIT 1").fetchone()
+               for table in ("takes", "clips", "post_jobs", "exports"))
+
+
+def receipt(row):
+    try:
+        obj = json.loads(row["detail"])
+        return obj if obj.get("format") in ("mv-video-deletion-1", "mv-candidate-deletion-1") else None
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def plan(c, pid, root, kind, target=None):
+    if kind not in KINDS:
+        raise ValueError("Unknown video cleanup operation")
+    cuts = {r["id"]: r for r in c.execute("SELECT * FROM cuts WHERE pid=?", (pid,))}
+    clips = {r["job"]: dict(r) for r in c.execute("SELECT * FROM clips WHERE pid=? ORDER BY n", (pid,))}
+    images = {r["job"]: {**dict(r), "mode":"image"} for r in c.execute("SELECT * FROM takes WHERE pid=? ORDER BY n", (pid,))}
+    upscales = {r["job"]: {**dict(r), "mode":"upscale"} for r in c.execute("SELECT * FROM post_jobs WHERE pid=? AND kind='clip' ORDER BY n", (pid,))}
+    candidates = {**clips, **images, **upscales}
+    if kind == "single":
+        groups = {"image": images, "video": clips, "upscale": upscales}
+        if not isinstance(target, dict) or target.get("type") not in groups or target.get("job") not in groups[target["type"]]:
+            raise ValueError("削除する候補が見つかりません / Candidate not found")
+        single = groups[target["type"]][target["job"]]
+        if single["status"] in ("queued", "running"):
+            raise ValueError("予約・生成中の候補は削除できません / Cannot delete a queued or running candidate")
+    # A user may have registered a generated MP4 as a standalone-upscale input.
+    # Keep that input file so project portability and missing-material checks hold.
+    protected = {project_store.asset_path(root,r[0]).resolve() for r in c.execute("SELECT source FROM post_jobs WHERE kind='file'")}
+
+    protected.update(imported_paths(c,pid,root))
+
+    def completed(row):
+        if row and row["status"] in ("done","imported"):
+            snap=json.loads(row.get("snapshot") or row.get("snap") or "{}")
+            if snap.get("external"):
+                return external_media.material_path(root,snap["external"]["path"],"image" if row["mode"]=="image" else "video").is_file()
+        return bool(row and row["status"] in ("done", "imported") and checked_path(root, owned_paths(root,row["job"],row["mode"])[0]).is_file())
+
+    selected = set()
+    children = {}
+    if kind == "unadopted":
+        selected.update(r['job'] for r in clips.values() if r['mode'] in PICKS and r['status'] in ('failed','cancelled'))
+        for cut in cuts.values():
+            for mode, key in PICKS.items():
+                chosen = clips.get(cut[key])
+                if not completed(chosen) or chosen["cut"] != cut["id"] or chosen["mode"] != mode:
+                    continue
+                selected.update(r["job"] for r in clips.values() if r["cut"] == cut["id"] and r["mode"] == mode
+                                and r["job"] != chosen["job"] and r["status"] == "done")
+    elif kind == "finished-bases":
+        for row in clips.values():
+            parent = clips.get(row["parent"])
+            if row["mode"] == "final" and completed(row) and parent and parent["mode"] == "draft" and parent["status"] == "done" and parent["cut"] == row["cut"]:
+                selected.add(parent["job"])
+                children.setdefault(parent["job"], []).append(row["job"])
+    elif kind == "unadopted-stills":
+        selected.update(r['job'] for r in images.values() if r['status'] in ('failed','cancelled'))
+        for cut in cuts.values():
+            chosen = images.get(cut['chosen'])
+            if completed(chosen) and chosen['cut'] == cut['id']:
+                selected.update(r['job'] for r in images.values() if r['cut'] == cut['id'] and r['job'] != chosen['job']
+                                and r['status'] in ('done', 'imported'))
+    elif single['status'] != 'deleted':
+        selected.add(single['job'])
+
+    # Continuing a rough/draft needs its starting image even when a newer image is adopted.
+    dependencies = {}
+    for row in clips.values():
+        if row['status'] in ('done','queued','running') and row['mode'] in ('rough','draft'):
+            snap = json.loads(row['snap'])
+            for image in images.values():
+                if snap.get('still') == image['job'] or (image['image'] and snap.get('image') == image['image']):
+                    dependencies.setdefault(image['job'], []).append({'job':row['job'], 'cut':row['cut'], 'mode':row['mode']})
+
+    entries, protected_images = [], []
+    # Bulk cleanup also retries failed file removal after an individual dialog was closed.
+    eligible = {'unadopted': set(PICKS)|{'upscale'}, 'finished-bases': {'draft'}, 'unadopted-stills': {'image'}}
+    for job, row in candidates.items():
+        prior = receipt(row) if row["status"] == "deleted" else None
+        retry_scope = job == target['job'] if kind == 'single' else row['mode'] in eligible[kind]
+        retry = bool(prior and retry_scope and prior.get("pending"))
+        if job not in selected and not retry:
+            continue
+        if row['mode'] == 'image' and row['image'] not in (None, '', job+'.png'):
+            raise ValueError("画像の保存先を確認してください / Unexpected candidate image path")
+        if row['mode'] == 'image' and dependencies.get(job):
+            protected_images.append({'job':job, 'cut':row['cut'], 'dependencies':dependencies[job]})
+            continue
+        allowed = owned_paths(root, job, row["mode"])
+        paths = prior["pending"] if retry else allowed
+        if not isinstance(paths, list) or any(p not in allowed for p in paths):
+            raise ValueError("削除記録のパスを確認してください / Invalid deletion record")
+        files = []
+        retained = []
+        for relative in paths:
+            path = checked_path(root, relative)
+            if path in protected:
+                retained.append(relative)
+                continue
+            st = path.stat() if path.is_file() else None
+            files.append({"path": relative, "size": st.st_size if st else 0, "mtime_ns": st.st_mtime_ns if st else None})
+        cut = cuts.get(row["cut"])
+        entries.append({"job": job, "cut": row["cut"], "mode": row["mode"], "status": row["status"],
+                        "adopted": bool(cut and cut[ALL_PICKS[row["mode"]]] == job), "archived": bool(cut and cut["archived"]),
+                        "files": files, "retained_inputs":retained, "retry": retry, "finished": children.get(job, [])})
+    result = {"kind": kind, "entries": entries, "blocked": busy(c,pid), "protected":protected_images,
+              "count": len(entries), "bytes": sum(f["size"] for e in entries for f in e["files"])}
+    # Picks participate even when a change happens to leave the same deletion set.
+    fingerprint = {"project": pid, "plan": result, "target":target,
+                   "picks": [[cut["id"],*[cut[k] for k in ALL_PICKS.values()]] for cut in cuts.values()]}
+    result["token"] = hashlib.sha256(json.dumps(fingerprint,sort_keys=True).encode()).hexdigest()
+    return result
+
+
+def imported_paths(c,pid,root):
+    return {external_media.material_path(root,asset["path"],kind)
+            for kind in ("image","video") for _,asset in external_media.entries(c,pid,kind)}
+
+
+def execute(s, pid, body):
+    """Commit tombstones first. Interrupted/locked file removal is safely retryable."""
+    with s.db() as c:
+        s.project(c,pid)
+        prepared = plan(c,pid,s.DATA,body.get("kind"),body.get('target'))
+        if prepared["blocked"]:
+            raise ValueError("生成・予約・書き出しの終了後に削除してください / Wait for queued renders and exports to finish")
+        if not body.get("token") or prepared["token"] != body["token"]:
+            raise ValueError("採用または動画が変更されました。対象を確認し直してください / Candidates changed; review cleanup again")
+        if prepared['kind'] == 'single' and prepared['protected']:
+            raise ValueError("動画の続行に必要な開始画像です / This still is needed to continue an existing rough/pass-1 clip")
+        for item in prepared["entries"]:
+            table = TABLES[item['mode']]
+            row = c.execute("SELECT * FROM "+table+" WHERE pid=? AND job=?",(pid,item["job"])).fetchone()
+            if item["retry"]:
+                record = receipt(row)
+            else:
+                record = {"format":"mv-video-deletion-1" if table=='clips' else "mv-candidate-deletion-1", "kind":prepared["kind"], "at":project_store.now(),
+                          "previous_status":item["status"], "previous_detail":row['detail']}
+            record.update(pending=[f["path"] for f in item["files"]], retained_inputs=item["retained_inputs"])
+            c.execute("UPDATE "+table+" SET status='deleted',detail=? WHERE pid=? AND job=?",(json.dumps(record,ensure_ascii=False),pid,item["job"]))
+            key = ALL_PICKS[item['mode']]
+            c.execute("UPDATE cuts SET "+key+"=NULL WHERE pid=? AND "+key+"=?",(pid,item["job"]))
+    result = {"count":len(prepared["entries"]), "deleted_files":0, "freed_bytes":0, "pending":[]}
+    with s.db() as c:
+        # A newly queued file-upscale/export may have started between transactions.
+        deferred = busy(c,pid)
+        preserved = imported_paths(c,pid,s.DATA)
+        for item in prepared["entries"]:
+            table = TABLES[item['mode']]
+            row = c.execute("SELECT * FROM "+table+" WHERE pid=? AND job=? AND status='deleted'",(pid,item["job"])).fetchone()
+            record = receipt(row)
+            pending, errors = [], []
+            allowed = owned_paths(s.DATA,item["job"],item["mode"])
+            for relative in record["pending"]:
+                try:
+                    if relative not in allowed:
+                        raise ValueError("Invalid output path")
+                    if deferred:
+                        raise OSError("新しい処理の完了後に再試行 / Retry after the new job finishes")
+                    path = checked_path(s.DATA,relative)
+                    if path in preserved:
+                        record.setdefault("retained_inputs",[]).append(relative)
+                        continue
+                    if path.is_file():
+                        size = path.stat().st_size
+                        path.unlink()
+                        result["deleted_files"] += 1; result["freed_bytes"] += size
+                except (OSError, ValueError) as e:
+                    pending.append(relative); errors.append({"path":relative,"error":str(e)})
+            record.update(pending=pending, errors=errors)
+            c.execute("UPDATE "+table+" SET detail=? WHERE pid=? AND job=?",(json.dumps(record,ensure_ascii=False),pid,item["job"]))
+            result["pending"].extend(errors)
+    return result
