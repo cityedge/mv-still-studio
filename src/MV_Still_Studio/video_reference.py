@@ -2,6 +2,8 @@
 import json
 import re
 
+import ltx_msr
+
 OFF = {"enabled": False, "name": ""}
 
 
@@ -11,14 +13,40 @@ def ensure_schema(c):
 
 
 def validate(data):
-    if not isinstance(data, dict) or set(data) - {"enabled", "name"}:
+    if not isinstance(data, dict) or set(data) - {"enabled", "name", *ltx_msr.GUIDE_STRENGTHS}:
         raise ValueError("人物参照の設定が不正です / Invalid character reference")
     value = {**OFF, **data}
     if type(value["enabled"]) is not bool or not isinstance(value["name"], str):
         raise ValueError("人物参照の設定が不正です / Invalid character reference")
     if value["enabled"] and not value["name"]:
         raise ValueError("参照画像を選択してください / Select a reference image")
+    for key in ltx_msr.GUIDE_STRENGTHS:
+        if key in value and (type(value[key]) not in (float, int) or not 0 <= value[key] <= 1):
+            raise ValueError("Guide強度は0〜1の数値を指定してください / Guide strength must be a number from 0 to 1")
     return value
+
+
+def effective(reference, cfg):
+    if not reference.get("enabled"):
+        return dict(OFF)
+    return {**reference, **ltx_msr.guide_strengths(cfg.get("options", {}), reference)}
+
+
+def for_stage(values, mode):
+    """A rough clip or a pass-1 checkpoint has only used the first guide."""
+    if mode in ("rough", "draft"):
+        return {k: v for k, v in values.items() if k != "msr_guide2_strength"}
+    return values
+
+
+def clip_reference(snap, mode):
+    return for_stage(effective(snap.get("video_reference", OFF), snap["config"]), mode)
+
+
+def finish_reference(original, scene, project_options):
+    # Keep the checkpoint's identity and first guide; bind only the new pass.
+    strength = ltx_msr.guide_strengths(project_options, scene)["msr_guide2_strength"]
+    return {**original, "msr_guide2_strength": strength}
 
 
 def settings(row):

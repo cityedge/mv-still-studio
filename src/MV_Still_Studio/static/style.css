@@ -4,6 +4,7 @@
 .project-home{width:min(1180px,100%);margin:0 auto;padding:24px 4px 16px;min-height:0;overflow:auto;scrollbar-width:thin}
 .environment-panel{border:1px solid var(--line);border-radius:9px;background:var(--panel);padding:16px;margin-bottom:22px}
 .environment-heading{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.environment-heading>div{flex:1;min-width:220px}.environment-heading h2{font-size:17px}.environment-heading button{font-size:12px}
+.environment-heading a{font-size:12px;color:#a9cddf}
 .environment-connections{margin-top:8px}.environment-connections summary,.environment-feature summary,.environment-connection-status summary{cursor:pointer}.environment-connections textarea{min-height:64px}
 .environment-server-choice{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin:6px 0}.environment-server-choice details{min-width:0;overflow-wrap:anywhere}.environment-server-choice>span{color:var(--mint)}
 .environment-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.environment-groups h3{font-size:13px;color:var(--accent);margin:12px 0 6px}
@@ -126,5 +127,17 @@ dialog:has(.diagnostic-table){width:min(1100px,94vw)}.diagnostic-controls{displa
 .padding-field{margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:6px}.padding-field .field{margin:6px 0}.padding-override{font-size:10px;color:var(--mint);align-self:center}.padding-field input:disabled{opacity:.55}
 .msr-reference-preview { display: block; max-width: 100%; width: 240px; max-height: 220px; object-fit: contain; background: #101214; margin: 12px 0; }
 .msr-reference-preview[hidden] { display: none; }
+.msr-guide-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .still-dimensions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.still-dimensions .field{margin:4px 0}.still-dimensions input{min-width:0;width:100%}
 .brand small{margin-inline-start:2px;color:var(--soft);font-size:12px;font-weight:500;letter-spacing:normal;white-space:nowrap}
+.t2v-placeholder {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 4px;
+  min-width: 168px;
+  padding: 4px 12px;
+  border: 1px dashed var(--accent, #ffc178);
+  border-radius: 5px;
+}
+.t2v-placeholder strong { color: var(--accent, #ffc178); }

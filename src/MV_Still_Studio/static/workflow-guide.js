@@ -6,10 +6,10 @@ function workflowSummary(data) {
   const still=s=>(s.takes||[]).filter(x=>["done","imported"].includes(x.status)&&x.image);
   const count=fn=>cuts.filter(fn).length;
   const video=(mode,picked=false)=>count(s=>(s.clips||[]).some(x=>done(x)&&x.mode===mode&&(!picked||x.job===s[mode])));
-  const referenceScenes=cuts.filter(s=>s.f.image_method&&s.f.image_method!=="direct");
+  const referenceScenes=cuts.filter(s=>!s.t2v&&s.f.image_method&&s.f.image_method!=="direct");
   const referenceReady=referenceScenes.filter(s=>(s.refs||[]).some(Boolean)&&(s.refs||[]).every(r=>!r||(data.refs||[]).includes(r))).length;
   return {total,audio:!!data.video?.audioKey,srt:!!data.video?.revision,referenceTotal:referenceScenes.length,referenceReady,
-    images:count(s=>still(s).length>0),chosenImages:count(s=>still(s).some(x=>x.job===s.chosen)),
+    images:count(s=>still(s).length>0),chosenImages:count(s=>still(s).some(x=>x.job===s.chosen)),textScenes:count(s=>s.t2v),
     prompts:count(s=>s.video_prompt_ready===true),pending:cuts.filter(s=>s.video_prompt_ready!==true),
     reviewed:count(s=>s.reviewed),rough:video("rough"),draft:video("draft"),final:video("final"),chosenFinal:video("final",true),
     upscales:count(s=>(s.upscales||[]).some(done)),chosenUpscales:count(s=>(s.upscales||[]).some(x=>done(x)&&x.job===s.upscaled)),
@@ -45,7 +45,7 @@ class WorkflowGuide {
     const ratio=n=>n+" / "+p.total;
     return [p.total?tr("カット表 ","Cut sheet: ")+p.total+tr(" シーン"," scenes"):tr("スキルから始める","Start with the skill"),
       tr("音源・SRT ","Audio / SRT: ")+(Number(p.audio)+Number(p.srt))+" / 2",
-      tr("採用 ","Adopted: ")+ratio(p.chosenImages),
+      (p.textScenes?tr("画像採用・T2V ","Still or T2V: "):tr("採用 ","Adopted: "))+ratio(p.chosenImages+p.textScenes),
       (p.total&&p.prompts===p.total?tr("準備OK ","Ready: "):tr("準備 ","Ready: "))+ratio(p.prompts),
       tr("完成動画の採用 ","Final clips adopted: ")+ratio(p.chosenFinal),this.outputStatus(p)];
   }
@@ -57,7 +57,7 @@ class WorkflowGuide {
     this.root.classList.toggle("workflow-standalone",!this.progress.total);
     this.heading.textContent=tr("制作フロー","Production flow");this.hint.textContent=tr("どの工程からでも · クリックで案内","Any stage · click for guidance");
     this.flow.setAttribute("aria-label",tr("MV制作の6ステップ","Six steps to make an MV"));
-    const p=this.progress,titles=this.titles(),metrics=this.metrics(p),ratios=[p.total?1:0,(Number(p.audio)+Number(p.srt))/2,p.chosenImages/(p.total||1),p.prompts/(p.total||1),p.chosenFinal/(p.total||1),p.output?.available?1:0];
+    const p=this.progress,titles=this.titles(),metrics=this.metrics(p),ratios=[p.total?1:0,(Number(p.audio)+Number(p.srt))/2,(p.chosenImages+p.textScenes)/(p.total||1),p.prompts/(p.total||1),p.chosenFinal/(p.total||1),p.output?.available?1:0];
     const notes=[tr("スキルで準備","Plan with the skill"),tr("素材と生成設定を登録","Load assets & settings"),tr("生成 ","Generated: ")+p.images+" / "+p.total,tr("スキルと確認してください","Review with the skill"),tr("完成動画 ","Final clips: ")+p.final+" / "+p.total,tr("超解像採用 ","Upscales adopted: ")+p.chosenUpscales+" / "+p.total];
     this.cards.forEach((c,i)=>{c.title.textContent=titles[i];c.metric.textContent=metrics[i];c.note.textContent=notes[i];c.fill.style.width=(ratios[i]*100)+"%";
       c.button.classList.toggle("ready",ratios[i]===1);c.button.setAttribute("aria-label",(i+1)+". "+titles[i]+" · "+metrics[i]+" · "+notes[i]);});
@@ -73,8 +73,8 @@ class WorkflowGuide {
        "Start in the plan-music-video skill with lyrics, the original lyric SRT and exact song duration (plus audio if available). Receive still and provisional video prompts, cuts.csv, the MV SRT and the plan."],
       ["プロジェクトを作成し、cuts.csv → 同じセットのMV用SRT → 音源・参照画像の順で登録します。原歌詞SRTを映像の区切りに使わないでください。画像生成設定と、LTX 2.3／2.5の既定モデルも確認します。",
        "Create a project, then import cuts.csv, the matching MV SRT, audio and references. Do not use the original lyric SRT for scene timing. Check image settings and the LTX 2.3 / 2.5 project default."],
-      ["シーンごとに開始画像を生成・比較し、気に入った候補を採用します。難しいシーンはスキルにその番号だけ別案を依頼し、updates.jsonで変更項目だけを取り込めます。画像が1枚できれば、そのシーンの動画も先に試せます。",
-       "Generate, compare and adopt a starting still for each scene. Ask the skill for an alternative to a difficult scene and import only the changed fields through updates.json. You can try a clip as soon as its still is ready."],
+      ["シーンごとに開始画像を生成・比較して採用します。開始画像を使わないシーンは左端の「開始画像なし（T2V）」を選ぶと、動画の文から試写できます。難しいシーンはスキルにその番号だけ別案を依頼し、updates.jsonで変更項目だけを取り込めます。",
+       "Generate, compare and adopt a starting still. To generate a scene from its video prompt, choose No starting still (T2V) on its scene card. Ask the skill for an alternative to a difficult scene and import the changed fields through updates.json."],
       ["動作する動画プロンプトが全シーンにあれば準備OKです。工程6の仮案も含みます。採用画像を書き出してスキルへ渡し、構図・口元・動きを照合してください。返答のupdates.jsonだけを読み込めば、画像プロンプトを戻さず更新できます。",
        "This stage is ready when every scene has an executable video prompt, including provisional prompts from skill step 6. Export adopted stills for the skill to check framing, mouths and motion. Import only its updates.json to preserve your still-prompt edits."],
       ["ラフ → 1パス → 2パスを試し、好きな描写を段階ごとに採用します。採用ラフは画像・Seedを、採用1パスは潜在データを次へ引き継ぎます。シーンのLTXボタンでモデル、追加フレームで前後の余白を変更できます。新しい文や設定を反映するには1パスから生成し直します。",
@@ -92,7 +92,7 @@ class WorkflowGuide {
     if(index===0){add("新規プロジェクト","New project",newProject);add("カット表を読み込む","Import cut sheet",importer);}
     if(index===1){add("プロンプトを読み込む","Import prompts",importer);add("音源・MV用SRT","Audio & MV SRT",()=>videoSettings("assets"),true);control("参照画像","References","refs");control("画像生成設定","Image settings","settings");add("動画生成設定","Video settings",()=>videoSettings("model"),true);}
     if(index===2){add("静止画ボードへ","Go to stills",()=>board("image"),true);add("差分を読み込む","Import updates",importer,true);}
-    if(index===3){const b=btn(tr("採用画像をスキルへ書き出す","Export adopted stills for the skill"),()=>{closeDlg();$("export").click();});b.disabled=!this.progress.chosenImages;actionsBox.append(b);add("updates.jsonを読み込む","Import updates.json",importer,true);add("動画ボードへ","Go to video",()=>board("video"),true);}
+    if(index===3){const b=btn(tr("スキル用セットを書き出す","Export handoff for the skill"),()=>{closeDlg();$("export").click();});b.disabled=!(this.progress.chosenImages||this.progress.textScenes);actionsBox.append(b);add("updates.jsonを読み込む","Import updates.json",importer,true);add("動画ボードへ","Go to video",()=>board("video"),true);}
     if(index===4){add("動画ボードへ","Go to video",()=>board("video"),true);add("動画生成設定","Video settings",()=>videoSettings("model"),true);}
     if(index===5){add("超解像の対象を選ぶ","Choose clips to upscale",()=>upscaleDialog(),true);add("本番MP4を書き出す","Export final MP4",exportsDialog,true);}
     this.detail={node,index,pid:pid||""};this.paintDetail();
@@ -102,7 +102,7 @@ class WorkflowGuide {
     const lines=[
       [p.total?tr("カット表：", "Cut sheet: ")+p.total+tr("シーン読込済み", " scenes loaded"):tr("カット表はまだ読み込まれていません。", "No cut sheet has been imported.")],
       [tr("音源：", "Audio: ")+(p.audio?tr("登録済み", "loaded"):tr("未登録", "missing")),tr("MV用SRT：", "MV SRT: ")+(p.srt?tr("登録済み", "loaded"):tr("未登録", "missing")),tr("参照登録済みのシーン：", "Scenes with references bound: ")+p.referenceReady+" / "+p.referenceTotal,tr("モデル・接続先の動作は生成設定で確認してください。", "Verify models and connections in generation settings.")],
-      [tr("画像生成済み：", "Stills generated: ")+ratio(p.images),tr("画像採用済み：", "Stills adopted: ")+ratio(p.chosenImages)],
+      [tr("画像生成済み：", "Stills generated: ")+ratio(p.images),tr("画像採用済み：", "Stills adopted: ")+ratio(p.chosenImages),"T2V: "+p.textScenes],
       [tr("実行用動画プロンプト：", "Executable video prompts: ")+ratio(p.prompts),tr("採用画像との確認記録：", "Adopted-image review records: ")+ratio(p.reviewed),tr("スキルと画像・動きを確認してください。準備OKは画像確認済みを意味しません。", "Review images and motion with the skill. Ready does not mean image-reviewed.")],
       [tr("ラフ完成：", "Roughs done: ")+ratio(p.rough),tr("1パス完成：", "Pass 1 done: ")+ratio(p.draft),tr("完成動画／採用：", "Final clips / adopted: ")+p.final+" / "+p.chosenFinal+tr("（全", " (of ")+p.total+tr("シーン）", " scenes)")],
       [tr("超解像完成／採用：", "Upscales done / adopted: ")+p.upscales+" / "+p.chosenUpscales+tr("（全", " (of ")+p.total+tr("シーン）", " scenes)"),this.outputStatus(p),tr("書き出し後に素材を変更した場合は、完成MP4も確認してください。", "If you changed material after exporting, review the saved MP4 as well.")]

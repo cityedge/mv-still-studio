@@ -347,8 +347,10 @@ function draw() {
   drawProjectHome();
   $("loaded").hidden = !n;
   $("refs").disabled = !pid;
-  $("export").disabled = !choices;
-  $("chooseLatest").disabled = !state.cuts.some(s => !s.chosen && s.takes.some(x => (x.status === "done" || x.external_path) && x.image));
+  $("export").disabled = !choices && !state.cuts.some(s=>s.t2v);
+  $("chooseLatest").disabled = !state.cuts.some(s => !s.t2v && !s.chosen && s.takes.some(x => (x.status === "done" || x.external_path) && x.image));
+  $("allrun").disabled = !state.cuts.some(s=>!s.t2v);
+  if(state.cuts.some(s=>s.t2v)) $("allrun").textContent=tr("I2Vの全シーンを生成","Generate stills for all I2V scenes");
   $("queue").textContent = queued || active ? [active + " " + t("active"), queued + " " + t("queue")].join(" · ") : "";
   $("stop").hidden = !queued;
   $("settings").classList.toggle("online", verified);
@@ -416,7 +418,13 @@ function sceneRow(s) {
   }
   top.append(nav);
   if(videoView(s)==="video"){videoStrip(s,strip);r.append(strip);return r;}
-  if (!s.takes.length) strip.append(el("div", "placeholder", t("none")));
+  if (s.t2v) {
+    const marker=el("div","t2v-placeholder");
+    const run=btn(tr("この設定で1パス生成","Pass 1 from text"),()=>queueVideos("draft",[{id:s.id,restart:true}],true));
+    run.disabled=!!state.project?.readonly;
+    marker.append(el("strong","","T2V"),el("span","",tr("開始画像なし","No starting still")),run);
+    strip.append(marker);
+  } else if (!s.takes.length) strip.append(el("div", "placeholder", t("none")));
   orderedStills(s).forEach(take => strip.append(tile(s, take)));
   r.append(strip);
   return r;
@@ -856,7 +864,7 @@ $("allcheck").onchange = () => {
   draw();
 };
 $("batch").onclick = () => perform(() => generate([...marked]));
-$("allrun").onclick = () => confirmRun(state.cuts.map(s => s.id));
+$("allrun").onclick = () => confirmRun(state.cuts.filter(s=>!s.t2v).map(s => s.id));
 $("chooseLatest").onclick = () => perform(async () => {
   const button = $("chooseLatest");
   button.disabled = true;
@@ -887,7 +895,7 @@ async function downloadZip(r, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 $("export").onclick = () => perform(async () => {
-  if (state.cuts.some(s => !s.chosen) && !confirm(t("partial"))) return;
+  if (state.cuts.some(s => !s.chosen && !s.t2v) && !confirm(t("partial"))) return;
   const result=await act("projects/export-stills");savedFile(result.path);
 });
 window.addEventListener("focus", () => perform(() => refresh()));

@@ -5,7 +5,7 @@ import external_media
 
 
 def source(scene):
-    stills=list(reversed(scene.get("takes",[])))
+    stills=[] if scene.get("t2v") else list(reversed(scene.get("takes",[])))
     stills.sort(key=lambda item:item["job"]!=scene.get("chosen"))
     still=next((item for item in stills if item.get("image")),None)
     image="/img/"+still["image"] if still else ""

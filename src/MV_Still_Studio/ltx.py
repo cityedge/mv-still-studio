@@ -206,7 +206,7 @@ def check_graph(server, graph, info=None):
         raise ValueError("ComfyUIの不足ノード・モデル / Missing nodes or models:\n" + "\n".join(sorted(missing)))
 
 
-def stage(full, mode, key, job):
+def stage(full, mode, key, job, *, pass2_strength=None):
     graph = copy.deepcopy(full)
     expected = {FIRST:"SamplerCustomAdvanced", SECOND:"SamplerCustomAdvanced", SPLIT:"LTXVSeparateAVLatent",
                 "273":"VHS_VideoCombine","936":"VAEDecode","530":"ImageFromBatch"}
@@ -226,6 +226,8 @@ def stage(full, mode, key, job):
     else:
         if msr:
             ltx_msr.resume_clean_video(graph, LOAD)
+            if pass2_strength is not None:
+                graph["msr:guide2"]["inputs"]["strength"] = pass2_strength
         for n in graph.values():
             for name,link in n["inputs"].items():
                 if isinstance(link,list) and link[0] == SPLIT:
@@ -260,8 +262,10 @@ def execute(root, job, mode, parent, snap, progress, server=None):
     graph_path = work/"full.json"
     full = json.loads(graph_path.read_text("utf-8")) if mode == "final" else None
     legacy = full is not None and full.get("530", {}).get("class_type") != "ImageFromBatch"
-    still = external_media.material_path(root,snap["image_external"],"image") if snap.get("image_external") else root/"images"/snap["image"]
-    image = comfy.upload(server, still, hashlib.sha256(still.read_bytes()).hexdigest())
+    image = ""
+    if not snap.get("t2v"):
+        still = external_media.material_path(root,snap["image_external"],"image") if snap.get("image_external") else root/"images"/snap["image"]
+        image = comfy.upload(server, still, hashlib.sha256(still.read_bytes()).hexdigest())
     before, frames = media.ltx_audio(root/"audio"/snap["audio"], work, snap["a"], snap["b"], cfg["fps"],
                                      cfg["pre_frames"], cfg["tail_loss_frames"])
     if full is None or legacy:
@@ -283,7 +287,7 @@ def execute(root, job, mode, parent, snap, progress, server=None):
         full["msr:reference"]["inputs"]["image"] = comfy.upload(server, source, source.stem)
     cache_path=root/"latents"/((parent or job)+".safetensors")
     cache_path.parent.mkdir(parents=True,exist_ok=True)
-    graph = stage(full,mode,str(cache_path.resolve()),job)
+    graph = stage(full,mode,str(cache_path.resolve()),job,pass2_strength=reference.get("msr_guide2_strength"))
     if "msr:loader" in graph:
         ltx_msr.require(comfy.api(server,"/object_info"), {"msr_lora_name":graph["msr:loader"]["inputs"]["lora_name"]})
     rough_steps = rough_schedule(graph) if mode=="rough" else None

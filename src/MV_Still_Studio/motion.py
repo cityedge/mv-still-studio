@@ -14,6 +14,7 @@ from pathlib import Path
 import comfy
 import gpu
 import ltx
+import ltx_msr
 import media
 import external_media
 import postprocess
@@ -38,7 +39,7 @@ def init(c,root):
         c.execute(sql)
     c.execute("""INSERT OR IGNORE INTO gpu_state VALUES(1,'{"pending":[],"blocked":false}')""")
     columns = {r[1] for r in c.execute("PRAGMA table_info(cuts)")}
-    for name,typ in (("archived","INTEGER DEFAULT 0"),("draft_pick","TEXT"),("final_pick","TEXT"),("rough_pick","TEXT")):
+    for name,typ in (("archived","INTEGER DEFAULT 0"),("draft_pick","TEXT"),("final_pick","TEXT"),("rough_pick","TEXT"),("t2v","INTEGER NOT NULL DEFAULT 0")):
         if name not in columns:
             c.execute("ALTER TABLE cuts ADD COLUMN "+name+" "+typ)
     if "created" not in {r[1] for r in c.execute("PRAGMA table_info(takes)")}:
@@ -177,12 +178,15 @@ def stale(snap,f,cfg,audio):
 
 def context_changed(snap,f,cfg):
     old=snap["config"]
+    # Effective guide strengths are compared per stage, after scene overrides.
+    model_keys=(old["options"].keys() | cfg["options"].keys()).difference(ltx_msr.GUIDE_STRENGTHS)
     size_changed = (list(ltx.rough_dimensions(cfg))!=snap["render_size"] if "render_size" in snap
                     else ltx.dimensions(old)!=ltx.dimensions(cfg))
     return (snap["prompt"]!=f.get("video_prompt","") or size_changed
             or (snap.get("video_profile") or "ltx2-i2v") != ((f.get("video_profile") or "").strip() or "ltx2-i2v")
             or snap.get("video_controls", "") != (f.get("video_controls") or "").strip()
-            or any(old[k]!=cfg[k] for k in ("pre_frames","tail_loss_frames","options","url")))
+            or any(old[k]!=cfg[k] for k in ("pre_frames","tail_loss_frames","url"))
+            or any(old["options"].get(k)!=cfg["options"].get(k) for k in model_keys))
 
 
 def reviewed_source(cid, job, snapshot, fields):
@@ -190,6 +194,11 @@ def reviewed_source(cid, job, snapshot, fields):
     canonical = f"stills/{cid}_{(job or '')[:12]}.png"
     ref = fields.get("video_source_image", "")
     return canonical if job and ref and ref in {canonical, snapshot.get("source", "")} else ""
+
+
+def text_input(row):
+    # A read-only project from before T2V may not have been opened for migration yet.
+    return "t2v" in row.keys() and bool(row["t2v"])
 
 
 def generation_plan(c,pid,body,root):
@@ -222,34 +231,46 @@ def generation_plan(c,pid,body,root):
             snap["config"]=project_store.runtime_config(snap["config"],"video")
             if stale(snap,f,cfg,audio):
                 raise ValueError(cid+"：音源または区間が変更済み。1パスを作り直してください / Render a new draft for the current timing")
-            video_reference.check(snap.get("video_reference",{}),snap["config"],root)
-            entries.append({"id":cid,"route":"draft","source":parent,"snap":snap,"current_reference":current_reference,"current_padding":video_padding.values(scene_cfg),"requested_model":requested_model})
+            reference=snap.get("video_reference",{})
+            video_reference.check(reference,snap["config"],root)
+            if reference.get("enabled"):
+                snap["video_reference"]=video_reference.finish_reference(
+                    reference,video_reference.settings(row),cfg["models"]["2.5"]["options"])
+            entries.append({"id":cid,"route":"draft","source":parent,"snap":snap,"current_reference":video_reference.effective(current_reference,scene_cfg),"current_padding":video_padding.values(scene_cfg),"requested_model":requested_model,"current_t2v":text_input(row)})
             continue
         rough_id=(entry.get("rough") or (None if explicit else row["rough_pick"])) if mode in ("draft","final") else None
         still=entry.get("still") or row["chosen"];seed=entry.get("seed")
+        t2v=text_input(row) and not entry.get("still")
         if rough_id:
             rough=c.execute("SELECT snap FROM clips WHERE pid=? AND cut=? AND job=? AND mode='rough' AND status='done'",(pid,cid,rough_id)).fetchone()
             if not rough:raise ValueError(cid+"：完成したラフを選択してください / Choose a completed rough clip")
             original=json.loads(rough["snap"])
             still,seed=original["still"],original["seed"]
+            t2v=original.get("t2v",False)
             scene_cfg=video_padding.effective(video_models.effective(cfg,video_models.config_version(original["config"])),row)
-        take=c.execute("SELECT image,snapshot FROM takes WHERE pid=? AND cut=? AND job=? AND status IN ('done','imported')",(pid,cid,still)).fetchone()
-        if not take or not take["image"] or not external_media.candidate_path(root,"images",take["image"],take["snapshot"]).is_file() or not f.get("video_prompt","").strip():
-            raise ValueError(cid+"：開始画像・動画プロンプトが必要 / Choose a still and enter a video prompt")
+        image="";still_snapshot={}
+        if not f.get("video_prompt","").strip():
+            raise ValueError(cid+"：動画プロンプトを入力してください / Enter a video prompt")
+        if not t2v:
+            take=c.execute("SELECT image,snapshot FROM takes WHERE pid=? AND cut=? AND job=? AND status IN ('done','imported')",(pid,cid,still)).fetchone()
+            if not take or not take["image"] or not external_media.candidate_path(root,"images",take["image"],take["snapshot"]).is_file():
+                raise ValueError(cid+"：開始画像を採用するかT2Vを選んでください / Choose a still or select T2V")
+            image=take["image"]
+            still_snapshot=json.loads(take["snapshot"])
         if seed is not None:
             seed=int(seed)
             if not 0<=seed<2**53:raise ValueError("Invalid seed")
         snap={"config":scene_cfg,"audio":audio,"start":int(f["start_ms"]),"end":int(f["end_ms"]),"a":a,"b":b,
-              "seed":seed,"prompt":f["video_prompt"],"still":still,"image":take["image"],**video_spec(f,cid)}
+              "seed":seed,"prompt":f["video_prompt"],"t2v":t2v,"still":still,"image":image,**video_spec(f,cid)}
         video_reference.check(current_reference,scene_cfg,root)
-        imported=json.loads(take["snapshot"]).get("external")
+        imported=still_snapshot.get("external")
         if imported: snap["image_external"]=imported["path"]
-        snap["video_reference"]=current_reference
-        source=reviewed_source(cid,still,json.loads(take["snapshot"]),f)
+        snap["video_reference"]=video_reference.for_stage(current_reference,mode)
+        source=reviewed_source(cid,still,still_snapshot,f)
         snap.update(video_source_image=source,reviewed=bool(source),video_direction_ja=f.get("video_direction_ja",""))
         if rough_id:snap["source_rough"]=rough_id
         if mode=="rough":snap["render_size"]=list(ltx.rough_dimensions(scene_cfg))
-        entries.append({"id":cid,"route":"rough" if rough_id else "new","source":rough_id or "","snap":snap,"requested_model":requested_model})
+        entries.append({"id":cid,"route":"rough" if rough_id else "new","source":rough_id or "","snap":snap,"requested_model":requested_model,"current_t2v":text_input(row)})
         if mode=="final":
             unused=[r[0] for r in c.execute("SELECT job FROM clips WHERE pid=? AND cut=? AND mode='draft' AND status='done' ORDER BY n",(pid,cid))]
             if unused:warnings.append({"id":cid,"drafts":unused})
@@ -263,8 +284,10 @@ def generation_summary(plan):
             "entries":[{"id":x["id"],"route":x["route"],"source":x["source"],"seed":x["snap"]["seed"],
                         "model":video_models.config_version(x['snap']['config']),"requested_model":x['requested_model'],
                         "model_changed":video_models.config_version(x['snap']['config'])!=x['requested_model'],
-                        "reference":x['snap'].get('video_reference',video_reference.OFF),
-                        "reference_changed":x['route']=='draft' and x['current_reference']!=x['snap'].get('video_reference',video_reference.OFF),
+                        "t2v":bool(x['snap'].get('t2v')),
+                        "input_changed":x['route'] in ('rough','draft') and bool(x['snap'].get('t2v'))!=x['current_t2v'],
+                        "reference":video_reference.clip_reference(x['snap'],plan['mode']),
+                        "reference_changed":x['route']=='draft' and x['current_reference']!=video_reference.clip_reference(x['snap'],'final'),
                         "padding":video_padding.values(x['snap']['config']),"fps":x['snap']['config']['fps'],
                         "padding_changed":x['route']=='draft' and x['current_padding']!=video_padding.values(x['snap']['config'])} for x in plan["entries"]]}
 
@@ -272,6 +295,9 @@ def generation_summary(plan):
 def confirm_generation(plan,body):
     if body.get("plan_token") and body["plan_token"]!=plan["token"]:
         raise ValueError("採用・プロンプト・設定が変更されました。生成内容を確認し直してください / Generation inputs changed; review the plan again")
+    if any(x["route"] in ("rough","draft") and bool(x["snap"].get("t2v"))!=x["current_t2v"] for x in plan["entries"]) and (
+            body.get("acknowledge_input") is not True or body.get("plan_token")!=plan["token"]):
+        raise ValueError("元の候補と現在の入力方式が異なります。生成内容を確認してください / Review the original candidate's input mode")
     if any(video_models.config_version(x['snap']['config'])!=x['requested_model'] for x in plan['entries']) and (
             body.get('acknowledge_model') is not True or body.get('plan_token')!=plan['token']):
         raise ValueError("元の動画とシーンの指定モデルが異なります。生成内容を確認してください / Review the different continuation model")
@@ -285,7 +311,7 @@ def decorate(c,pid,cuts,root):
     nums={x["id"]:x["num"] for x in cues}
     rows={r["id"]:r for r in c.execute("SELECT * FROM cuts WHERE pid=?",(pid,))}
     configs={cid:video_padding.effective(video_models.effective(cfg,video_models.override(r)),r) for cid,r in rows.items()}
-    references={cid:video_reference.snapshot(c,pid,r) for cid,r in rows.items()}
+    references={cid:video_reference.effective(video_reference.snapshot(c,pid,r),configs[cid]) for cid,r in rows.items()}
     by_id={x["id"]:x for x in cuts}
     sources={r["job"]:json.loads(r["snapshot"]).get("source","") for r in c.execute(
         "SELECT t.job,t.snapshot FROM takes t JOIN cuts s ON s.chosen=t.job WHERE s.pid=? AND t.status='imported'",(pid,))}
@@ -297,6 +323,7 @@ def decorate(c,pid,cuts,root):
         s['video_padding']={'overrides':video_padding.overrides(r),'effective':video_padding.values(configs[s['id']])}
         s['video_model']={'override':video_models.override(r),'effective':video_models.config_version(configs[s['id']])}
         s['video_reference']=video_reference.settings(r)
+        s['t2v']=text_input(r)
     for r in c.execute("SELECT * FROM clips WHERE pid=? AND status!='deleted' ORDER BY n DESC",(pid,)):
         snap=json.loads(r["snap"])
         s=by_id[r["cut"]]
@@ -305,14 +332,15 @@ def decorate(c,pid,cuts,root):
             s["clips"].append({"job":r["job"],"mode":"final","status":r["status"],"external":asset,
                                "size":[asset["width"],asset["height"]],"stale":not external_media.material_path(root,asset["path"],"video").is_file()})
             continue
+        reference=video_reference.clip_reference(snap,r["mode"])
         s["clips"].append({"job":r["job"],"mode":r["mode"],"parent":r["parent"],"status":r["status"],"detail":r["detail"],
-                           "seed":snap["seed"],"source":snap["still"],"stale":stale(snap,s["f"],cfg,audio),
+                           "seed":snap["seed"],"source":snap["still"],"t2v":bool(snap.get("t2v")),"stale":stale(snap,s["f"],cfg,audio),
                            "source_rough":snap.get("source_rough",""),
                            "size":snap.get("render_size"),"steps":snap.get("steps"),"elapsed_ms":r["elapsed_ms"],
                            "padding":video_padding.values(snap['config']),"fps":snap['config']['fps'],
                            "model":video_models.config_version(snap['config']),
-                           "reference":snap.get('video_reference',video_reference.OFF),
-                           "changed":context_changed(snap,s["f"],configs[s['id']]) or snap.get('video_reference',video_reference.OFF)!=references[s['id']],
+                           "reference":reference,
+                           "changed":context_changed(snap,s["f"],configs[s['id']]) or reference!=video_reference.for_stage(references[s['id']],r['mode']),
                            "cached":bool(r["cache"] and project_store.asset_path(root,r["cache"]).is_file() and (root/"jobs"/r["job"]/"full.json").is_file())})
     exports=[dict(r) for r in c.execute("SELECT * FROM exports WHERE pid=? ORDER BY rowid DESC LIMIT 5",(pid,))]
     last_final=c.execute("SELECT * FROM exports WHERE pid=? AND mode='final' ORDER BY rowid DESC LIMIT 1",(pid,)).fetchone()
@@ -350,7 +378,9 @@ def enqueue(c,pid,body,root,checked_cfg=None,gguf_model=None,resolved_models=Non
             if snap["seed"] is None:snap["seed"]=secrets.randbelow(2**53)
             model=(resolved_models or {}).get(cid,gguf_model)
             if model:snap["gguf_model"]=model
-            if mode=="final":parent=insert(cid,"draft",None,snap)
+            if mode=="final":
+                draft={**snap,"video_reference":video_reference.for_stage(snap["video_reference"],"draft")}
+                parent=insert(cid,"draft",None,draft)
         insert(cid,mode,parent,snap)
     return {"count":len(plan["entries"])}
 
@@ -509,7 +539,7 @@ def bundle(s,c,pid,raw):
             snapshot["source"] = name
             c.execute("INSERT INTO takes(pid,cut,job,status,snapshot,image,seed,editseed) VALUES(?,?,?,'imported',?,?,?,?)",
                       (pid,f["cut_id"],job,s.dump(snapshot),job+".png",choice.get("seed"),choice.get("edit_seed")))
-            c.execute("UPDATE cuts SET chosen=? WHERE pid=? AND id=?",(job,pid,f["cut_id"]))
+            c.execute("UPDATE cuts SET chosen=?,t2v=0 WHERE pid=? AND id=?",(job,pid,f["cut_id"]))
         if prefix+"mv.srt" in z.namelist():
             cues=timeline.parse(z.read(prefix+"mv.srt").decode("utf-8-sig"))
             diff=timeline.examine(c,pid,cues)

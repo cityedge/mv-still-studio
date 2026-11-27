@@ -176,9 +176,10 @@ def post(s,h,path,query,raw):
                 full=json.loads((s.DATA/'jobs'/item['source']/'full.json').read_text('utf-8'))
                 if full.get('530',{}).get('class_type')!='ImageFromBatch':
                     full=ltx_graph.convert_saved_draft(full,'',s.DATA/'jobs',snap,0)
-                ltx.check_graph(url,ltx.stage(full,'final','preflight','preflight'),info)
+                strength=snap.get('video_reference',{}).get('msr_guide2_strength')
+                ltx.check_graph(url,ltx.stage(full,'final','preflight','preflight',pass2_strength=strength),info)
             else:
-                key=json.dumps([cfg,bool(snap.get('video_reference',{}).get('enabled'))],sort_keys=True)
+                key=json.dumps([cfg,bool(snap.get('t2v')),bool(snap.get('video_reference',{}).get('enabled'))],sort_keys=True)
                 if key not in checked:
                     opts=ltx.model_options(cfg['options'])
                     model=ltx.resolve_gguf(url,opts,info)
@@ -229,7 +230,15 @@ def post(s,h,path,query,raw):
                 raise ValueError("Unknown postprocess command")
             return {}
         cfg,audio,name=motion.project(c,pid)
-        if op=="scene-padding":
+        if op=="scene-t2v":
+            enabled=body.get("enabled")
+            if type(enabled) is not bool:
+                raise ValueError("Invalid T2V selection")
+            changed=c.execute("UPDATE cuts SET t2v=?,chosen=NULL WHERE pid=? AND id=? AND archived=0 AND t2v=? AND chosen IS ?",
+                              (int(enabled),pid,body["cut"],int(not enabled),body.get("chosen"))).rowcount
+            if not changed:
+                raise ValueError("シーンの選択が変わりました。再読み込みしてください / Scene selection changed. Refresh the board.")
+        elif op=="scene-padding":
             video_padding.save(c,pid,body['cut'],body['padding'],body.get('original'))
         elif op=="scene-model":
             video_models.save_scene(c,pid,body['cut'],body['model'],body.get('original'))

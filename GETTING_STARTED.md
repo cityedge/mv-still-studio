@@ -1,6 +1,6 @@
 # ZIPから最初の1シーンを作る
 
-対象は **MV Still Studio 1.0.0**（Windows 64ビット向けのプロトタイプ版）です。開発機の構成とローカル生成・外部素材での検証結果は、マニュアル第2章で確認できます。[開発・検証環境](docs/user-manual/02-environment.md)
+対象は **MV Still Studio 1.1.0**（Windows 64ビット向けのプロトタイプ版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「開始画像なし（T2V）」を選べます。T2Vだけを使う場合のモデルはLTX一式です。[T2Vの操作](docs/user-manual/04-video.md) · [開発・検証環境](docs/user-manual/02-environment.md)
 
 同梱のカット表を使って朝の窓辺をQwen Image 2.1で描き、カーテンが揺れる4秒の動画をLTX 2.5で作ります。第1パスで動きを確認し、第2パスで768×384に仕上げ、音声付きの本番MP4を保存します。RTX 5060 Ti 16GBを基準にしています。
 
@@ -25,6 +25,8 @@ ffprobe -version
 ```
 
 ## 2. 最小構成をComfyUIに入れる
+
+生成AIと一緒に環境を整える場合は、[モデル・機能別の配置一覧（Markdown）](docs/user-manual/MODEL_INVENTORY.md)を添付し、冒頭の依頼文を使ってください。任意モデルや共有フォルダーを使うときも同じ一覧を使えます。
 
 この例では、Studioと**同じWindows PC**で動くComfyUIを1つ使います。Studioは画像をアップロードし、動画用の区間音声と再開用の潜在データは作品内のファイルパスで受け渡します。
 
@@ -121,6 +123,8 @@ ffprobe -version
 | VRAM不足 | まず1シーン・候補1つで試します。動画生成設定で小さい本番サイズを選べます。8～12GBで動く範囲はモデル、量子化、尺・解像度に依存します。 |
 
 ## English quick start
+
+The four-second exercise below uses image-to-video. To try text-to-video instead, import the same cut sheet, MV SRT and audio, choose **No starting still (T2V)** on the scene, and describe the setting, subject, framing and motion in the video prompt. Queue pass 1 from the T2V card and finish that candidate as in step 5. T2V alone needs the LTX video components. In **Installed environment**, download the [model inventory for AI](docs/user-manual/MODEL_INVENTORY.md) for exact filenames and relative paths.
 
 For your own MV, open the separately distributed `plan-music-video` skill in your chat. Provide section-tagged lyrics, the original lyric SRT and the exact song length, including the outro. Agree on the framing, sections and shots, then request the still and provisional video prompts for your chosen models. In step 3, use the returned `cuts.csv`, its matching **MV** SRT, and your song. After choosing stills, use **Export → Export chosen** and give that ZIP to the skill for review. Import the returned `updates.json` via **Assets → Import prompts**, then finish and choose a final clip for each scene. For the four-second setup exercise, use the supplied files below.
 

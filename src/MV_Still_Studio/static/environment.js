@@ -65,7 +65,9 @@ function drawEnvironment(home,existing){
   titles.append(el("h2","",tr("導入環境", "Installed environment")),el("p","info",tr("使うモデル・機能だけを導入すればOK。未導入の追加機能は異常ではありません。",
     "Install only the models and features you need. Missing optional components are not errors.")));
   const check=btn(view.busy?tr("確認中…", "Checking…"):view.report?tr("再確認", "Check again"):tr("使える機能を確認", "Check available features"),checkEnvironment);
-  check.id="environmentCheck";check.disabled=view.busy;head.append(titles,check);panel.append(head);
+  const inventory=el("a","",tr("AIに渡すモデル配置一覧（Markdown）", "Download model inventory for AI (.md)"));
+  inventory.href="/MODEL_INVENTORY.md";inventory.download="MODEL_INVENTORY.md";
+  check.id="environmentCheck";check.disabled=view.busy;head.append(titles,inventory,check);panel.append(head);
   const connection=el("details","environment-connections");connection.open=view.connectionsOpen;connection.ontoggle=()=>view.connectionsOpen=connection.open;
   connection.append(el("summary","info",tr("確認するComfyUIの接続先", "ComfyUI servers to check")));
   const urls=field(connection,tr("URL（1行1件・最大6件）", "URLs (one per line, up to six)"),view.urls||"","textarea");

@@ -10,7 +10,7 @@ function orderedVideos(scene) {
 }
 function previewSource(scene) {
   if(scene.preview_source)return scene.preview_source;
-  const still=orderedStills(scene).find(x=>x.image);
+  const still=!scene.t2v&&orderedStills(scene).find(x=>x.image);
   const image=still?"/img/"+still.image:"";
   for(const mode of ["upscale","final","draft","rough"]) {
     const items=(mode==="upscale"?scene.upscales||[]:(scene.clips||[]).filter(x=>x.mode===mode)).filter(x=>x.status==="done"&&!(x.stale&&(x.external||x.imported_source)));
@@ -30,7 +30,7 @@ function previewPlan(cuts,fps=24) {
     if(s.f.start_ms==null||s.f.end_ms==null||s.f.start_ms===""||s.f.end_ms===""||!Number.isFinite(a)||!Number.isFinite(b)||a<0||b<=a) {invalid.push(s.id);continue;}
     const start=frame(a)/fps,end=frame(b)/fps;
     if(end<=start) {invalid.push(s.id);continue;}
-    const still=orderedStills(s).find(x=>x.image);
+    const still=!s.t2v&&orderedStills(s).find(x=>x.image);
     scenes.push({id:s.id,num:s.num||Number(s.f.order)||scenes.length+1,start,end,label:s.f.lyric||s.f.section||s.f.shot_ja||s.id,
       thumbnail:still?"/thumb/"+still.image:"",source:previewSource(s)});
   }

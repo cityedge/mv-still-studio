@@ -4,6 +4,7 @@ GUIDE = "ComfyUILTX25MSRMultiReferenceGuide"
 LORA = "LTX-2.5-Licon-MSR-V2.safetensors"
 REPO = "https://github.com/liconstudio/ComfyUI-LTX2.5-MSR"
 MODELS = "https://huggingface.co/LiconStudio/LTX-2.5-Multiple-Subject-Reference"
+GUIDE_STRENGTHS = ("msr_guide1_strength", "msr_guide2_strength")
 DEFAULTS = {"msr_lora_name": LORA, "msr_lora_strength": 1.0,
             "msr_guide1_strength": 1.0, "msr_guide2_strength": 1.0}
 FIELDS = {"msr_lora_name": ["msr:loader", "lora_name"],
@@ -31,10 +32,14 @@ def require(info, options):
                          "ComfyUI-LTX2.5-MSR and its LoRA, then restart ComfyUI.\n" + "\n".join(result["missing"]))
 
 
-def add(graph, options):
+def guide_strengths(options, reference):
+    return {key: reference.get(key, options.get(key, DEFAULTS[key])) for key in GUIDE_STRENGTHS}
+
+
+def add(graph, options, reference=None):
     if str(options["ltx_version"]) != "2.5":
         raise ValueError("人物参照MSRはLTX 2.5専用です / Character reference MSR requires LTX 2.5")
-    values = {**DEFAULTS, **options}
+    values = {**DEFAULTS, **options, **guide_strengths(options, reference or {})}
     graph["msr:reference"] = {"class_type": "LoadImage", "inputs": {"image": ""}}
     graph["msr:loader"] = {"class_type": LOADER, "inputs": {
         "model": ["271:215", 0], "lora_name": values["msr_lora_name"],

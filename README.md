@@ -1,14 +1,18 @@
-# MV Still Studio 1.0.0
+# MV Still Studio 1.1.0
 
 曲・歌詞・字幕からシーンごとに開始画像と動画を作り、1本のMVに仕上げるローカルアプリです。このソースにはStudioのブラウザ画面、Pythonサーバー、設定用ワークフロー、Studio用ComfyUIノードが含まれます。制作スキルとサンプル作品は別配布です。
 
-**1.0.0は初めて公開するプロトタイプ版です。** 対象はWindows 64ビットです。Windows 11 Home、RTX 5060 Ti 16GB、ComfyUI 0.37.0を使い、Qwen Image 2.1での静止画生成からLTX 2.5での仕上げ・本番MP4出力までを確認しました。外部で用意した動画を取り込んで結合する場合は、StudioとFFmpeg／ffprobeで制作できます。VRAM 8〜12GBでのローカル生成は未検証です。[開発機の詳細と用途別の必要環境](docs/user-manual/02-environment.md) · [初版の機能・検証範囲・既知の制限](CHANGELOG.md)
+**1.1.0では、開始画像から動かすI2Vと、文章から場面を生成するT2Vをシーンごとに選べます。** どちらもLTX 2.3／2.5と原曲の区間音声を使えます。LTX 2.5では人物参照も選べます。導入するモデルを決めるときは、ホームの「導入環境」からモデル配置一覧を保存し、生成AIに渡して相談できます。[T2Vの操作](docs/user-manual/04-video.md) · [1.1.0の変更点](CHANGELOG.md)
+
+Windows 64ビット向けのプロトタイプ版です。開発基準はWindows 11 Home、RTX 5060 Ti 16 GBです。VRAM 8〜12 GBでのローカル生成は未検証です。外部で用意した動画を取り込んで結合する場合は、StudioとFFmpeg／ffprobeで制作できます。[開発機の詳細と用途別の必要環境](docs/user-manual/02-environment.md)
 
 **自分の曲で始める方へ**　本体と同じGitHubリリースの **Assets** から **`plan-music-video.zip`** を入手してください。まずChatGPTまたはCodexに「MV制作プランナー」を追加し、歌詞・歌詞SRT・正確な曲尺を渡します。4秒の試運転には本体ZIPだけで使えるカット表が入っています。[スキルの追加手順と最初の依頼例](docs/user-manual/quick-guide.md)
 
 ## ZIPから起動する
 
-本体はリリースの **Assets → MV-Still-Studio-1.0.0-source.zip** です。Windows用の64ビット版Python 3.10以上を用意し、ZIPをすべて展開します。最初に **Setup.cmd**、続いて **Start.cmd** を開いてください。Studioがブラウザの `http://127.0.0.1:8196` に開きます。2回目からはStart.cmdだけで起動できます。
+本体はリリースの **Assets → MV-Still-Studio-1.1.0-source.zip** です。Windows用の64ビット版Python 3.10以上を用意し、ZIPをすべて展開します。最初に **Setup.cmd**、続いて **Start.cmd** を開いてください。Studioがブラウザの `http://127.0.0.1:8196` に開きます。2回目からはStart.cmdだけで起動できます。
+
+1.0.0から更新する場合は、旧Studioを終了し、新しいZIPを別フォルダーに展開してセットアップします。「プロジェクトを開く」から作品の `.mvproj` を選びます。モデルは同じComfyUIのものを引き続き使えます。企画に使うスキルもこのリリースのZIPに更新してください。
 
 `Setup.cmd` の途中で、LTX動画生成用のStudioノードをインストールするか聞かれます。**Enterで導入**に進み、使うComfyUIのフォルダーを指定します。導入後はそのComfyUIを再起動してください。後回しにする場合は **n または N を入力してEnter**。後から同じフォルダーの **Install_LTX_Nodes.cmd** で導入できます。完成動画の超解像を使う方は、**Install_RealESRGAN.cmd** も実行します。
 
@@ -18,6 +22,7 @@
 | --- | --- |
 | 自分の曲を使い、初めてMVを作る | [制作クイックマニュアル](docs/user-manual/index.html#quick-guide)。スキルに歌詞・SRTを渡し、1シーンを試して、全曲の本番MP4を保存するまで |
 | まず4秒の素材でPCの生成環境を試す | [セットアップと試運転](GETTING_STARTED.md)。モデル8本の配置、Qwen Image 2.1、LTX 2.5の両パスと本番出力 |
+| 使いたいモデルの導入を生成AIに相談する | [モデル・機能別の配置一覧（Markdown）](docs/user-manual/MODEL_INVENTORY.md)。このファイルを添付し、自分のComfyUIでの配置先を確認する |
 | 制作中に個別の操作を調べる | [詳細ユーザーマニュアル・全6章](docs/user-manual/index.html)。採用、外部取り込み、スキルとの往復、再生成・復旧、超解像と結合 |
 
 ZIPを展開したら、`docs/user-manual/index.html` をダブルクリックするとブラウザで読めます。Studioを起動する前でも開けます。GitHub上で読む場合は[Markdown版の目次](docs/user-manual/README.md)を使ってください。
@@ -34,7 +39,7 @@ LTX動画テンプレートにはVRGameDevGirl AI Video Builderのノード接�
 
 **English.** Extract the ZIP on Windows, run **Setup.cmd** once, then **Start.cmd**. Press **Enter** at the LTX prompt, specify your ComfyUI folder, then restart ComfyUI. To skip, type **n** or **N** and press Enter. You can install later with **Install_LTX_Nodes.cmd**. For optional upscaling, run **Install_RealESRGAN.cmd**. Follow the model table and the English instructions to render a four-second shot. The planner skill and sample project are separate downloads. Studio and its bundled custom nodes are distributed under the MIT License. [Getting started](GETTING_STARTED.md#english-quick-start) · [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-Version **1.0.0** is the first public prototype, targeting 64-bit Windows. The release workflow was tested on Windows 11 Home with an RTX 5060 Ti 16 GB and ComfyUI 0.37.0. Local generation on 8–12 GB GPUs has not been verified. Projects made from imported media can be completed with Studio and FFmpeg/ffprobe without running ComfyUI. [Release notes](CHANGELOG.md)
+Version **1.1.0** is a prototype for 64-bit Windows. Choose image-to-video or text-to-video per scene with LTX 2.3 or 2.5. LTX 2.5 also supports optional character reference with a separate guide strength for each pass. The home screen offers a downloadable model inventory with filenames and installation paths. The reference GPU is an RTX 5060 Ti 16 GB. Local generation on 8–12 GB GPUs remains unverified. [Release notes](CHANGELOG.md)
 
 For your own song, download **plan-music-video.zip** from **Assets** on the same GitHub release. In ChatGPT, upload the ZIP via **Plugins → Skills → Create → Upload from your computer**, then select the planner with **@**. In Codex, extract the included folder into your workspace’s `.agents/skills/` and start your request with `$plan-music-video`. The planner ships with its own copy of the MIT License. [First project and handoff](GETTING_STARTED.md#english-quick-start)
 

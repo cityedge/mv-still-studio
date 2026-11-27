@@ -1,0 +1,145 @@
+# MV Still Studio モデル・機能別の配置一覧
+
+このMarkdownを生成AIに添付して、次のように依頼できます。
+
+> この資料を見て、私の環境でMV Still Studioを使えるようにガイドしてください。最初に、使いたい機能、ComfyUIの導入方式と起動中のURL、モデルの共有先、GPUとVRAMを聞いてください。私が提示する「導入環境」の結果やフォルダーの一覧と照合し、選んだ機能に足りないファイルだけ、取得元・正確なファイル名・私のPCでの保存先を表にしてください。
+
+対象はWindows版MV Still Studio 1.1.0の標準ワークフロー（2026-11-27照合）。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。
+
+## 使いたい機能から選ぶ
+
+| 用途 | 揃えるもの |
+| --- | --- |
+| 最初の1シーンを開始画像から指定解像度の動画まで作る | **Qwen Image 2.1 標準の3ファイル ＋ LTX 2.5 標準の5ファイル ＋ 動画共通の2つのノードパック ＋ FFmpeg／ffprobe** |
+| 静止画だけを作る | 下記の静止画モデルから1系統。人物参照・編集の対応範囲はモデル別 |
+| 外部で作った開始画像から動画を作る／T2Vで動画を作る | 使用するLTXの一式と動画共通のノード・ツール。静止画モデルの取得は任意 |
+| 動画の人物を参照写真に合わせる | LTX 2.5一式に「動画の人物参照 MSR」の1ファイルと1ノードパックを追加 |
+| 完成クリップ・完成MVを超解像する | 「Studio側の超解像」とFFmpeg／ffprobe。ComfyUIは使わずに実行できる |
+| 外部で作った静止画・動画を取り込み、MVを書き出す | StudioとFFmpeg／ffprobe。生成モデルの取得は不要 |
+
+**配置先の読み方**　表の `models/…` と `custom_nodes/…` は、生成に使うComfyUIのルートからの相対パスです。通常のソース版なら `main.py` のあるフォルダーが起点です。Desktop、portable、Stability Matrix、共有モデルフォルダーでは、対象インスタンスが使うモデルディレクトリを確認してください。たとえば `models/vae/` の行は、その環境がVAEとして登録しているフォルダーに対応します。すでに同じファイルが対象ローダーに表示されれば再取得を省けます。配布元の `split_files/` 等の階層をそのままコピーする必要はありません。
+
+## 静止画
+
+### Qwen Image 2.1　標準のINT8 ConvRot
+
+テキストからの開始画像（T2I）と、画像を参照する編集（I2I）で次の3本を共用します。対応するComfyUIの標準ノード（`TextEncodeQwenImage21`、`QwenImage21Cache` 等）を使います。[Comfy-Orgの配布ファイル](https://huggingface.co/Comfy-Org/Qwen-Image-2.1/tree/main)
+
+| 役割 | ComfyUIルートからの配置先 |
+| --- | --- |
+| 拡散モデル | `models/diffusion_models/qwen_image_2.1_int8_convrot.safetensors` |
+| テキスト・画像エンコーダー | `models/text_encoders/qwen3vl_8b_w4a8.safetensors` |
+| VAE | `models/vae/qwen_image_2.1_vae_bf16.safetensors` |
+
+### 初代Qwen Image　Lightning 4-step V2.0
+
+StudioではT2I専用。標準はFP8本体に4-step V2.0のLoRAを適用する4ファイル構成です。ComfyUI標準ノードで動作します。[Comfy-Orgの初代Qwen Image](https://huggingface.co/Comfy-Org/Qwen-Image/tree/main/split_files) · [lightx2vのLightning LoRA](https://huggingface.co/lightx2v/Qwen-Image-Lightning/blob/main/Qwen-Image-Lightning-4steps-V2.0-bf16.safetensors)
+
+| 役割 | ComfyUIルートからの配置先 |
+| --- | --- |
+| 初代の拡散モデル | `models/diffusion_models/qwen_image_fp8_e4m3fn.safetensors` |
+| テキストエンコーダー | `models/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors` |
+| VAE | `models/vae/qwen_image_vae.safetensors` |
+| 4ステップ生成に必須のLoRA | `models/loras/Qwen-Image-Lightning-4steps-V2.0-bf16.safetensors` |
+
+### QwenのGGUF構成を選ぶ場合
+
+選んだ世代の**拡散モデル1本だけ**を下表のGGUFに置き換え、`ComfyUI-GGUF` を追加します。エンコーダーとVAE、および初代のLightning LoRAは元の構成を引き継ぎます。Studioの画像設定ワークフローでGGUF構成と実際のファイルを選びます。
+
+| モデル | ComfyUIルートからの配置先（量子化の例） | 配布元 |
+| --- | --- | --- |
+| Qwen Image 2.1 | `models/diffusion_models/qwen_image_2.1-Q4_K.gguf` | [leejetの2.1 GGUF](https://huggingface.co/leejet/Qwen-Image-2.1-GGUF/blob/main/qwen_image_2.1-Q4_K.gguf) |
+| 初代Qwen Image | `models/diffusion_models/qwen-image-Q4_K_M.gguf` | [city96の初代GGUF](https://huggingface.co/city96/Qwen-Image-gguf/blob/main/qwen-image-Q4_K_M.gguf) |
+
+### Anima Base v1.0 と Ref Adapter v2
+
+アニメ系のT2Iと人物参照画像1枚からの場面生成に対応します。StudioのAnimaプロファイルはT2Iだけを使う場合も、事前確認でRef Adapterの重みとカスタムノード `ComfyUI-Anima-Ref-Adapter` を確認します。[Animaの分割配布](https://huggingface.co/circlestone-labs/Anima/tree/main/split_files) · [ElectronGirlのアダプター重み](https://huggingface.co/ElectronGirl/anima-ref-adapter/tree/main)
+
+| 役割 | ComfyUIルートからの配置先 |
+| --- | --- |
+| 拡散モデル | `models/diffusion_models/anima-base-v1.0.safetensors` |
+| Qwen3 0.6Bテキストエンコーダー | `models/text_encoders/qwen_3_06b_base.safetensors` |
+| VAE（初代Qwenと共用可） | `models/vae/qwen_image_vae.safetensors` |
+| 人物参照アダプター v2・rank 64 | `models/loras/anima_ref_adapter_v2_r64.safetensors` |
+
+### HiDream-O1 Image Full　FP8
+
+T2I・参照I2Iの試用構成。Fullのチェックポイント1本に本体・テキスト処理・VAEが含まれます。HiDream-O1対応のComfyUI標準ノードを使います。[Comfy-OrgのHiDream-O1 Imageチェックポイント](https://huggingface.co/Comfy-Org/HiDream-O1-Image/tree/main/checkpoints)
+
+| 役割 | ComfyUIルートからの配置先 |
+| --- | --- |
+| Fullチェックポイント一式 | `models/checkpoints/hidream_o1_image_fp8_scaled.safetensors` |
+
+## 動画
+
+LTXのバージョンごとに次の重みを揃えます。同じ版のI2VとT2Vは同じ重みを使います。**指定解像度で仕上げる最小構成には、第2パスの空間アップスケーラーも含まれます。** 完成動画に後から適用するReal-ESRGANは別の処理です。
+
+### LTX 2.5　Distilled INT8 ConvRot
+
+標準構成は次の5本と、下記「カスタムノード」の動画共通2パック。テキスト投影はこの版のGemmaファイルに含まれます。[LightricksのLTX 2.5配布ファイル](https://huggingface.co/Lightricks/LTX-2.5/tree/main)
+
+| 役割 | ComfyUIルートからの配置先 |
+| --- | --- |
+| 拡散モデル | `models/diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors` |
+| 専用Gemma 4＋投影 | `models/text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors` |
+| 映像VAE | `models/vae/ltx-2.5-video-vae-conv-bf16.safetensors` |
+| 音声VAE | `models/vae/ltx-2.5-audio-vae-bf16.safetensors` |
+| 第2パス・空間2倍 | `models/latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors` |
+
+### LTX 2.3　Distilled 1.1 GGUF
+
+標準構成は次の6本、動画共通2パックと `ComfyUI-GGUF`。Gemmaと投影は別ファイルで、Studioは両方を `DualCLIPLoaderGGUF` で読みます。表のGGUFは標準系列の具体例です。複数の対応GGUFがあれば作品の設定ワークフローで使うものを選べます。
+
+| 役割 | ComfyUIルートからの配置先 | 配布元 |
+| --- | --- | --- |
+| 拡散モデル | `models/diffusion_models/ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf` | [Unslothのdistilled-1.1 GGUF](https://huggingface.co/unsloth/LTX-2.3-GGUF/tree/main/distilled-1.1) |
+| Gemma 3 12B、Studio既定のSikaworld版 | `models/text_encoders/gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition.safetensors` | [Sikaworld1990のLTX向けGemma](https://huggingface.co/Sikaworld1990/gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition-Ltx-2/tree/main) |
+| テキスト投影 | `models/text_encoders/ltx-2.3_text_projection_bf16.safetensors` | [Kijaiの投影モデル](https://huggingface.co/Kijai/LTX2.3_comfy/tree/main/text_encoders) |
+| 映像VAE | `models/vae/LTX23_video_vae_bf16.safetensors` | [KijaiのVAE](https://huggingface.co/Kijai/LTX2.3_comfy/tree/main/vae) |
+| 音声VAE | `models/vae/LTX23_audio_vae_bf16.safetensors` | [KijaiのVAE](https://huggingface.co/Kijai/LTX2.3_comfy/tree/main/vae) |
+| 第2パス・空間2倍 | `models/latent_upscale_models/ltx-2.3-spatial-upscaler-x2-1.1.safetensors` | [Lightricksの空間アップスケーラー](https://huggingface.co/Lightricks/LTX-2.3/blob/main/ltx-2.3-spatial-upscaler-x2-1.1.safetensors) |
+
+**Safetensorsを使う場合**は、拡散モデルだけを差し替えます。例は `models/diffusion_models/ltx-2.3-22b-distilled-1.1_transformer_only_fp8_scaled.safetensors`。設定ワークフローでSafetensors構成とそのファイルを選びます。この場合もテキスト側で `DualCLIPLoaderGGUF` を使うため、Studioの2.3構成にはGGUFノードパックが必要です。[Kijaiの分割Transformer](https://huggingface.co/Kijai/LTX2.3_comfy/tree/main/diffusion_models)
+
+### LTX 2.5の動画の人物参照 MSR（任意）
+
+LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を追加します。人物参照を有効にしたシーンと、MSR付きで保存した1パスを仕上げる場合に使います。人物の顔写真1枚は作品で用意し、Studioでシーンに指定します。[LiconStudioのMSR V2重み](https://huggingface.co/LiconStudio/LTX-2.5-Multiple-Subject-Reference/tree/main)
+
+| 役割 | ComfyUIルートからの配置先 |
+| --- | --- |
+| MSR V2 LoRA | `models/loras/LTX-2.5-Licon-MSR-V2.safetensors` |
+
+## カスタムノード（ComfyUI側）
+
+ディレクトリ名は標準的な配置例です。Managerやパッケージ管理ツールで導入済みなら、右端のノード名が**使うComfyUI**で認識されているかを照合します。
+
+| 必要な機能 | ノードパックの配置先 | 導入元・認識の目印 |
+| --- | --- | --- |
+| LTX動画共通・音声入力とMP4出力 | `custom_nodes/ComfyUI-VideoHelperSuite/` | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) · `VHS_LoadAudio`、`VHS_VideoCombine` |
+| LTX動画共通・1パス保存／再開と試運転 | `custom_nodes/mv_studio_next/` | Studio同梱。配布ルートの `Setup.cmd` または `Install_LTX_Nodes.cmd` で導入。目印は `MVStudioNextSaveAV`、`MVStudioNextLoadAV`、`MVStudioNextTrialVideo` |
+| QwenのGGUF構成、LTX 2.3 | `custom_nodes/ComfyUI-GGUF/` | [city96のComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) · `UnetLoaderGGUF`、2.3では `DualCLIPLoaderGGUF` も使用 |
+| AnimaのStudioプロファイル | `custom_nodes/ComfyUI-Anima-Ref-Adapter/` | [ArcAnimaのRef Adapter](https://github.com/ArcAnima/ComfyUI-Anima-Ref-Adapter) · `AnimaRefAdapter` |
+| LTX 2.5のMSR | `custom_nodes/ComfyUI-LTX2.5-MSR/` | [LiconStudioのMSRノード](https://github.com/liconstudio/ComfyUI-LTX2.5-MSR) · `ComfyUILTX25MSRICLoRALoader`、`ComfyUILTX25MSRMultiReferenceGuide` |
+
+## Studio側の超解像・ツール
+
+| 機能 | 必要なもの | 配置先・導入方法 |
+| --- | --- | --- |
+| 動画生成・音源処理・MP4書き出し | `ffmpeg.exe` と `ffprobe.exe` | Studioを起動するWindowsのPATH上。ローカルLTX生成では同じPCのComfyUIからも使えるようにする。[FFmpeg配布案内](https://ffmpeg.org/download.html) |
+| 動画の超解像（任意） | `realesrgan-ncnn-vulkan.exe` と下表の重み | 配布ルートにある `Install_RealESRGAN.cmd` で導入。既定のインストール先は**Studio配布ルート**から `src/MV_Still_Studio/tools/realesrgan-ncnn-vulkan/`。[Real-ESRGANのWindows版](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0) |
+| 生成診断の詳細観測（任意） | `websocket-client` | `Install_Diagnostics.cmd` でStudioのPython環境に追加 |
+
+以下の配置先だけは **Real-ESRGANの実行ファイルがあるフォルダー** を起点に読みます。別の場所に導入済みなら、Studioでその実行ファイルを指定できます。
+
+| 超解像モデル | 用途・倍率 | 実行ファイルからの相対パス（各行2ファイル） |
+| --- | --- | --- |
+| realesr-animevideov3 | アニメ・2倍 | `models/realesr-animevideov3-x2.param`、`models/realesr-animevideov3-x2.bin` |
+| realesr-animevideov3 | アニメ・3倍 | `models/realesr-animevideov3-x3.param`、`models/realesr-animevideov3-x3.bin` |
+| realesr-animevideov3 | アニメ・4倍 | `models/realesr-animevideov3-x4.param`、`models/realesr-animevideov3-x4.bin` |
+| realesrgan-x4plus | 実写・一般・4倍 | `models/realesrgan-x4plus.param`、`models/realesrgan-x4plus.bin` |
+
+## 資料と手元の環境が異なるとき
+
+- **配布先が変わった場合**は、配布者・モデル世代・ファイル名で探し、役割、形式、量子化、対応ローダーを照合します。別の重みを同名にリネームすると、環境チェックの表示だけが合っても生成に失敗することがあります。互換性を確認できた別ファイルを使う場合は、作品の設定ワークフローで実際の名前を選んでください。
+- **インストールしたものが見えない場合**は、ComfyUIを再起動し、Studioホームの「導入環境」で実際のURLを再確認します。「未確認」は到達できず判断できない状態です。モデルと必要ノードは、同じ生成先で認識される必要があります。
+- **既存作品を再開する場合**は「プロジェクト → 必要なモデル・機能」でシーンと保存済み1パスの要件を確認します。この資料は標準構成の一覧です。作品固有のLoRAや保存時の旧ローダーは、その作品の表示を優先してください。

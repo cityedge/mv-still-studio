@@ -12,9 +12,9 @@
 | FFmpeg／ffprobe | 音源の処理、動画検査、プレビュー・結合・超解像の前後処理 |
 | Real-ESRGAN実行ツールと重み | 動画の超解像。ComfyUIとは独立 |
 
-## 1.0.0の開発・検証環境
+## 開発・検証環境
 
-初版はWindows 64ビット向けのプロトタイプです。次の表は開発機の実構成です。ご自身のPCに用意するものは、次の「使い方別の必要環境」で選べます。
+1.1.0の対象はWindows 64ビットです。次の表は1.0.0の公開時に記録した開発機の実構成です。ご自身のPCに用意するものは、次の「使い方別の必要環境」で選べます。
 
 | 項目 | 開発・検証で使用した構成 |
 | --- | --- |
@@ -36,9 +36,12 @@ VRAM 8〜12 GBのGPUで同じ手順が完走するかは未検証です。macOS�
 | 完成したサンプルを開いて再生 | Windowsの64ビット版Python 3.10以上（Tcl/Tk・pip・venv付き）。本体を展開し、`Setup.cmd` → `Start.cmd`。別途展開した作品の `.mvproj` を開く |
 | 外部生成した素材を取り込み、原曲に合わせて結合 | 上記に加え、WindowsのPATHにFFmpegとffprobe。素材を各シーンに取り込み、完成動画を採用する |
 | 開始画像から指定解像度の動画までローカルで生成 | 上記に加え、同じPCの対応版ComfyUI、Qwen Image 2.1の3ファイル、LTX 2.5の5ファイル、VideoHelperSuite、Studio用LTXノード。LTXの5本目は第2パスの仕上げ用 |
+| T2Vだけで動画を生成 | Studio、FFmpeg／ffprobe、同じPCのComfyUI、使用するLTX一式と動画用ノード。静止画モデルは省けます。人物参照を使うシーンにはLTX 2.5のMSRノード・LoRAと参照画像1枚を追加します |
 | 完成映像の超解像／詳細な速度計測 | 使う機能に応じて `Install_RealESRGAN.cmd`／`Install_Diagnostics.cmd`。いずれも配布ルートにある |
 
-`Setup.cmd` はStudio専用のPython環境にPillowを入れます。モデルやVideoHelperSuiteは、生成を担当するComfyUI側に用意します。モデルごとの正確なファイル名・取得先と配置先は[最小構成のファイル一覧と試運転](../../GETTING_STARTED.md)にあります。
+`Setup.cmd` はStudio専用のPython環境にPillowを入れます。モデルやVideoHelperSuiteは、生成を担当するComfyUI側に用意します。まず1シーン試すには[最小構成のファイル一覧と試運転](../../GETTING_STARTED.md)を参照してください。
+
+使いたい機能に応じたモデルの正確なファイル名、配置先、カスタムノードは[モデル・機能別の配置一覧（Markdown）](MODEL_INVENTORY.md)で調べられます。Studioホームの「導入環境」からも保存できます。生成AIに添付し、ComfyUIの導入方式と使いたい機能を伝えると、自分の環境に合わせて導入を相談できます。
 
 ## 起動画面で導入状況を確認する
 

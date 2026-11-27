@@ -191,7 +191,7 @@ def merge(c,pid,rows,*,from_import=True):
                             ("video_direction_ja", "video_prompt", "video_profile", "video_controls"))
         if active_timeline and not old:
             raise ValueError(cid+"：まずSRTにシーンを追加 / Add the scene via SRT first")
-        f.update({k:v for k,v in row.items() if k != "aspect_ratio"})
+        f.update({k:v for k,v in row.items() if k not in ("aspect_ratio","video_input_mode")})
         if video_changed and "video_source_image" not in row:
             f["video_source_image"] = ""
         if cid in active_timeline:
@@ -199,7 +199,8 @@ def merge(c,pid,rows,*,from_import=True):
             f.update(start_ms=str(cue["start"]),end_ms=str(cue["end"]),lyric=cue["text"],order=str(old["ord"]))
         if "lyric" in f:
             f["lyric"] = timeline.lyric_text(f["lyric"], f)
-        if f.get("image_method") not in METHODS or (not old and not f.get("image_prompt","").strip()):
+        initial_t2v=row.get("video_input_mode")=="t2v"
+        if f.get("image_method") not in METHODS or (not old and not initial_t2v and not f.get("image_prompt","").strip()):
             raise ValueError(cid+"：方式・画像プロンプトを確認 / Check method and image_prompt")
         order=int(f.get("order") or (old["ord"] if old else nextord))
         f["order"]=str(order)
@@ -210,10 +211,10 @@ def merge(c,pid,rows,*,from_import=True):
             for key in defaults:
                 if key in row:
                     defaults[key] = row[key]
-        c.execute("""INSERT INTO cuts(pid,id,ord,fields,bindings,prompt_defaults) VALUES(?,?,?,?,?,?)
+        c.execute("""INSERT INTO cuts(pid,id,ord,fields,bindings,prompt_defaults,t2v) VALUES(?,?,?,?,?,?,?)
                   ON CONFLICT(pid,id) DO UPDATE SET ord=excluded.ord,fields=excluded.fields,
                   bindings=excluded.bindings,prompt_defaults=excluded.prompt_defaults""",
-                  (pid,cid,order,dump(f),bindings,dump(defaults)))
+                  (pid,cid,order,dump(f),bindings,dump(defaults),int(initial_t2v)))
 
 
 def asset(c,pid,name,data):
@@ -487,7 +488,7 @@ def choose_take(c,pid,job,clear=False):
     if clear:
         c.execute("UPDATE cuts SET chosen=NULL WHERE pid=? AND id=? AND chosen=?",(pid,tk["cut"],job))
     else:
-        c.execute("UPDATE cuts SET chosen=? WHERE pid=? AND id=?",(job,pid,tk["cut"]))
+        c.execute("UPDATE cuts SET chosen=?,t2v=0 WHERE pid=? AND id=?",(job,pid,tk["cut"]))
 
 
 def choose_latest(c,pid):
@@ -496,11 +497,11 @@ def choose_latest(c,pid):
         SELECT takes.job, latest.cut FROM (
             SELECT t.cut, MAX(t.n) AS n FROM takes t
             JOIN cuts s ON s.pid=t.pid AND s.id=t.cut
-            WHERE t.pid=? AND s.archived=0 AND s.chosen IS NULL AND (t.status='done' OR (t.status='imported' AND json_extract(t.snapshot,'$.external.path') IS NOT NULL)) AND t.image IS NOT NULL
+            WHERE t.pid=? AND s.archived=0 AND s.t2v=0 AND s.chosen IS NULL AND (t.status='done' OR (t.status='imported' AND json_extract(t.snapshot,'$.external.path') IS NOT NULL)) AND t.image IS NOT NULL
             GROUP BY t.cut
         ) AS latest JOIN takes ON takes.n=latest.n
     """, (pid,)).fetchall()
-    c.executemany("UPDATE cuts SET chosen=? WHERE pid=? AND id=? AND chosen IS NULL",
+    c.executemany("UPDATE cuts SET chosen=? WHERE pid=? AND id=? AND chosen IS NULL AND t2v=0",
                   ((r["job"],pid,r["cut"]) for r in rows))
     return len(rows)
 
@@ -511,6 +512,8 @@ def export_project(c,pid):
     rows=[]; files=[]; log=[]
     for cut in c.execute("SELECT * FROM cuts WHERE pid=? AND archived=0 ORDER BY ord,id",(pid,)):
         f=json.loads(cut["fields"]); prev=f.get("selected_image",""); f["selected_image"]=""
+        if motion.text_input(cut):
+            f["video_input_mode"]="t2v"
         if "lyric" in f:
             f["lyric"] = timeline.lyric_text(f["lyric"], f)
         if cut["chosen"]:
@@ -532,7 +535,8 @@ def export_project(c,pid):
         if cfg.get("cut_aspect_ratio"):
             f["aspect_ratio"] = cfg["cut_aspect_ratio"]
         rows.append(f)
-    if not files:raise ValueError("採用した画像がありません / No chosen stills")
+    if not files and not any(f.get("video_input_mode")=="t2v" for f in rows):
+        raise ValueError("採用した画像がありません / No chosen stills")
     csvbuf=io.StringIO(newline=""); fields=list(dict.fromkeys(k for f in rows for k in f))
     writer=csv.DictWriter(csvbuf,fieldnames=fields);writer.writeheader();writer.writerows(rows)
     outbuf=io.BytesIO()
@@ -618,6 +622,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():return self.answer({"error":"Local host required"},403)
         u=urllib.parse.urlsplit(self.path); q=urllib.parse.parse_qs(u.query); path=u.path
         try:
+            if path=="/MODEL_INVENTORY.md":
+                root = APP.parent.parent if APP.parent.name == "src" else APP.parent
+                guide = root / "docs/user-manual/MODEL_INVENTORY.md"
+                return self.send_bytes(guide.read_bytes(), "text/markdown; charset=utf-8",
+                                       extra=[("Content-Disposition", 'attachment; filename="MODEL_INVENTORY.md"')])
             if path=='/api/projects/cover':
                 import project_home
                 return self.send_bytes(project_home.cover(project_store.MANAGER,q.get('key',[''])[0]),'image/jpeg')

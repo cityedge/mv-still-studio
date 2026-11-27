@@ -35,8 +35,8 @@ def video_label(config, reference):
     return 'LTX '+video_models.config_version(config)+(' · MSR' if reference.get('enabled') else '')
 
 
-def video_graph(config, reference):
-    snap = {'config': config, 'video_reference': reference, 'seed': 1, 'prompt': '', 'a': 0, 'b': 96}
+def video_graph(config, reference, t2v=False):
+    snap = {'config': config, 'video_reference': reference, 't2v': t2v, 'seed': 1, 'prompt': '', 'a': 0, 'b': 96}
     # Dimensions do not change the set of required model files or node classes.
     return ltx_graph.build(snap, ltx.model_options(config['options']), '', Path('.'), (384, 192), 0, 97)
 
@@ -62,40 +62,42 @@ def collect(studio, c, pid, root, runtime):
     for cut in cuts:
         scene = cut['id']
         fields = json.loads(cut['fields'])
-        graph, issues, notes, url = {}, [], [], ''
-        label = fields.get('image_profile') or 'generic-image'
-        method = fields.get('image_method', 'direct')
-        try:
-            profile = studio.renderer_for(fields)
-            config = studio.render_config(c, profile)
-            url = comfy.normalize_url(config['url'])
-            template = workflow_settings.image_template(config)
-            label = IMAGE_LABELS[profile]
-            # Same active branches as image production (two-stage edits need both).
-            if method in studio.TWO or method == 'direct':
-                graph.update(comfy.graph(template, '', 1, [], True, 'inventory'))
-            if method != 'direct':
-                graph.update(comfy.graph(template, '', 1, ['reference.png'], method not in studio.TWO, 'inventory'))
-            # Production validates the profile's loaders before pruning branches.
-            for node in comfy.model_keys(template).values(): graph[node] = template[node]
-            if profile == comfy.ANIMA and method == 'direct':
-                notes.append('Animaは現在、T2I時もプロファイルのRef Adapterを事前確認します / Anima currently checks its profile Ref Adapter even for T2I')
-        except (ValueError, KeyError, TypeError) as error:
-            issues.append(str(error))
-        add('image', label, graph, url, scene, method=method, notes=notes, issues=issues)
+        t2v = motion.text_input(cut)
+        if not t2v:
+            graph, issues, notes, url = {}, [], [], ''
+            label = fields.get('image_profile') or 'generic-image'
+            method = fields.get('image_method', 'direct')
+            try:
+                profile = studio.renderer_for(fields)
+                config = studio.render_config(c, profile)
+                url = comfy.normalize_url(config['url'])
+                template = workflow_settings.image_template(config)
+                label = IMAGE_LABELS[profile]
+                # Same active branches as image production (two-stage edits need both).
+                if method in studio.TWO or method == 'direct':
+                    graph.update(comfy.graph(template, '', 1, [], True, 'inventory'))
+                if method != 'direct':
+                    graph.update(comfy.graph(template, '', 1, ['reference.png'], method not in studio.TWO, 'inventory'))
+                # Production validates the profile's loaders before pruning branches.
+                for node in comfy.model_keys(template).values(): graph[node] = template[node]
+                if profile == comfy.ANIMA and method == 'direct':
+                    notes.append('Animaは現在、T2I時もプロファイルのRef Adapterを事前確認します / Anima currently checks its profile Ref Adapter even for T2I')
+            except (ValueError, KeyError, TypeError) as error:
+                issues.append(str(error))
+            add('image', label, graph, url, scene, method=method, notes=notes, issues=issues)
 
         graph, issues, label, reference = {}, [], 'LTX', {}
         url = comfy.normalize_url(cfg['url'])
         try:
             config = video_models.effective(cfg, video_models.override(cut))
             reference = video_reference.snapshot(c, pid, cut)
-            label = video_label(config, reference)
+            label = video_label(config, reference) + (' · T2V' if t2v else '')
             if reference.get('enabled') and video_models.config_version(config) != '2.5':
                 issues.append('MSRはLTX 2.5専用です / MSR requires LTX 2.5')
-            full = video_graph(config, reference)
+            full = video_graph(config, reference, t2v)
             graph = ltx.stage(full, 'draft', 'inventory', 'inventory')
             final = ltx.stage(full, 'final', 'inventory', 'inventory')
-            current[scene] = {'signature': signature(final), 'reference': reference, 'label': label}
+            current[scene] = {'signature': signature(final), 'reference': video_reference.for_stage(video_reference.effective(reference, config), 'draft'), 'label': label}
             graph.update(final)
             options = ltx.model_options(config['options'])
         except (ValueError, KeyError, TypeError) as error:
@@ -110,7 +112,7 @@ def collect(studio, c, pid, root, runtime):
         source = root/'jobs'/clip['job']/'full.json'
         try:
             snap = json.loads(clip['snap'])
-            label = video_label(snap['config'], snap.get('video_reference', {}))
+            label = video_label(snap['config'], snap.get('video_reference', {})) + (' · T2V' if snap.get('t2v') else '')
             if not clip['cache'] or not project_store.asset_path(root, clip['cache']).is_file():
                 issues.append('保存済みlatentがありません。1パスの作り直しが必要です / Saved latent missing; regenerate pass 1')
             if not source.is_file():
@@ -122,9 +124,9 @@ def collect(studio, c, pid, root, runtime):
         except (OSError, ValueError, KeyError, TypeError) as error:
             issues.append(str(error))
         now = current.get(scene, {})
-        original_ref = snap.get('video_reference', {})
+        original_ref = video_reference.for_stage(video_reference.effective(snap.get('video_reference', {}), snap.get('config', {})), 'draft')
         changed = bool(now and (now['signature'] != signature(graph) or
-                       now['reference'] != {**video_reference.OFF, **original_ref}))
+                       now['reference'] != original_ref))
         origin = {'scene': scene, 'job': clip['job'], 'number': clip['n'],
                   'selected': by_scene[scene]['draft_pick'] == clip['job'], 'changed': changed,
                   'current': now.get('label', ''), 'reference': original_ref.get('name', '') if original_ref.get('enabled') else ''}

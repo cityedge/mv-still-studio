@@ -28,7 +28,8 @@ def bind_loras(graph, options, base):
 
 def bind_io(graph, image, work, snap, before):
     fps = snap["config"]["fps"]
-    graph["925"] = {"class_type": "LoadImage", "inputs": {"image": image}}
+    if not snap.get("t2v"):
+        graph["925"] = {"class_type": "LoadImage", "inputs": {"image": image}}
     for node, name in (("927", "conditioning.wav"), ("297", "scene.wav")):
         graph[node] = {"class_type": "VHS_LoadAudio", "inputs": {
             "audio_file": str((work / name).resolve()), "seek_seconds": 0, "duration": 0}}
@@ -54,6 +55,21 @@ def bind_io(graph, image, work, snap, before):
     video["audio"] = ["297", 0]
 
 
+def use_text_input(graph):
+    """The r2 trial topology: keep audio conditioning and optional MSR in both passes."""
+    if "msr:loader" in graph:
+        graph["msr:guide1"]["inputs"]["latent"] = ["218:183", 0]
+        graph["msr:guide2"]["inputs"]["latent"] = ["219:192", 0]
+    else:
+        graph["218:199"]["inputs"]["video_latent"] = ["218:183", 0]
+        graph["219:192"]["inputs"]["samples"] = ["219:220", 0]
+        graph["219:190"]["inputs"]["video_latent"] = ["219:192", 0]
+        graph["219:188"]["inputs"].update(positive=["181", 0], negative=["181", 1])
+        del graph["219:903"]
+    for node in ("925", "218:280", "218:222", "219:221"):
+        del graph[node]
+
+
 def build(snap, options, image, work, size, before, frames):
     graph = copy.deepcopy(TEMPLATE)
     version = str(options["ltx_version"])
@@ -77,7 +93,7 @@ def build(snap, options, image, work, size, before, frames):
     graph["271:211"]["inputs"]["model_name"] = options["upscale_model_name"]
     reference = snap.get("video_reference", {}).get("enabled", False)
     if reference:
-        ltx_msr.add(graph, options)
+        ltx_msr.add(graph, options, snap["video_reference"])
     bind_loras(graph, options, ["msr:loader" if reference else "271:215", 0])
     for n, sampler, schedule, inplace in ((1, "218:186", "218:209", "218:222"), (2, "219:187", "219:208", "219:221")):
         sigmas = options.get(f"pass{n}_sigmas")
@@ -97,6 +113,8 @@ def build(snap, options, image, work, size, before, frames):
     if options.get("workflow_values"):
         from workflow_settings import apply_video_values
         apply_video_values(graph, options)
+    if snap.get("t2v"):
+        use_text_input(graph)
     return graph
 
 
