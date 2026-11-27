@@ -2,6 +2,17 @@
 
 曲・歌詞・字幕からシーンごとに開始画像と動画を作り、1本のMVに仕上げるローカルアプリです。このソースにはStudioのブラウザ画面、Pythonサーバー、設定用ワークフロー、Studio用ComfyUIノードが含まれます。制作スキルとサンプル作品は別配布です。
 
+## まず完成したMVを試す
+
+「星屑のダイアリー」は、約32秒・全5シーンの縦型MVです。再生はComfyUIや生成モデルを用意する前に試せます。
+
+1. [「星屑のダイアリー」サンプルZIP（55.4 MB）](https://github.com/cityedge/mv-still-studio/releases/download/v1.1.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) をダウンロードし、好きな場所にフォルダーごと展開します。
+2. Studioを起動します。初めての方は[Studio本体ZIP](https://github.com/cityedge/mv-still-studio/releases/download/v1.1.0/MV-Still-Studio-1.1.0-source.zip)も展開し、`Setup.cmd`、`Start.cmd` の順に開きます。再生だけなら、セットアップ中のLTXノード導入は `N` でスキップできます。
+3. Studioのホームで **「プロジェクトを開く」** を選び、展開先の `hoshikuzu-diary-sample/星屑のダイアリー.mvproj` を開きます。
+4. タイムラインの **▶ 再生** を押すと、曲に合わせて全編を試写できます。シーンごとの「静止画」「動画」を切り替えると、開始画像と完成クリップも見比べられます。
+
+## 自分の曲でMVを作る
+
 **1.1.0では、開始画像から動かすI2Vと、文章から場面を生成するT2Vをシーンごとに選べます。** どちらもLTX 2.3／2.5と原曲の区間音声を使えます。LTX 2.5では人物参照も選べます。導入するモデルを決めるときは、ホームの「導入環境」からモデル配置一覧を保存し、生成AIに渡して相談できます。[T2Vの操作](docs/user-manual/04-video.md) · [1.1.0の変更点](CHANGELOG.md)
 
 Windows 64ビット向けのプロトタイプ版です。開発基準はWindows 11 Home、RTX 5060 Ti 16 GBです。VRAM 8〜12 GBでのローカル生成は未検証です。外部で用意した動画を取り込んで結合する場合は、StudioとFFmpeg／ffprobeで制作できます。[開発機の詳細と用途別の必要環境](docs/user-manual/02-environment.md)
@@ -27,8 +38,6 @@ Windows 64ビット向けのプロトタイプ版です。開発基準はWindows
 
 ZIPを展開したら、`docs/user-manual/index.html` をダブルクリックするとブラウザで読めます。Studioを起動する前でも開けます。GitHub上で読む場合は[Markdown版の目次](docs/user-manual/README.md)を使ってください。
 
-別配布のサンプルを見たい場合は、作品ZIPを別の場所に展開し、ホームの「プロジェクトを開く」で `.mvproj` を選びます。
-
 **生成速度を調べる方へ**　「ツール → 生成診断」で、生成条件・総時間・取得できたメモリとログを確認できます。ノード・ステップごとの所要時間も記録するには、[Install_Diagnostics.cmd](Install_Diagnostics.cmd) を実行し、Studioを再起動して次のシーンを生成してください。
 
 ## ライセンス・出典
@@ -38,6 +47,8 @@ Studio本体、同梱のStudio製ComfyUIノード、別配布の制作スキル�
 LTX動画テンプレートにはVRGameDevGirl AI Video Builderのノード接続を一部引き継いでいます。参考元の出典と変更点、外部コンポーネントの扱いは第三者表示に記載しています。[第三者表示](THIRD_PARTY_NOTICES.md)
 
 **English.** Extract the ZIP on Windows, run **Setup.cmd** once, then **Start.cmd**. Press **Enter** at the LTX prompt, specify your ComfyUI folder, then restart ComfyUI. To skip, type **n** or **N** and press Enter. You can install later with **Install_LTX_Nodes.cmd**. For optional upscaling, run **Install_RealESRGAN.cmd**. Follow the model table and the English instructions to render a four-second shot. The planner skill and sample project are separate downloads. Studio and its bundled custom nodes are distributed under the MIT License. [Getting started](GETTING_STARTED.md#english-quick-start) · [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+**Try a finished music video first.** Extract the [Hoshikuzu Diary sample ZIP (55.4 MB)](https://github.com/cityedge/mv-still-studio/releases/download/v1.1.0/Hoshikuzu_Diary_MV_Studio_Sample.zip). In Studio, choose **Open project**, select `hoshikuzu-diary-sample/星屑のダイアリー.mvproj`, and press **Play** on the timeline to watch all five scenes. Playback works without ComfyUI or any generation models.
 
 Version **1.1.0** is a prototype for 64-bit Windows. Choose image-to-video or text-to-video per scene with LTX 2.3 or 2.5. LTX 2.5 also supports optional character reference with a separate guide strength for each pass. The home screen offers a downloadable model inventory with filenames and installation paths. The reference GPU is an RTX 5060 Ti 16 GB. Local generation on 8–12 GB GPUs remains unverified. [Release notes](CHANGELOG.md)
 
