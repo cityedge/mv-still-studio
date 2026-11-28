@@ -7,6 +7,10 @@ from pathlib import Path
 TEMPLATE = json.loads(Path(__file__).with_name("workflow_ltx_i2v.json").read_text("utf-8"))
 
 
+def dimensions(config):
+    return tuple((int(config[k]) // 64) * 64 for k in ("width", "height"))
+
+
 def bind_loras(graph, options, base):
     for pass_no, guider in enumerate(("218:185", "219:188"), 1):
         model = base
@@ -52,6 +56,11 @@ def bind_io(graph, image, work, snap, before):
             graph[joined] = {"class_type": "ImageBatch", "inputs": {"image1": [accumulated, 0], "image2": [key, 0]}}
             accumulated = joined
     video["images"] = [accumulated, 0]
+    if snap["config"].get("render_scale", 1) != 1:
+        w, h = dimensions(snap["config"])
+        graph["delivery_resize"] = {"class_type": "ImageScale", "inputs": {
+            "image": video["images"], "width": w, "height": h, "upscale_method": "area", "crop": "disabled"}}
+        video["images"] = ["delivery_resize", 0]
     video["audio"] = ["297", 0]
 
 

@@ -7,7 +7,7 @@ import ltx
 # The cut sheet describes framing. Pixel sizes are editable project defaults.
 CANVAS_PRESETS = {
     "landscape": ((1024, 576), (896, 512)),
-    "square": ((768, 768), (704, 704)),
+    "square": ((768, 768), (640, 640)),
     "portrait": ((576, 1024), (512, 896)),
 }
 
@@ -88,8 +88,11 @@ def update_bundle(cfg, selected, updated):
 
 
 def ensure_schema(c):
-    if "video_model" not in {r[1] for r in c.execute("PRAGMA table_info(cuts)")}:
+    columns = {r[1] for r in c.execute("PRAGMA table_info(cuts)")}
+    if "video_model" not in columns:
         c.execute("ALTER TABLE cuts ADD COLUMN video_model TEXT NOT NULL DEFAULT ''")
+    if "video_scale" not in columns:
+        c.execute("ALTER TABLE cuts ADD COLUMN video_scale REAL NOT NULL DEFAULT 1")
 
 
 def override(row):
@@ -97,14 +100,28 @@ def override(row):
     return version(value) if value else ""
 
 
-def save_scene(c, pid, cid, selected, original):
+def saved_scale(row):
+    return row["video_scale"] if "video_scale" in row.keys() else 1
+
+
+def scene_config(cfg, row, model=None):
+    config = effective(cfg, model or override(row))
+    scale = saved_scale(row)
+    config["render_scale"] = scale if scale in ltx.render_scales(config) else 1
+    return config
+
+
+def save_scene(c, pid, cid, selected, original, *, scale=None, original_scale=None, cfg=None):
     if selected != "": version(selected)
     row = c.execute("SELECT * FROM cuts WHERE pid=? AND id=? AND archived=0", (pid,cid)).fetchone()
     if not row: raise ValueError("Unknown active scene")
-    if override(row) != original:
-        raise ValueError("モデル指定が更新済みです。開き直してください / Model selection changed; reopen the dialog")
+    if override(row) != original or (scale is not None and saved_scale(row) != original_scale):
+        raise ValueError("モデルまたは生成倍率が更新済みです。開き直してください / Scene selection changed. Reopen the dialog.")
+    if scale is not None and (type(scale) not in (int, float) or scale not in ltx.render_scales(cfg)):
+        raise ValueError("生成倍率を確認してください。1.5倍には縦横とも128の倍数が必要です / Invalid scale; 1.5× requires both dimensions to be multiples of 128")
     ensure_schema(c)
-    c.execute("UPDATE cuts SET video_model=? WHERE pid=? AND id=?", (selected,pid,cid))
+    c.execute("UPDATE cuts SET video_model=?,video_scale=? WHERE pid=? AND id=?",
+              (selected, saved_scale(row) if scale is None else scale, pid, cid))
 
 
 def handoff(c, pid, cfg):

@@ -121,22 +121,22 @@ function videoSettings(section="all", editingModel=null) {
     "Each scene can override the model. Changes apply to new generations; existing videos and choices are kept.")));
   const url=endpointField(p,"video",tr("動画用ComfyUI","Video ComfyUI URL"),c.url);
   const label=el("label","field",tr("本番サイズ","Final resolution")),sel=el("select");
-  const presets=["576x320","896x512","1024x576","768x384","512x384","512x512","640x640","704x704","320x576","512x896","576x1024"];
+  const presets=["576x320","896x512","1024x576","768x384","512x384","512x512","640x640","704x704","768x768","320x576","512x896","576x1024"];
   presets.forEach(x=>sel.append(option(x,x.replace("x"," × "))));
   sel.append(option("custom",tr("カスタム","Custom")));label.append(sel);p.append(label);
   const w=field(p,tr("幅","Width"),c.width),h=field(p,tr("高さ","Height"),c.height);
   const effective=el("p","info"); p.append(effective);
   function show() {
     const ew=Math.floor(Number(w.value)/64)*64,eh=Math.floor(Number(h.value)/64)*64;
-    effective.textContent=tr("1パス生成 ","Pass 1 ")+ew/2+" × "+eh/2+tr("　／　本番 ","   /   Final ")+ew+" × "+eh;
+    effective.textContent=tr("通常倍率の1パス ","Pass 1 at 1× ")+ew/2+" × "+eh/2+tr("　／　本番 ","   /   Final ")+ew+" × "+eh;
   }
   sel.value=presets.includes(c.width+"x"+c.height)?c.width+"x"+c.height:"custom";
   sel.onchange=()=>{if(sel.value!=="custom") [w.value,h.value]=sel.value.split("x"); show();};
   w.oninput=h.oninput=()=>{sel.value="custom";show();};show();
   const fps=field(p,"FPS",c.fps),pre=field(p,tr("前の余裕（フレーム）","Pre-roll frames"),String(c.pre_frames)),
     tail=field(p,tr("後の余裕（フレーム）","Tail frames"),String(c.tail_loss_frames));
-  p.append(el("p","info",tr("1パス生成は縦横半分の動画と中間データを保存します。気に入った候補を「仕上げ（第2パス）」でフル解像度にできます。",
-    "Pass 1 saves a half-width, half-height video and a checkpoint. Use Finish (pass 2) on a candidate to complete it at full resolution.")));
+  p.append(el("p","info",tr("各シーンのLTXボタンで生成倍率を選べます。仕上げた動画は作品サイズで保存します。",
+    "Choose a generation scale with each scene’s LTX button. Finished clips are saved at the project resolution.")));
   const editing=field(p,tr("設定ワークフローを編集するモデル","Model to configure with a workflow"),"","select");
   for(const v of ["2.5","2.3"])editing.append(option(v,"LTX "+v));
   editing.value=editingModel||c.default_model||"2.3";
@@ -247,7 +247,7 @@ async function queueVideos(mode,entries,review=false) {
     changeView("video");
     await refresh(true);toast(result.count+tr("シーンを予約"," scenes queued"));
   };
-  if(!review&&!plan.warnings.length&&!plan.entries.some(x=>x.padding_changed||x.model_changed||x.reference_changed||x.input_changed))return start();
+  if(!review&&!plan.warnings.length&&!plan.entries.some(x=>x.padding_changed||x.model_changed||x.reference_changed||x.input_changed||x.scale_changed))return start();
   const p=openDlg(generationName(mode));
   p.append(el("p","info",tr("1パスからの仕上げは元のモデル・プロンプト・参照画像を引き継ぎ、MSRの第2パスGuide強度は仕上げ予約時の値を使います。ラフからは元のモデル・画像・Seedと、現在のプロンプト・モデル設定を使います。",
     "Finishing pass 1 keeps its model, prompt and reference image. The MSR pass 2 guide strength is set when you queue the finish. A rough retains its model, still and seed and uses the current prompt and model settings.")));
@@ -256,11 +256,13 @@ async function queueVideos(mode,entries,review=false) {
     const route=item.route==="draft"?tr("この1パスの続き → 第2パスのみ","Continue this pass 1 → pass 2 only")
       :item.route==="rough"?tr("ラフのSeed → ","Rough seed → ")+(mode==="final"?tr("1パス＋第2パス","pass 1 + pass 2"):modeName(mode))
       :(item.seed==null?tr("新しいSeed","New seed"):tr("指定Seed","Specified seed"))+" → "+(mode==="final"?tr("1パス＋第2パス","pass 1 + pass 2"):modeName(mode));
-    list.append(el("p","",item.id+" · LTX "+(item.model||"2.3")+" · "+(item.t2v?"T2V":"I2V")+" · "+route));
+    list.append(el("p","",item.id+" · LTX "+(item.model||"2.3")+" · "+(item.t2v?"T2V":"I2V")+(mode==="rough"?"":" · "+item.scale+"×")+" · "+route));
     if(item.reference?.enabled)list.append(el("p","info",msrReferenceText(item.reference)));
     if(item.reference_changed)list.append(el("p","warn",tr("現在の人物参照と1パス生成時の条件が異なります。この候補の仕上げには元の参照画像・第1パスの結果を使います。",
       "This scene’s character reference differs from the saved pass 1. Finishing this candidate keeps its original reference and first-pass result.")));
-    if(item.model_changed||item.input_changed||item.reference_changed){
+    if(item.model_changed||item.input_changed||item.reference_changed||item.scale_changed){
+      if(item.scale_changed)list.append(el("p","warn",tr("元の1パスの倍率で仕上げます。現在の倍率を使うには1パスから生成してください。",
+        "Finishing uses the saved pass-1 scale. Start a new pass 1 to use the current scene scale.")));
       if(item.model_changed)list.append(el("p","warn",tr("シーンの指定はLTX ","Scene requests LTX ")+item.requested_model+tr("ですが、元の候補を続けるためLTX ","; continuing this candidate uses LTX ")+item.model+tr("を使用します。",".")));
       if(item.input_changed)list.append(el("p","warn",tr("元の候補の入力方式を引き継ぎます。現在のシーン指定は","Continuing uses the original input mode. The scene now uses ")+(item.t2v?"I2V":"T2V")));
       list.append(btn(item.id+tr("を現在の設定で最初から生成"," · Start fresh with current settings"),()=>{
@@ -337,8 +339,11 @@ function lastFrameButton(scene, source) {
     :tr("作品フォルダーにPNGを保存します","Save a PNG in the project folder");
   return button;
 }
-function videoRail(s,tools) {
-  const video=videoView(s)==="video";
+function videoRail(s,tools,video) {
+  const inputs=video?el("div","scene-button-line"):tools;
+  const importButton=btn(video?tr("動画を取り込む","Import video"):tr("静止画を取り込む","Import still"),
+    ()=>importSceneMedia(s,video?"video":"image"));
+  importButton.disabled=!!state.project?.readonly;
   const toggle=btn(s.t2v?tr("✓ T2V · 解除","✓ T2V · Clear"):tr("開始画像なし（T2V）","No starting still (T2V)"),async()=>{
     await V("scene-t2v",{cut:s.id,enabled:!s.t2v,chosen:s.chosen});
     await refresh(true);
@@ -346,41 +351,65 @@ function videoRail(s,tools) {
   toggle.disabled=!!state.project?.readonly;
   toggle.setAttribute("aria-pressed",String(!!s.t2v));
   toggle.title=tr("このシーンの開始画像の選択を切り替えます。画像候補を採用するとI2Vになります。","Set the input for this scene. Adopting a still switches it to I2V.");
-  tools.append(toggle);
-  tools.prepend(btn(video?tr("画像へ","Stills"):tr("動画へ","Video"),()=>{
+  inputs.append(importButton,toggle);
+  inputs.prepend(btn(video?tr("画像へ","Stills"):tr("動画へ","Video"),()=>{
     viewByCut.set(pid+"/"+s.id,video?"image":"video");draw();
   }));
   if(video) {
-    tools.append(btn(tr("動画の文","Video prompt"),()=>videoPrompt(s)),
-      btn(tr("ラフ","Quick"),()=>queueVideos("rough",[{id:s.id}])),
+    inputs.append(btn(tr("動画の文","Video prompt"),()=>videoPrompt(s)));
+    const generate=el("div","scene-button-line"), settings=el("div","scene-button-line");
+    generate.append(btn(tr("ラフ","Quick"),()=>queueVideos("rough",[{id:s.id}])),
       btn(tr("1パス生成","Pass 1"),()=>queueVideos("draft",[{id:s.id}],true)),
       btn(tr("完成まで生成","Generate final"),()=>queueVideos("final",[{id:s.id}],true)));
+    if(s.upscale_source)generate.append(btn(tr("超解像","Upscale"),()=>upscaleDialog([{id:s.id,source:s.upscale_source.job}])));
+    generate.append(lastFrameButton(s,s.preview_source?.kind==="video"?s.preview_source:null));
     const padding=btn(tr("追加フレーム","Extra frames"),()=>scenePaddingDialog(s));padding.classList.add('padding-button');
-    padding.disabled=!!state.project?.readonly;tools.append(padding);
-    const model=btn("LTX "+(s.video_model?.effective||state.video.cfg.default_model||"2.3")+(s.video_model?.override?" *":""),()=>sceneModelDialog(s));
-    model.title=tr("シーンの動画モデル","Scene video model");model.disabled=!!state.project?.readonly;tools.append(model);
+    padding.disabled=!!state.project?.readonly;
+    const model=btn("LTX "+(s.video_model?.effective||state.video.cfg.default_model||"2.3")+(s.video_model?.override?" *":"")+(s.video_scale>1?" · "+s.video_scale+"×":""),()=>sceneModelDialog(s));
+    model.title=tr("このシーンの動画モデル・生成倍率","Video model and generation scale for this scene");model.disabled=!!state.project?.readonly;
     const reference=btn(tr("人物参照", "Character reference")+(s.video_reference?.enabled?" · MSR":""),()=>sceneReferenceDialog(s));
-    reference.classList.add('reference-button');tools.append(reference);
+    reference.classList.add('reference-button');settings.append(model,reference,padding);
     if(s.video_padding&&Object.values(s.video_padding.overrides).some(x=>x!==null)){
       const hint=el('small','padding-override',paddingText(s.video_padding.effective));
-      hint.title=tr('シーン別の上書きを使用中','Using scene overrides');tools.append(hint);
+      hint.title=tr('シーン別の上書きを使用中','Using scene overrides');settings.append(hint);
     }
-    if(s.upscale_source)tools.append(btn(tr("超解像","Upscale"),()=>upscaleDialog([{id:s.id,source:s.upscale_source.job}])));
-    tools.append(lastFrameButton(s,s.preview_source?.kind==="video"?s.preview_source:null));
+    tools.append(inputs,generate,settings);
   }
 }
 function sceneModelDialog(s) {
   const owner=pid,original=s.video_model?.override||"",cfg=state.video.cfg;
-  const p=openDlg(s.id+" · "+tr("動画モデル","Video model"));
+  const p=openDlg(s.id+" · "+tr("動画生成設定","Video generation settings"));
   const model=field(p,tr("このシーンのモデル","Model for this scene"),"","select");
   model.append(option("",tr("プロジェクトの既定：LTX ","Project default: LTX ")+(cfg.default_model||"2.3")));
   for(const v of ["2.5","2.3"])model.append(option(v,"LTX "+v));
   model.value=original;
-  p.append(el("p","info",tr("新しい生成に適用します。既存の動画・採用・予約済み候補は変更しません。採用したラフや1パスを続ける場合は元のモデルを使い、モデルが異なるときは生成前に選択できます。",
-    "Applies to new generations. Existing videos, choices and queued jobs are kept. Continuing an adopted rough or pass 1 uses its original model; a model mismatch is shown before generation.")));
+  const sizes=state.video.pass1Sizes, scale=field(p,tr("生成倍率","Generation scale"),"","select");
+  for(const n of [1,1.5,2]){
+    const choice=option(String(n),n===1?tr("通常（1×）","Standard (1×)"):n+"×");
+    choice.disabled=!sizes[n];
+    if(choice.disabled&&n===s.saved_video_scale)choice.textContent+=tr("（現在は通常）"," (currently standard)");
+    scale.append(choice);
+  }
+  scale.value=String(s.saved_video_scale);
+  const dims=el("p","info");p.append(dims);
+  const showSizes=()=>{
+    const first=sizes[scale.value]||sizes[1], second=first.map(n=>n*2), delivery=sizes[1].map(n=>n*2);
+    dims.textContent=tr("1パス ","Pass 1 ")+first.join("×")+tr(" → 2パス "," → Pass 2 ")+second.join("×")
+      +tr(" → 保存 "," → Save ")+delivery.join("×");
+  };
+  scale.onchange=showSizes;showSizes();
+  if(!sizes[1.5])p.append(el("p","info",tr("1.5倍は作品に設定した幅・高さがともに128の倍数のときに選べます。",
+    "1.5× requires both project dimensions to be multiples of 128.")));
+  if(s.saved_video_scale!==s.video_scale)p.append(el("p","info",tr("保存した1.5倍は、この作品サイズでは通常倍率として扱います。通常または2倍を選ぶと設定を上書きできます。",
+    "The saved 1.5× setting uses standard scale at this project resolution. Select Standard or 2× to replace it.")));
+  p.append(el("p","info",tr("倍率は新しい1パスから適用します。保存済み1パスの仕上げでは、生成時の倍率を引き継ぎます。",
+    "The scale applies from a new pass 1. Finishing a saved pass 1 uses its recorded scale.")));
+  p.append(el("p","info",tr("採用したラフや1パスの続きを作るときは、その候補のモデルを使います。シーンの指定モデルが変わっている場合は生成前に選択できます。",
+    "Continuing an adopted rough or pass 1 uses its original model. If the scene now uses a different model, you can choose which to use before generation.")));
   const save=btn(t("save"),async()=>{
     if(pid!==owner)throw Error(tr("プロジェクトが変わりました","Project changed"));
-    await V("scene-model",{cut:s.id,model:model.value,original});closeDlg();await refresh(true);
+    const changes=sizes[scale.value]?{scale:Number(scale.value),original_scale:s.saved_video_scale}:{};
+    await V("scene-model",{cut:s.id,model:model.value,original,...changes});closeDlg();await refresh(true);
   },"primary");save.disabled=!!state.project?.readonly;
   actions(p,btn(t("cancel"),closeDlg),save);
 }
@@ -508,6 +537,7 @@ function clipDialog(s,x) {
     actions(p,candidateDeleteButton("video",x),frame,save);return;
   }
   if(x.status==="done") {mediaPlayer(p,videoSrc(x.job));actions(p,lastFrameButton(s,x));}
+  if(x.mode!=="rough")p.append(el("p","info",tr("生成時の倍率 ","Generation scale ")+x.scale+"×"));
   if(x.padding)p.append(el('p','info',tr('生成時の追加フレーム：','Extra frames used: ')+paddingText(x.padding,x.fps)));
   if(x.reference?.enabled)p.append(el('p','info',msrReferenceText(x.reference)));
   actions(p,btn(diagnosticName(),()=>diagnosticsDialog(x.job)),candidateDeleteButton("video",x));
@@ -560,6 +590,7 @@ function videoStrip(s,strip) {
     box.append(el("small","",x.external?tr("取り込み","Imported")+" · "+x.external.path.split("/").pop():"LTX "+(x.model||"2.3")+(x.t2v?" · T2V":" · I2V")+(x.reference?.enabled?" · MSR":"")+" · "+mode+" · …"+String(x.seed).slice(-5)));
     const stats=[];
     if(x.size) stats.push(x.size.join("×"));
+    if(x.scale>1) stats.push(x.scale+"×");
     if(x.steps) stats.push(x.steps+tr("ステップ"," steps"));
     if(x.elapsed_ms!=null) stats.push(tr("生成 ","Render ")+(x.elapsed_ms/1000).toFixed(1)+tr("秒"," s"));
     if(stats.length) box.append(el("small","",stats.join(" · ")));

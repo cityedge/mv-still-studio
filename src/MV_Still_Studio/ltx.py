@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 
 import comfy
 import ltx_graph
+from ltx_graph import dimensions
 import media
 import external_media
 import project_store
@@ -38,8 +39,15 @@ DEFAULTS = {"url": comfy.DEFAULT_URL, "width":768, "height":384, "fps":24, "pre_
             "tail_loss_frames":0, "options":MODEL_DEFAULTS}
 
 
-def dimensions(config):
-    return tuple((int(config[k]) // 64) * 64 for k in ("width","height"))
+def render_scales(config):
+    return (1, 1.5, 2) if all(int(config[k]) % 128 == 0 for k in ("width","height")) else (1, 2)
+
+
+def pass1_dimensions(config):
+    scale = config.get("render_scale", 1)
+    if scale not in render_scales(config):
+        raise ValueError("この作品サイズでは指定した生成倍率を使えません / Unsupported generation scale for this canvas")
+    return tuple(int(n * scale / 2) for n in dimensions(config))
 
 
 def rough_dimensions(config):
@@ -218,6 +226,8 @@ def stage(full, mode, key, job, *, pass2_strength=None):
     first_only = mode in ("draft","rough")
     msr = "msr:loader" in graph
     if first_only:
+        if "delivery_resize" in graph:
+            video["images"] = graph["delivery_resize"]["inputs"]["image"]
         clean_video = ["219:903",2] if msr else [SPLIT,0]
         graph["936"]["inputs"]["samples"] = clean_video
         if mode=="draft":
@@ -275,7 +285,7 @@ def execute(root, job, mode, parent, snap, progress, server=None):
             options = model_options(cfg["options"])
             if options["use_gguf_model"] and str(options["ltx_version"]) == "2.3":
                 options["unet_name"] = snap.get("gguf_model") or resolve_gguf(server, cfg["options"])
-            size = snap["render_size"] if mode == "rough" else [n//2 for n in dimensions(cfg)]
+            size = snap["render_size"] if mode == "rough" else pass1_dimensions(cfg)
             full = ltx_graph.build(snap, options, image, work, size, before, frames)
             if mode == "draft":
                 graph_path.write_text(json.dumps(full, ensure_ascii=False), encoding="utf-8")

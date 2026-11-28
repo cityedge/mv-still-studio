@@ -376,7 +376,8 @@ function selection() {
   $("batch").disabled = !marked.size;
 }
 function sceneRow(s) {
-  const r = el("article", "row" + (marked.has(s.id) ? " marked" : ""));
+  const video = videoView(s) === "video";
+  const r = el("article", "row" + (video ? " video-row" : "") + (marked.has(s.id) ? " marked" : ""));
   r.dataset.cut=s.id;
   const rail = el("div", "rail"),
     top = el("div", "ctop"),
@@ -391,18 +392,19 @@ function sceneRow(s) {
   };
   const jump=btn(s.id+(s.num?" · #"+s.num:""),()=>timelinePreview?.seek(timelinePreview.scenes.find(x=>x.id===s.id)?.start??Number(s.f.start_ms)/1000),"scene-jump");
   jump.title=tr("ここからプレビュー","Preview from this scene");
-  top.append(ch,jump,el("span", "timing", sceneTiming(s.f.start_ms, s.f.end_ms)));
-  rail.append(top, el("h3", "", s.f.lyric || s.f.section || s.id));
+  const title = el("h3", "", s.f.lyric || s.f.section || s.id);
+  title.title = title.textContent;
+  top.append(ch,jump);
+  if (video) top.append(title);
+  top.append(el("span", "timing", sceneTiming(s.f.start_ms, s.f.end_ms)));
+  rail.append(top);
+  if (!video) rail.append(title);
   const desc = el("div", "description", s.f.shot_ja || s.f.image_prompt);
   desc.title = desc.textContent;
   rail.append(desc);
   const tools = el("div", "rowtools");
-  if(videoView(s)!=="video") tools.append(btn(t("edit"), () => edit(s)), btn(t("reroll"), () => generate([s.id])));
-  const video=videoView(s)==="video";
-  const importButton=btn(video?tr("動画を取り込む","Import video"):tr("静止画を取り込む","Import still"),
-    ()=>importSceneMedia(s,video?"video":"image"));
-  importButton.disabled=!!state.project?.readonly;tools.append(importButton);
-  videoRail(s,tools);
+  if(!video) tools.append(btn(t("edit"), () => edit(s)), btn(t("reroll"), () => generate([s.id])));
+  videoRail(s,tools,video);
   rail.append(tools);
   r.append(rail);
   const strip = el("div", "strip");
@@ -410,14 +412,14 @@ function sceneRow(s) {
   strip.tabIndex=0;strip.setAttribute("role","region");
   strip.setAttribute("aria-label",s.id+tr(" の候補（左右スクロール）"," candidates (scroll horizontally)"));
   const nav=el("span","candidate-nav");
-  nav.hidden=videoView(s)==="video"?!orderedVideos(s).length:!s.takes.length;
+  nav.hidden=video?!orderedVideos(s).length:!s.takes.length;
   for(const [direction,label] of [[-1,"‹"],[1,"›"]]) {
     const b=btn(label,()=>{strip.scrollLeft+=direction*Math.max(100,strip.clientWidth*.8);});
     b.title=s.id+" · "+(direction<0?tr("候補を左へ送る","Scroll candidates left"):tr("候補を右へ送る","Scroll candidates right"));
     b.setAttribute("aria-label",b.title);nav.append(b);
   }
   top.append(nav);
-  if(videoView(s)==="video"){videoStrip(s,strip);r.append(strip);return r;}
+  if(video){videoStrip(s,strip);r.append(strip);return r;}
   if (s.t2v) {
     const marker=el("div","t2v-placeholder");
     const run=btn(tr("この設定で1パス生成","Pass 1 from text"),()=>queueVideos("draft",[{id:s.id,restart:true}],true));

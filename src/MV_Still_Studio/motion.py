@@ -180,8 +180,11 @@ def context_changed(snap,f,cfg):
     old=snap["config"]
     # Effective guide strengths are compared per stage, after scene overrides.
     model_keys=(old["options"].keys() | cfg["options"].keys()).difference(ltx_msr.GUIDE_STRENGTHS)
-    size_changed = (list(ltx.rough_dimensions(cfg))!=snap["render_size"] if "render_size" in snap
-                    else ltx.dimensions(old)!=ltx.dimensions(cfg))
+    if "render_size" in snap:
+        size_changed = list(ltx.rough_dimensions(cfg)) != snap["render_size"]
+    else:
+        size_changed = (ltx.dimensions(old) != ltx.dimensions(cfg)
+                        or old.get("render_scale", 1) != cfg.get("render_scale", 1))
     return (snap["prompt"]!=f.get("video_prompt","") or size_changed
             or (snap.get("video_profile") or "ltx2-i2v") != ((f.get("video_profile") or "").strip() or "ltx2-i2v")
             or snap.get("video_controls", "") != (f.get("video_controls") or "").strip()
@@ -215,7 +218,7 @@ def generation_plan(c,pid,body,root):
         seen.add(cid)
         row=c.execute("SELECT * FROM cuts WHERE pid=? AND id=? AND archived=0",(pid,cid)).fetchone()
         f=json.loads(row["fields"])
-        scene_cfg=video_padding.effective(video_models.effective(cfg,video_models.override(row)),row)
+        scene_cfg=video_padding.effective(video_models.scene_config(cfg,row),row)
         requested_model=video_models.config_version(scene_cfg)
         current_reference=video_reference.snapshot(c,pid,row)
         a,b=interval(f,scene_cfg)
@@ -236,7 +239,7 @@ def generation_plan(c,pid,body,root):
             if reference.get("enabled"):
                 snap["video_reference"]=video_reference.finish_reference(
                     reference,video_reference.settings(row),cfg["models"]["2.5"]["options"])
-            entries.append({"id":cid,"route":"draft","source":parent,"snap":snap,"current_reference":video_reference.effective(current_reference,scene_cfg),"current_padding":video_padding.values(scene_cfg),"requested_model":requested_model,"current_t2v":text_input(row)})
+            entries.append({"id":cid,"route":"draft","source":parent,"snap":snap,"current_reference":video_reference.effective(current_reference,scene_cfg),"current_padding":video_padding.values(scene_cfg),"current_scale":scene_cfg["render_scale"],"requested_model":requested_model,"current_t2v":text_input(row)})
             continue
         rough_id=(entry.get("rough") or (None if explicit else row["rough_pick"])) if mode in ("draft","final") else None
         still=entry.get("still") or row["chosen"];seed=entry.get("seed")
@@ -247,7 +250,7 @@ def generation_plan(c,pid,body,root):
             original=json.loads(rough["snap"])
             still,seed=original["still"],original["seed"]
             t2v=original.get("t2v",False)
-            scene_cfg=video_padding.effective(video_models.effective(cfg,video_models.config_version(original["config"])),row)
+            scene_cfg=video_padding.effective(video_models.scene_config(cfg,row,video_models.config_version(original["config"])),row)
         image="";still_snapshot={}
         if not f.get("video_prompt","").strip():
             raise ValueError(cid+"：動画プロンプトを入力してください / Enter a video prompt")
@@ -269,7 +272,9 @@ def generation_plan(c,pid,body,root):
         source=reviewed_source(cid,still,still_snapshot,f)
         snap.update(video_source_image=source,reviewed=bool(source),video_direction_ja=f.get("video_direction_ja",""))
         if rough_id:snap["source_rough"]=rough_id
-        if mode=="rough":snap["render_size"]=list(ltx.rough_dimensions(scene_cfg))
+        if mode=="rough":
+            scene_cfg["render_scale"]=1
+            snap["render_size"]=list(ltx.rough_dimensions(scene_cfg))
         entries.append({"id":cid,"route":"rough" if rough_id else "new","source":rough_id or "","snap":snap,"requested_model":requested_model,"current_t2v":text_input(row)})
         if mode=="final":
             unused=[r[0] for r in c.execute("SELECT job FROM clips WHERE pid=? AND cut=? AND mode='draft' AND status='done' ORDER BY n",(pid,cid))]
@@ -284,6 +289,8 @@ def generation_summary(plan):
             "entries":[{"id":x["id"],"route":x["route"],"source":x["source"],"seed":x["snap"]["seed"],
                         "model":video_models.config_version(x['snap']['config']),"requested_model":x['requested_model'],
                         "model_changed":video_models.config_version(x['snap']['config'])!=x['requested_model'],
+                        "scale":x["snap"]["config"].get("render_scale",1),
+                        "scale_changed":x["route"]=="draft" and x["current_scale"]!=x["snap"]["config"].get("render_scale",1),
                         "t2v":bool(x['snap'].get('t2v')),
                         "input_changed":x['route'] in ('rough','draft') and bool(x['snap'].get('t2v'))!=x['current_t2v'],
                         "reference":video_reference.clip_reference(x['snap'],plan['mode']),
@@ -310,7 +317,7 @@ def decorate(c,pid,cuts,root):
     cues,path,rev,undo=timeline.load(c,pid)
     nums={x["id"]:x["num"] for x in cues}
     rows={r["id"]:r for r in c.execute("SELECT * FROM cuts WHERE pid=?",(pid,))}
-    configs={cid:video_padding.effective(video_models.effective(cfg,video_models.override(r)),r) for cid,r in rows.items()}
+    configs={cid:video_padding.effective(video_models.scene_config(cfg,r),r) for cid,r in rows.items()}
     references={cid:video_reference.effective(video_reference.snapshot(c,pid,r),configs[cid]) for cid,r in rows.items()}
     by_id={x["id"]:x for x in cuts}
     sources={r["job"]:json.loads(r["snapshot"]).get("source","") for r in c.execute(
@@ -322,6 +329,8 @@ def decorate(c,pid,cuts,root):
         s.update(rough=r["rough_pick"],draft=r["draft_pick"],final=r["final_pick"],num=nums.get(s["id"]),clips=[])
         s['video_padding']={'overrides':video_padding.overrides(r),'effective':video_padding.values(configs[s['id']])}
         s['video_model']={'override':video_models.override(r),'effective':video_models.config_version(configs[s['id']])}
+        s["video_scale"]=configs[s["id"]]["render_scale"]
+        s["saved_video_scale"]=video_models.saved_scale(r)
         s['video_reference']=video_reference.settings(r)
         s['t2v']=text_input(r)
     for r in c.execute("SELECT * FROM clips WHERE pid=? AND status!='deleted' ORDER BY n DESC",(pid,)):
@@ -339,6 +348,7 @@ def decorate(c,pid,cuts,root):
                            "size":snap.get("render_size"),"steps":snap.get("steps"),"elapsed_ms":r["elapsed_ms"],
                            "padding":video_padding.values(snap['config']),"fps":snap['config']['fps'],
                            "model":video_models.config_version(snap['config']),
+                           "scale":snap["config"].get("render_scale",1),
                            "reference":reference,
                            "changed":context_changed(snap,s["f"],configs[s['id']]) or reference!=video_reference.for_stage(references[s['id']],r['mode']),
                            "cached":bool(r["cache"] and project_store.asset_path(root,r["cache"]).is_file() and (root/"jobs"/r["job"]/"full.json").is_file())})
@@ -356,7 +366,8 @@ def decorate(c,pid,cuts,root):
     for scene in cuts:
         scene["frame_window"]=windows.get(scene["id"])
         scene["preview_source"]=preview_selection.source(scene)
-    return {"cfg":cfg,"roughSize":ltx.rough_dimensions(cfg),"audio":name,"audioKey":audio,"revision":rev,"srtPath":path,"undo":undo,"exports":exports,"final_output":final_output,"gpu":gpu.status(c),
+    pass1_sizes={scale:ltx.pass1_dimensions({**cfg,"render_scale":scale}) for scale in ltx.render_scales(cfg)}
+    return {"cfg":cfg,"pass1Sizes":pass1_sizes,"roughSize":ltx.rough_dimensions(cfg),"audio":name,"audioKey":audio,"revision":rev,"srtPath":path,"undo":undo,"exports":exports,"final_output":final_output,"gpu":gpu.status(c),
             "postprocess":post}
 
 
@@ -402,7 +413,7 @@ def render(s,row,server=None):
         cache=project_store.current().paths.relative(cache)
     w,h=ltx.dimensions(snap["config"])
     if row["mode"]=="draft":
-        w,h=w//2,h//2
+        w,h=ltx.pass1_dimensions(snap["config"])
     elif row["mode"]=="rough":
         w,h=snap["render_size"]
         snap["steps"]=steps

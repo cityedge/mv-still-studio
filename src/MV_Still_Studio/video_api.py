@@ -184,7 +184,7 @@ def post(s,h,path,query,raw):
                     opts=ltx.model_options(cfg['options'])
                     model=ltx.resolve_gguf(url,opts,info)
                     if model:opts['unet_name']=model
-                    full=ltx_graph.build(snap,opts,'',s.DATA/'jobs',tuple(n//2 for n in ltx.dimensions(cfg)),0,9)
+                    full=ltx_graph.build(snap,opts,'',s.DATA/'jobs',snap.get('render_size') or ltx.pass1_dimensions(cfg),0,9)
                     stages=('draft','final') if body['mode']=='final' else (body['mode'],)
                     for mode in stages:ltx.check_graph(url,ltx.stage(full,mode,'preflight','preflight'),info)
                     checked[key]=model
@@ -241,7 +241,8 @@ def post(s,h,path,query,raw):
         elif op=="scene-padding":
             video_padding.save(c,pid,body['cut'],body['padding'],body.get('original'))
         elif op=="scene-model":
-            video_models.save_scene(c,pid,body['cut'],body['model'],body.get('original'))
+            video_models.save_scene(c,pid,body['cut'],body['model'],body.get('original'),
+                                    scale=body.get("scale"),original_scale=body.get("original_scale"),cfg=cfg)
         elif op=="scene-reference":
             video_reference.save(c,pid,body['cut'],body['reference'],body.get('original'))
         elif op=="settings":

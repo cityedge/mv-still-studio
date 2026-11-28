@@ -37,8 +37,7 @@ def video_label(config, reference):
 
 def video_graph(config, reference, t2v=False):
     snap = {'config': config, 'video_reference': reference, 't2v': t2v, 'seed': 1, 'prompt': '', 'a': 0, 'b': 96}
-    # Dimensions do not change the set of required model files or node classes.
-    return ltx_graph.build(snap, ltx.model_options(config['options']), '', Path('.'), (384, 192), 0, 97)
+    return ltx_graph.build(snap, ltx.model_options(config['options']), '', Path('.'), ltx.pass1_dimensions(config), 0, 97)
 
 
 def collect(studio, c, pid, root, runtime):
@@ -89,7 +88,7 @@ def collect(studio, c, pid, root, runtime):
         graph, issues, label, reference = {}, [], 'LTX', {}
         url = comfy.normalize_url(cfg['url'])
         try:
-            config = video_models.effective(cfg, video_models.override(cut))
+            config = video_models.scene_config(cfg, cut)
             reference = video_reference.snapshot(c, pid, cut)
             label = video_label(config, reference) + (' · T2V' if t2v else '')
             if reference.get('enabled') and video_models.config_version(config) != '2.5':

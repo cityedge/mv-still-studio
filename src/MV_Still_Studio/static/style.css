@@ -125,6 +125,39 @@ dialog:has(.diagnostic-table){width:min(1100px,94vw)}.diagnostic-controls{displa
 
 .video-cleanup{display:inline-flex;gap:5px;flex-wrap:wrap}.video-cleanup button{font-size:11px;padding:5px 8px}.cleanup-list{max-height:25vh;overflow:auto;margin:12px 0;padding:8px;background:var(--bg);border:1px solid var(--line);border-radius:6px}.cleanup-list:empty{display:none}button.danger{border-color:#b56b57;color:#ffb7a4}
 .padding-field{margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:6px}.padding-field .field{margin:6px 0}.padding-override{font-size:10px;color:var(--mint);align-self:center}.padding-field input:disabled{opacity:.55}
+
+/* Keep video controls beside the thumbnail, also when a single scene switches tabs. */
+.video-row { --scene: min(370px, 48vw); }
+.video-row .ctop {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+}
+.video-row .ctop h3 {
+  margin: 0;
+  font-family: "Inter", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  color: var(--text);
+}
+.video-row .rowtools {
+  display: grid;
+  gap: 2px;
+  margin-top: 3px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.scene-button-line {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  width: max-content;
+  white-space: nowrap;
+}
+.scene-button-line button { padding: 2px 5px; line-height: 14px; }
+.scene-button-line button:focus-visible { outline-offset: -2px; }
+@media (max-width: 650px) {
+  .video-row .ctop .timing { grid-column: 1 / -1; grid-row: 2; }
+  .video-row .ctop .candidate-nav { grid-column: -2; grid-row: 1; }
+  .video-row .ctop { row-gap: 0; }
+}
 .msr-reference-preview { display: block; max-width: 100%; width: 240px; max-height: 220px; object-fit: contain; background: #101214; margin: 12px 0; }
 .msr-reference-preview[hidden] { display: none; }
 .msr-guide-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
