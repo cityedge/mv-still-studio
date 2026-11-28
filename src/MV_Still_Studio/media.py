@@ -1,6 +1,7 @@
 """Frame-accurate review and final export, using one continuous master track."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -8,6 +9,7 @@ import wave
 import zipfile
 from fractions import Fraction
 from pathlib import Path
+import scene_color
 
 
 def run(tool,args):
@@ -170,6 +172,37 @@ def fit_video(path, info, frames, fps, fit, work, label):
     return source,vf
 
 
+def color_encoding(plan, fps):
+    """Use an untouched clip as the target for graded segments, regardless of scene order."""
+    for i,(path,kind,frames) in enumerate(plan["segments"]):
+        if kind!="video" or frames<=0 or plan["segment_options"].get(str(i),{}).get("color"):
+            continue
+        info=video_info(path)
+        if info["codec_name"]!="h264":
+            raise ValueError("無劣化結合にはH.264が必要です。「変換して結合」を選択してください / Choose conversion for non-H.264 clips")
+        # x264 writes its settings in the first picture's SEI. In particular,
+        # CRF changes the PPS even when all visible format fields match.
+        first=run("ffmpeg",["-i",path,"-map","0:v:0","-frames:v",1,"-c:v","copy","-f","h264","pipe:1"])
+        options=re.search(rb"x264 - core [^\x00]*?options: ([^\x00]+)",first)
+        params=dict(re.findall(r"(\w+)=([\w.:-]+)",options[1].decode("ascii","ignore"))) if options else {}
+        crf=params.get("crf","19")
+        if info["pix_fmt"]=="yuv420p" and info["time_base"]==f"1/{fps*1000}" and info["level"]==42 and params.get("keyint")==str(fps*2):
+            return delivery_args(fps,crf), "1", info
+        args=["-c:v","libx264","-preset","medium","-crf",crf,"-pix_fmt",info["pix_fmt"],
+              "-level:v",f"{info['level']/10:.1f}","-video_track_timescale",str(Fraction(info["time_base"]).denominator)]
+        keys=("ref","bframes","b_pyramid","weightp","weightb","cabac","8x8dct","open_gop","keyint","keyint_min","scenecut")
+        flags=[key.replace("_","-")+"="+params[key] for key in keys if key in params]
+        if flags:
+            args.extend(["-x264-params",":".join(flags)])
+        matrix=info.get("color_space","bt709")
+        if matrix not in ("bt709","bt470bg","smpte170m") or info.get("color_transfer") in ("smpte2084","arib-std-b67"):
+            raise ValueError("この色空間でカラーを揃えられません。「変換して結合」を選択してください / Choose conversion for this color space")
+        for field,option in (("color_range","-color_range"),("color_space","-colorspace"),("color_transfer","-color_trc"),("color_primaries","-color_primaries")):
+            args.extend([option,info.get(field,"unknown")])
+        return args, ("1" if info.get("sample_aspect_ratio")=="1:1" else "0"), info
+    return delivery_args(fps), "1", None
+
+
 def assemble(plan,output):
     w,h = plan["size"]
     fps = plan["fps"]
@@ -177,7 +210,16 @@ def assemble(plan,output):
     reference=None
     reference_label=""
     problems=[]
-    copied=converted=0
+    copied=converted=colored=0
+    has_color=any(opt.get("color") for opt in plan.get("segment_options",{}).values())
+    encoding,sar,output_info=(color_encoding(plan,fps) if copy_video and has_color else (delivery_args(fps),"1",None))
+    tags=output_info or dict(color_range="tv",color_space="bt709",color_transfer="bt709",color_primaries="bt709")
+    matrix=tags.get("color_space","bt709" if h>=720 or w>=1280 else "smpte170m")
+    color_range=tags.get("color_range","tv")
+    # libavfilter passes frame metadata to the encoder. Set it explicitly even
+    # when the reference has unspecified tags (common for imported MP4s).
+    frame_tags="setparams="+":".join(key+"="+tags.get(field,"unknown") for key,field in
+        (("range","color_range"),("colorspace","color_space"),("color_trc","color_transfer"),("color_primaries","color_primaries")))
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work=Path(tmp)
         segments=[]
@@ -186,6 +228,7 @@ def assemble(plan,output):
                 continue
             target=work/(str(i)+".mp4")
             options=plan.get("segment_options",{}).get(str(i),{})
+            color=scene_color.normalize(options.get("color",{}))
             label=options.get("scene",f"区間 / Segment {i+1}")
             temporal=f"fps={fps}"
             if kind=="black":
@@ -221,13 +264,37 @@ def assemble(plan,output):
                     source,temporal=fit_video(path,info,frames,fps,options.get("fit","hold"),work,str(i))
                 elif info["frames"]!=frames:
                     raise ValueError(label+" · クリップの尺が一致しません / Frame count mismatch")
-            if copy_video and kind=="video":
+            if copy_video and kind=="video" and not color:
                 run("ffmpeg",["-y",*source,"-map","0:v:0","-an","-c:v","copy",target])
                 copied+=1
+            elif color and kind!="black":
+                if kind=="still":
+                    from PIL import Image, ImageOps
+                    with Image.open(path) as im:
+                        iw,ih=im.size
+                        if "A" in im.getbands() or "transparency" in im.info or im.getexif().get(274,1)!=1:
+                            rgba=ImageOps.exif_transpose(im).convert("RGBA")
+                            iw,ih=rgba.size
+                            matte=Image.new("RGB",rgba.size)
+                            matte.paste(rgba,mask=rgba.getchannel("A"))
+                            image_path=work/f"{i}-matte.png"
+                            matte.save(image_path)
+                            source=["-loop","1","-framerate",fps,"-i",image_path]
+                else:
+                    iw,ih=display_size(info)
+                ratio=min(w/iw,h/ih)
+                width,height=max(2,2*round(iw*ratio/2)),max(2,2*round(ih*ratio/2))
+                extra,graph=scene_color.graph(color,width,height,temporal,(w,h),fps,sar,matrix,color_range,
+                                              frame_tags,tags.get("pix_fmt","yuv420p"))
+                run("ffmpeg",["-y",*source,*extra,"-filter_complex",graph,"-map","[v]","-an",
+                              "-frames:v",frames,*encoding,target])
+                colored+=1
+                converted+=kind=="video"
             else:
-                vf=f"{temporal},scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos:out_color_matrix=bt709:out_range=tv,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+                vf=f"{temporal},scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos:out_color_matrix={matrix}:out_range={color_range},pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar={sar}"
+                if has_color: vf+=","+frame_tags
                 run("ffmpeg",["-y",*source,"-map","0:v:0","-an","-vf",vf,"-frames:v",frames,
-                              *delivery_args(fps),target])
+                              *encoding,target])
                 converted+=kind=="video"
             if copy_video:
                 current=video_info(target)
@@ -247,6 +314,6 @@ def assemble(plan,output):
         if inspect_clip(target)[2]!=sum(x[2] for x in plan["segments"]):
             raise ValueError("書き出しのフレーム数が不一致 / Export frame count differs")
         os.replace(target,output)
-    return {"encoding":"copy" if copy_video else "convert", "copied_clips":copied,
+    return {"encoding":"copy" if copy_video else "convert", "copied_clips":copied,"colored_clips":colored,
             "reencoded_clips":converted, "size":[w,h], "fps":fps,
             "audio":"continuous master encoded once to AAC 256k"}

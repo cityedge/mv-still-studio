@@ -43,7 +43,7 @@ const words = {
   cancel: ["閉じる", "Close"],
   save: ["保存", "Save"],
   add: ["追加", "Add"],
-  edit: ["プロンプト編集", "Edit prompt"],
+  edit: ["画像の文・参照", "Image prompt & refs"],
   resetPrompts: ["初期値に戻す", "Reset to defaults"],
   resetHint: ["カット表から読み込んだプロンプトに戻します。", "Restore the prompts from the imported cut sheet."],
   editTake: ["この候補の文を編集", "Edit this take’s prompts"],
@@ -52,7 +52,6 @@ const words = {
   generic: ["汎用（Qwen Image 2.1で生成）", "Generic (uses Qwen Image 2.1)"],
   qwenOriginal: ["初代Qwen Image · Lightning 4-step · T2I", "Original Qwen Image · Lightning 4-step · T2I"],
   qwen21: ["Qwen Image 2.1", "Qwen Image 2.1"],
-  reroll: ["↻ 引き直す", "↻ Reroll"],
   chosen: ["✓ 採用", "✓ Chosen"],
   choose: ["採用", "Choose"],
   unchoose: ["もう一度押すと採用を解除", "Click again to clear this choice"],
@@ -394,18 +393,15 @@ function sceneRow(s) {
   jump.title=tr("ここからプレビュー","Preview from this scene");
   const title = el("h3", "", s.f.lyric || s.f.section || s.id);
   title.title = title.textContent;
-  top.append(ch,jump);
-  if (video) top.append(title);
-  top.append(el("span", "timing", sceneTiming(s.f.start_ms, s.f.end_ms)));
-  rail.append(top);
-  if (!video) rail.append(title);
+  const utilities=el("div","scene-utilities");
+  top.append(ch,jump,title,utilities);
+  const meta=el("div","scene-meta");
   const desc = el("div", "description", s.f.shot_ja || s.f.image_prompt);
   desc.title = desc.textContent;
-  rail.append(desc);
+  meta.append(desc,el("span", "timing", sceneTiming(s.f.start_ms, s.f.end_ms)));
   const tools = el("div", "rowtools");
-  if(!video) tools.append(btn(t("edit"), () => edit(s)), btn(t("reroll"), () => generate([s.id])));
-  videoRail(s,tools,video);
-  rail.append(tools);
+  sceneControls(s,video,utilities,tools);
+  rail.append(top,meta,tools);
   r.append(rail);
   const strip = el("div", "strip");
   strip.dataset.id = s.id;
@@ -418,7 +414,7 @@ function sceneRow(s) {
     b.title=s.id+" · "+(direction<0?tr("候補を左へ送る","Scroll candidates left"):tr("候補を右へ送る","Scroll candidates right"));
     b.setAttribute("aria-label",b.title);nav.append(b);
   }
-  top.append(nav);
+  meta.append(nav);
   if(video){videoStrip(s,strip);r.append(strip);return r;}
   if (s.t2v) {
     const marker=el("div","t2v-placeholder");

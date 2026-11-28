@@ -31,6 +31,7 @@ class TimelinePreview {
       v.onerror=()=>{v.dataset.failed="1";if(v===this.active) this.videoError();};
       this.stage.append(v);return v;
     });
+    this.colorView=new SceneColorView(this.stage);
     this.audio=el("audio");this.audio.preload="auto";
     this.audio.onloadedmetadata=()=>{this.updateDuration();this.seek(this.position);};
     this.audio.onended=()=>{this.audioDone=true;this.stamp=performance.now();};
@@ -87,6 +88,7 @@ class TimelinePreview {
     const audioKey=data.video?.audioKey||"",identity=data.pid+"/"+audioKey;
     if(this.identity!==identity) {
       if(this.expanded)this.expander.close(false);
+      this.colorView.set(null);
       this.running=false;this.buffering=false;this.audio.pause();this.videos.forEach(v=>{
         v.pause();v.dataset.key="";v.dataset.failed="";v.removeAttribute("src");v.load();
       });
@@ -213,6 +215,7 @@ class TimelinePreview {
         else this.blank.hidden=false;
       }
       this.mark(follow,true);this.paint();
+      this.applyColor();
     }
     this.syncVideo(force);
   }
@@ -220,7 +223,11 @@ class TimelinePreview {
     this.mediaError=true;this.active.hidden=true;this.active.pause();this.setBuffer(false);
     if(this.scene?.source.fallback) {this.image.src=mediaURL(this.scene.source.fallback);this.image.alt=this.scene.id;this.image.hidden=false;}
     else this.blank.hidden=false;
-    this.paint();
+    this.applyColor();this.paint();
+  }
+  applyColor(){
+    const source=!this.image.hidden?this.image:this.active&&!this.active.hidden?this.active:null;
+    this.colorView.set(source,this.scene?.color||{});
   }
   syncVideo(force=false) {
     const v=this.active;if(!v||this.mediaError||!this.scene||!Number.isFinite(v.duration)) return;

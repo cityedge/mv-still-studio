@@ -6,7 +6,7 @@ class ExpandedPreview {
     this.shell=el('div','expanded-shell');this.shell.tabIndex=-1;
     const head=el('div','expanded-head');this.title=el('strong');this.title.id='expandedPreviewTitle';
     this.current=el('span','preview-current');this.scale=el('select');this.scale.id='previewScale';
-    this.scale.append(option('fit',''),option('native',''));this.scale.onchange=()=>player.stage.classList.toggle('native-size',this.scale.value==='native');
+    this.scale.append(option('fit',''),option('native',''));this.scale.onchange=()=>{player.stage.classList.toggle('native-size',this.scale.value==='native');player.colorView.draw();};
     this.full=btn('',()=>this.fullscreen());this.full.id='previewFullscreen';
     this.exit=btn('',()=>this.close());this.exit.id='closeExpandedPreview';
     head.append(this.title,this.current,this.scale,this.full,this.exit);this.shell.append(head);

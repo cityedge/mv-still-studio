@@ -32,7 +32,7 @@ function previewPlan(cuts,fps=24) {
     if(end<=start) {invalid.push(s.id);continue;}
     const still=!s.t2v&&orderedStills(s).find(x=>x.image);
     scenes.push({id:s.id,num:s.num||Number(s.f.order)||scenes.length+1,start,end,label:s.f.lyric||s.f.section||s.f.shot_ja||s.id,
-      thumbnail:still?"/thumb/"+still.image:"",source:previewSource(s)});
+      thumbnail:still?"/thumb/"+still.image:"",source:previewSource(s),color:s.color||{}});
   }
   scenes.sort((a,b)=>a.start-b.start);
   for(let i=1;i<scenes.length;i++) if(scenes[i].start<scenes[i-1].end) invalid.push(scenes[i].id);

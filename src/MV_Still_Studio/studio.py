@@ -630,7 +630,9 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/projects/cover':
                 import project_home
                 return self.send_bytes(project_home.cover(project_store.MANAGER,q.get('key',[''])[0]),'image/jpeg')
-            if path in ("/motion.js", "/workflows.js", "/postprocess.js", "/preview-model.js", "/preview.js", "/workflow-guide.js", "/workspace.js", "/projects.js", "/exports.js", "/preview-expanded.js", "/diagnostics.js", "/environment.js"):
+            if path=="/scene-vignette.png":
+                return self.send_bytes((APP/"static/scene-vignette.png").read_bytes(),"image/png")
+            if path in ("/motion.js", "/workflows.js", "/postprocess.js", "/preview-model.js", "/preview.js", "/workflow-guide.js", "/workspace.js", "/projects.js", "/exports.js", "/preview-expanded.js", "/diagnostics.js", "/environment.js", "/scene-color.js"):
                 return self.send_bytes((APP/"static"/path.lstrip("/")).read_bytes(),"application/javascript; charset=utf-8")
             if path=="/api/diagnostics":
                 job=q.get("job",[""])[0]

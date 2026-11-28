@@ -20,6 +20,7 @@ import project_store
 import diagnostics
 import video_cleanup
 import video_padding
+import scene_color
 import video_models
 import ltx_graph
 import ltx_msr
@@ -240,6 +241,8 @@ def post(s,h,path,query,raw):
                 raise ValueError("シーンの選択が変わりました。再読み込みしてください / Scene selection changed. Refresh the board.")
         elif op=="scene-padding":
             video_padding.save(c,pid,body['cut'],body['padding'],body.get('original'))
+        elif op=="scene-color":
+            scene_color.save(c,pid,body['cut'],body['color'],body.get('original'))
         elif op=="scene-model":
             video_models.save_scene(c,pid,body['cut'],body['model'],body.get('original'),
                                     scale=body.get("scale"),original_scale=body.get("original_scale"),cfg=cfg)

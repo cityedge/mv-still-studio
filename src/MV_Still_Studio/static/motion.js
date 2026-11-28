@@ -221,8 +221,8 @@ function videoPrompt(s) {
   const p=openDlg(s.id+" · "+tr("動画プロンプト","Video prompt"));
   const f=field(p,tr("生成に送る文","Prompt sent to the model"),s.f.video_prompt||"","textarea");
   const profile=field(p,tr("動画の生成先","Video profile"),s.f.video_profile||"");
-  p.append(el("p","info",tr("LTX 2.3／2.5の生成先には既存の ltx2-i2v（空欄も可）を使います。T2Vへの切り替えはシーンカードの「開始画像なし（T2V）」で行います。",
-    "Use the existing ltx2-i2v profile (or leave it blank) for LTX 2.3 and 2.5. Select No starting still (T2V) on the scene card to generate from text.")));
+  p.append(el("p","info",tr("LTX 2.3／2.5の生成先には既存の ltx2-i2v（空欄も可）を使います。開始画像を使わないときはシーンカードの「T2V」をオンにします。",
+    "Use the existing ltx2-i2v profile (or leave it blank) for LTX 2.3 and 2.5. Turn on T2V on the scene card to generate from text.")));
   const controls=field(p,tr("追加指示","Video controls"),s.f.video_controls||"","textarea");
   p.append(el("p","info",tr("追加指示は自動適用されません。ローカル生成する場合は、必要事項を上の文や素材・動画設定へ反映してから、この欄を空にしてください。",
     "Video controls are not applied automatically. For local rendering, transfer the required instructions to the prompt or Assets & video settings, then clear this field.")));
@@ -339,42 +339,79 @@ function lastFrameButton(scene, source) {
     :tr("作品フォルダーにPNGを保存します","Save a PNG in the project folder");
   return button;
 }
-function videoRail(s,tools,video) {
-  const inputs=video?el("div","scene-button-line"):tools;
+function sceneSetting(label,action,active,detail,cls="") {
+  const button=btn(label,action,cls);
+  button.dataset.active=String(!!active);
+  button.title=(active?tr("設定中 · ","Active · "):"")+detail;
+  button.setAttribute("aria-description",button.title);
+  return button;
+}
+function sceneActionGroup(label,cls) {
+  const group=el("div","scene-button-line "+cls);
+  group.setAttribute("role","group");
+  group.setAttribute("aria-label",label);
+  const heading=el("span","scene-group-label",label);
+  heading.setAttribute("aria-hidden","true");
+  group.append(heading);
+  return group;
+}
+function sceneControls(s,video,utilities,tools) {
+  const switchView=btn(video?tr("静止画へ","Stills"):tr("動画へ","Video"),()=>{
+    viewByCut.set(pid+"/"+s.id,video?"image":"video");draw();
+  });
   const importButton=btn(video?tr("動画を取り込む","Import video"):tr("静止画を取り込む","Import still"),
     ()=>importSceneMedia(s,video?"video":"image"));
-  importButton.disabled=!!state.project?.readonly;
-  const toggle=btn(s.t2v?tr("✓ T2V · 解除","✓ T2V · Clear"):tr("開始画像なし（T2V）","No starting still (T2V)"),async()=>{
+  utilities.append(switchView);
+  if(video) {
+    const menu=el("div","scene-assets");
+    menu.popover="auto";
+    const opener=el("button","scene-assets-toggle",tr("素材","Assets"));
+    opener.type="button";
+    opener.popoverTargetElement=menu;
+    menu.append(importButton,lastFrameButton(s,s.preview_source?.kind==="video"?s.preview_source:null));
+    menu.onclick=e=>{if(e.target.closest("button"))menu.hidePopover();};
+    utilities.append(opener,menu);
+  } else utilities.append(importButton);
+
+  const generateRow=sceneActionGroup(tr("生成","Generate"),"scene-generate");
+  const settings=sceneActionGroup(tr("設定","Settings"),"scene-settings");
+  const toggle=sceneSetting("T2V",async()=>{
     await V("scene-t2v",{cut:s.id,enabled:!s.t2v,chosen:s.chosen});
     await refresh(true);
-  });
-  toggle.disabled=!!state.project?.readonly;
+  },s.t2v,tr("開始画像なしで動画を生成。画像候補を採用するとI2Vに戻ります。","Generate video without a starting still. Adopting a still switches back to I2V."));
   toggle.setAttribute("aria-pressed",String(!!s.t2v));
-  toggle.title=tr("このシーンの開始画像の選択を切り替えます。画像候補を採用するとI2Vになります。","Set the input for this scene. Adopting a still switches it to I2V.");
-  inputs.append(importButton,toggle);
-  inputs.prepend(btn(video?tr("画像へ","Stills"):tr("動画へ","Video"),()=>{
-    viewByCut.set(pid+"/"+s.id,video?"image":"video");draw();
-  }));
+  const effects=sceneColorControls.filter(([key])=>s.color?.[key]).map(([key,ja,label])=>tr(ja,label)+" "+s.color[key]+(key==="hue"?"°":"%"));
+  const color=sceneSetting(tr("カラー","Color"),()=>sceneColorDialog(s),effects.length,
+    effects.join(" · ")||tr("プレビューと書き出しのカラーを調整","Adjust the look of previews and exports"),"scene-color-button");
   if(video) {
-    inputs.append(btn(tr("動画の文","Video prompt"),()=>videoPrompt(s)));
-    const generate=el("div","scene-button-line"), settings=el("div","scene-button-line");
-    generate.append(btn(tr("ラフ","Quick"),()=>queueVideos("rough",[{id:s.id}])),
+    const upscale=btn(tr("超解像","Upscale"),()=>upscaleDialog([{id:s.id,source:s.upscale_source.job}]));
+    upscale.disabled=!s.upscale_source;
+    if(upscale.disabled)upscale.title=tr("完成した2パスまたは取り込み動画が必要です","Requires a finished two-pass or imported video");
+    generateRow.append(btn(tr("ラフ","Quick"),()=>queueVideos("rough",[{id:s.id}])),
       btn(tr("1パス生成","Pass 1"),()=>queueVideos("draft",[{id:s.id}],true)),
-      btn(tr("完成まで生成","Generate final"),()=>queueVideos("final",[{id:s.id}],true)));
-    if(s.upscale_source)generate.append(btn(tr("超解像","Upscale"),()=>upscaleDialog([{id:s.id,source:s.upscale_source.job}])));
-    generate.append(lastFrameButton(s,s.preview_source?.kind==="video"?s.preview_source:null));
-    const padding=btn(tr("追加フレーム","Extra frames"),()=>scenePaddingDialog(s));padding.classList.add('padding-button');
-    padding.disabled=!!state.project?.readonly;
-    const model=btn("LTX "+(s.video_model?.effective||state.video.cfg.default_model||"2.3")+(s.video_model?.override?" *":"")+(s.video_scale>1?" · "+s.video_scale+"×":""),()=>sceneModelDialog(s));
-    model.title=tr("このシーンの動画モデル・生成倍率","Video model and generation scale for this scene");model.disabled=!!state.project?.readonly;
-    const reference=btn(tr("人物参照", "Character reference")+(s.video_reference?.enabled?" · MSR":""),()=>sceneReferenceDialog(s));
-    reference.classList.add('reference-button');settings.append(model,reference,padding);
-    if(s.video_padding&&Object.values(s.video_padding.overrides).some(x=>x!==null)){
-      const hint=el('small','padding-override',paddingText(s.video_padding.effective));
-      hint.title=tr('シーン別の上書きを使用中','Using scene overrides');settings.append(hint);
-    }
-    tools.append(inputs,generate,settings);
+      btn(tr("完成まで生成","Generate final"),()=>queueVideos("final",[{id:s.id}],true)),upscale);
+    const version=s.video_model?.effective||state.video.cfg.default_model||"2.3",scale=s.video_scale||1;
+    const model=sceneSetting("LTX "+version+(scale>1?" · "+scale+"×":""),()=>sceneModelDialog(s),
+      s.video_model?.override||s.saved_video_scale>1||scale>1,
+      (s.video_model?.override?tr("シーン指定","Scene override"):tr("作品の既定","Project default"))+" · LTX "+version+" · "+scale+"×"+
+      (s.saved_video_scale>scale?tr("（この作品サイズでは保存済みの倍率を使用できません）"," (saved scale unavailable at this project size)"):""));
+    const ref=s.video_reference;
+    const reference=sceneSetting(tr("人物参照","Character ref"),()=>sceneReferenceDialog(s),ref?.enabled,
+      ref?.enabled?"MSR · "+ref.name:tr("LTX 2.5の人物参照（MSR）","LTX 2.5 character reference (MSR)"),"reference-button");
+    const padding=s.video_padding;
+    const frames=sceneSetting(tr("追加フレーム","Extra frames"),()=>scenePaddingDialog(s),
+      Object.values(padding?.overrides||{}).some(n=>n!=null),padding?paddingText(padding.effective):tr("作品の既定","Project default"),"padding-button");
+    settings.append(btn(tr("動画の文","Video prompt"),()=>videoPrompt(s)),toggle,model,reference,frames);
+  } else {
+    const create=btn(tr("開始画像を生成","Generate still"),()=>generate([s.id]));
+    create.title=t("queueMore");
+    generateRow.append(create);
+    const usesRefs=["with_reference","add_subject","replace_subject"].includes(s.f.image_method);
+    settings.append(sceneSetting(t("edit"),()=>edit(s),usesRefs,
+      [profileName(s.f.image_profile||"generic-image"),t(s.f.image_method||"direct"),...(usesRefs?s.refs||[]:[])].join(" · ")),toggle);
   }
+  settings.append(color);
+  tools.append(generateRow,settings);
 }
 function sceneModelDialog(s) {
   const owner=pid,original=s.video_model?.override||"",cfg=state.video.cfg;
@@ -643,8 +680,8 @@ function exportsDialog() {
   encoding.append(option("copy",tr("無劣化結合（形式不一致なら停止）","Lossless join (stop on incompatibility)")),
     option("convert",tr("変換して結合（再圧縮あり）","Convert and join (re-encode)")));
   encodingLabel.append(encoding);p.append(encodingLabel);
-  p.append(el("p","info",tr("無劣化結合は全曲の映像形式と各シーンの尺が揃う場合に使えます。「変換して結合」は全編を再圧縮します。超解像版は全シーンで採用が必要です。音声は原曲からAACへ1回変換します。",
-    "Lossless joining requires matching video formats and exact scene lengths throughout the MV. Conversion re-encodes the whole MV. Upscaled output requires an adopted upscale in every scene. The song is encoded once to AAC.")));
+  p.append(el("p","info",tr("無劣化結合ではカラー設定のあるシーンだけを加工し、形式と尺が揃った映像を結合します。「変換して結合」は全編を再圧縮します。超解像版は全シーンで採用が必要です。音声は原曲からAACへ1回変換します。",
+    "Lossless joining encodes scenes with color effects and copies untouched clips. Formats and scene lengths must match. Conversion re-encodes the whole MV. Upscaled output requires an adopted upscale in every scene. The song is encoded once to AAC.")));
   p.append(el("p","info",tr("プレビュー動画は超解像→完成（2パス・取り込み）→1パス→ラフの順で、各段階の採用動画、なければ最新の完成候補を使います。動画がなければ採用画像または最新画像、素材がなければ黒画面です。上の動画選択は完成MVだけに適用します。原曲は先頭から連続して再生します。",
     "Preview video uses upscale → final (pass 2 or imported) → pass 1 → rough, preferring the adopted clip then the latest completed candidate at each stage. It falls back to the adopted or latest still, then black. The source selection above applies only to the final MV. One continuous song spans the timeline.")));
   attachExportHistory(p);

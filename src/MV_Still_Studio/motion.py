@@ -22,6 +22,7 @@ import timeline
 import project_store
 import preview_selection
 import video_padding
+import scene_color
 import video_models
 import video_reference
 
@@ -50,6 +51,7 @@ def init(c,root):
     c.execute("UPDATE exports SET status='failed',detail='中断 / Interrupted' WHERE status='running'")
     postprocess.init(c,root)
     video_padding.ensure_schema(c)
+    scene_color.ensure_schema(c)
     video_models.ensure_schema(c)
     video_reference.ensure_schema(c)
 
@@ -328,6 +330,7 @@ def decorate(c,pid,cuts,root):
         r=rows[s["id"]]
         s.update(rough=r["rough_pick"],draft=r["draft_pick"],final=r["final_pick"],num=nums.get(s["id"]),clips=[])
         s['video_padding']={'overrides':video_padding.overrides(r),'effective':video_padding.values(configs[s['id']])}
+        s['color']=scene_color.read(r)
         s['video_model']={'override':video_models.override(r),'effective':video_models.config_version(configs[s['id']])}
         s["video_scale"]=configs[s["id"]]["render_scale"]
         s["saved_video_scale"]=video_models.saved_scale(r)
@@ -629,6 +632,9 @@ def plan_export(s,c,pid,mode,options=None):
             if mode=="final":
                 missing.append(cue["id"])
         segment_options[str(len(segments))]={"scene":cue["id"],**({"fit":imported["fit"]} if imported else {})}
+        color=scene_color.read(r)
+        if color and kind!="black":
+            segment_options[str(len(segments))]["color"]=color
         segments.append((media_path,kind,b-a))
         head=b
     if missing:
@@ -663,6 +669,9 @@ def assemble(s,pid,mode,options=None):
             result=media.assemble(plan,output)
             output.with_suffix(".json").write_text(json.dumps({"plan":plan,"result":result},ensure_ascii=False,indent=2),encoding="utf-8")
             stat,detail="done",("映像無再圧縮 / Video stream copied" if result["encoding"]=="copy" else "映像を再エンコード / Video re-encoded")
+            if result.get("colored_clips"):
+                detail=(f"カラー適用 {result['colored_clips']}・無再圧縮 {result['copied_clips']} / "
+                        f"{result['colored_clips']} graded · {result['copied_clips']} stream-copied")
         except Exception as e:
             stat,detail="failed",str(e)
         with s.db() as c:

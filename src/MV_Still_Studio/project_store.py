@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 import video_padding
+import scene_color
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -336,6 +337,7 @@ class Manager:
                     if key!='studio.sqlite':(paths/key).mkdir(parents=True,exist_ok=True)
                 with ctx.connection(True) as c:
                     video_padding.ensure_schema(c)
+                    scene_color.ensure_schema(c)
                     import video_models
                     video_models.ensure_schema(c)
                     for table in ("takes","clips","post_jobs","exports"):

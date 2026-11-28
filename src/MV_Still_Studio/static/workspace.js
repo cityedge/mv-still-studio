@@ -27,5 +27,6 @@ function compactCandidate(box,job) {
   return box;
 }
 function stopDialogMedia() {
+  if(typeof dialogColorView!=="undefined"&&dialogColorView){dialogColorView.close();dialogColorView=null;}
   for(const media of $("dialog").querySelectorAll("video,audio")) media.pause();
 }
