@@ -4,7 +4,9 @@
 
 ## まず完成したMVを試す
 
-「星屑のダイアリー」は、約32秒・全5シーンの縦型MVです。再生はComfyUIや生成モデルを用意する前に試せます。
+「星屑のダイアリー」の完成MVをここで再生できます（音声付き・約32秒）。Studioで各シーンの作り方を見たい方は、動画の下の手順でサンプルを開いてください。
+
+https://github.com/user-attachments/assets/20ffd2d1-3634-433b-b8f7-c92e9c2195b9
 
 1. [「星屑のダイアリー」サンプルZIP（55.4 MB）](https://github.com/cityedge/mv-still-studio/releases/download/v1.1.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) をダウンロードし、好きな場所にフォルダーごと展開します。
 2. Studioを起動します。初めての方は[Studio本体ZIP](https://github.com/cityedge/mv-still-studio/releases/download/v1.1.0/MV-Still-Studio-1.1.0-source.zip)も展開し、`Setup.cmd`、`Start.cmd` の順に開きます。再生だけなら、セットアップ中のLTXノード導入は `N` でスキップできます。
@@ -48,7 +50,7 @@ LTX動画テンプレートにはVRGameDevGirl AI Video Builderのノード接�
 
 **English.** Extract the ZIP on Windows, run **Setup.cmd** once, then **Start.cmd**. Press **Enter** at the LTX prompt, specify your ComfyUI folder, then restart ComfyUI. To skip, type **n** or **N** and press Enter. You can install later with **Install_LTX_Nodes.cmd**. For optional upscaling, run **Install_RealESRGAN.cmd**. Follow the model table and the English instructions to render a four-second shot. The planner skill and sample project are separate downloads. Studio and its bundled custom nodes are distributed under the MIT License. [Getting started](GETTING_STARTED.md#english-quick-start) · [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-**Try a finished music video first.** Extract the [Hoshikuzu Diary sample ZIP (55.4 MB)](https://github.com/cityedge/mv-still-studio/releases/download/v1.1.0/Hoshikuzu_Diary_MV_Studio_Sample.zip). In Studio, choose **Open project**, select `hoshikuzu-diary-sample/星屑のダイアリー.mvproj`, and press **Play** on the timeline to watch all five scenes. Playback works without ComfyUI or any generation models.
+**Try a finished music video first.** [Watch *Hoshikuzu Diary* with sound (32 seconds)](#まず完成したmvを試す). To explore its five scenes in Studio, extract the [sample ZIP (55.4 MB)](https://github.com/cityedge/mv-still-studio/releases/download/v1.1.0/Hoshikuzu_Diary_MV_Studio_Sample.zip), choose **Open project**, and select `hoshikuzu-diary-sample/星屑のダイアリー.mvproj`. Playback works without ComfyUI or any generation models.
 
 Version **1.1.0** is a prototype for 64-bit Windows. Choose image-to-video or text-to-video per scene with LTX 2.3 or 2.5. LTX 2.5 also supports optional character reference with a separate guide strength for each pass. The home screen offers a downloadable model inventory with filenames and installation paths. The reference GPU is an RTX 5060 Ti 16 GB. Local generation on 8–12 GB GPUs remains unverified. [Release notes](CHANGELOG.md)
 
