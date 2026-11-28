@@ -17,39 +17,88 @@ function fitSelector(panel,current="hold") {
   select.append(option("hold",tr("最後のフレームを保持","Hold last frame")),option("loop",tr("ループ","Loop")));
   select.value=current;return select;
 }
+// Files arrive in ascending filename order; reserve all numbered matches before filling gaps.
+function folderAssignments(files,scenes) {
+  const reserved=new Map();
+  const plan=files.map(file=>{
+    const stem=file.name.replace(/\.[^.]*$/,"").normalize("NFKC").toLowerCase();
+    const tokens=stem.split(/[^a-z0-9]+/);
+    let matches=scenes.filter(s=>s.id.toLowerCase()===stem||tokens.includes(s.id.toLowerCase()));
+    const numbers=stem.match(/\d+/g)||[];
+    const labeled=[...stem.matchAll(/(?:^|[^a-z0-9])(?:scene|cut|c)[_ -]*(\d+)(?![a-z0-9])/g)].map(m=>m[1]);
+    const candidates=labeled.length?labeled:numbers;
+    if(!matches.length && candidates.length===1){
+      matches=scenes.filter(s=>Number(s.num??s.order)===Number(candidates[0]));
+    }
+    const id=matches.length===1?matches[0].id:"";
+    for(const match of matches)reserved.set(match.id,(reserved.get(match.id)||0)+1);
+    return {id,reason:id?"number":matches.length||numbers.length?"unmatched":"name"};
+  });
+  const free=scenes.filter(s=>!reserved.has(s.id));
+  let next=0;
+  for(const row of plan){
+    if(row.id && reserved.get(row.id)>1){row.id="";row.reason="duplicate";}
+    if(row.reason==="name")row.id=free[next++]?.id||"";
+  }
+  return plan;
+}
 function importSceneMedia(scene,kind) {
   const projectId=pid,isVideo=kind==="video";
   const title=isVideo?tr("動画を取り込む","Import video"):tr("静止画を取り込む","Import still");
-  const panel=openDlg(scene.id+" · "+title);
+  const folder=!scene;
+  const panel=openDlg(folder?$(isVideo?"folderClips":"folderStills").textContent:scene.id+" · "+title);
   panel.append(el("p","info",isVideo?tr("H.264 MP4・WebM。音声は原曲を使います。","H.264 MP4 or WebM. The timeline uses the song audio."):tr("PNG・JPEG・WebP","PNG, JPEG or WebP")));
-  const paths=field(panel,tr("素材のパス（複数は1行ずつ）","Media paths (one per line)"),"","textarea");
-  paths.placeholder=isVideo?"素材/C001.mp4":"素材/C001.png";
+  const paths=folder?field(panel,tr("素材フォルダー（直下のファイル）","Media folder (files directly inside)"),""):
+    field(panel,tr("素材のパス（複数は1行ずつ）","Media paths (one per line)"),"","textarea");
+  paths.placeholder=folder?"素材":isVideo?"素材/C001.mp4":"素材/C001.png";
   const preview=async()=>{
     const values=paths.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-    const {files}=await act("projects/media-inspect",{pid:projectId,kind,paths:values});
+    const {files}=folder?await act("projects/media-folder",{pid:projectId,kind,folder:paths.value}):
+      await act("projects/media-inspect",{pid:projectId,kind,paths:values});
+    if(!paths.isConnected||!$("dialog").open||pid!==projectId)return;
     const p=openDlg(title);
-    const mapping=files.map(file=>{
-      const select=field(p,file.name,"","select");
-      select.append(option("",tr("シーンを選ぶ","Choose scene")),...state.cuts.map(s=>option(s.id,s.id+" · "+(s.f.lyric||s.f.section||""))));
-      const tokens=file.name.split(/[^a-z0-9]+/i).map(v=>v.toLowerCase());
-      const matches=state.cuts.filter(s=>tokens.includes(s.id.toLowerCase()));
-      select.value=files.length===1?scene.id:matches.length===1?matches[0].id:"";
+    const plan=folder?folderAssignments(files,state.cuts):null;
+    const reasons={number:tr("番号・ID一致","Number / ID match"),name:tr("名前順","Filename order"),duplicate:tr("対象が重複","Conflicting match"),unmatched:tr("番号を確認","Check number")};
+    if(folder)p.append(el("p","info",tr("対応を確認してください。番号・IDを優先し、番号のないファイルは名前順で空きシーンに割り当てました。","Review the assignments. Numbers and IDs take priority; unnumbered files fill remaining scenes in filename order.")));
+    const mapping=files.map((file,index)=>{
+      const select=field(p,file.name+(plan?" · "+reasons[plan[index].reason]:""),"","select");
+      select.append(option("",folder?tr("取り込まない","Skip"):tr("シーンを選ぶ","Choose scene")),...state.cuts.map(s=>option(s.id,s.id+" · "+(s.f.lyric||s.f.section||""))));
+      if(plan)select.value=plan[index].id;
+      else if(files.length===1)select.value=scene.id;
+      else{
+        const tokens=file.name.split(/[^a-z0-9]+/i).map(v=>v.toLowerCase());
+        const matches=state.cuts.filter(s=>tokens.includes(s.id.toLowerCase()));
+        select.value=matches.length===1?matches[0].id:"";
+      }
       p.append(el("small","project-path",file.path+" · "+(file.bytes/1048576).toFixed(2)+" MiB · "+(file.outside?tr("作品内にコピー","Copy into project"):tr("直接参照","Use in place"))));
       return {file,select};
     });
     const fit=isVideo?fitSelector(p):null;
-    const outside=files.some(f=>f.outside);
-    actions(p,btn(t("cancel"),closeDlg),btn(outside?tr("作品外の素材をコピーして登録","Copy outside files and register"):tr("候補に登録","Register candidates"),async()=>{
-      const entries=mapping.map(({file,select})=>({path:file.path,id:select.value}));
+    const selected=()=>mapping.filter(row=>!folder||row.select.value);
+    const summary=el("p","info");p.append(summary);
+    const commit=btn("",async()=>{
+      const rows=selected();
+      const outside=rows.some(row=>row.file.outside);
+      const entries=rows.map(({file,select})=>({path:file.path,id:select.value}));
       if(entries.some(e=>!e.id)||new Set(entries.map(e=>e.id)).size!==entries.length)
         throw Error(tr("各ファイルに別々のシーンを指定してください。","Choose a distinct scene for each file."));
       const result=await act("projects/media-import",{pid:projectId,kind,entries,fit:fit?.value||"hold",copy_outside:outside});
       closeDlg();await refresh(true);toast(result.count+tr("件の候補を追加"," candidates added"));
-    },"primary"));
+    },"primary");
+    const update=()=>{
+      const rows=selected(),copies=rows.filter(row=>row.file.outside);
+      summary.textContent=rows.length+" / "+files.length+tr(" 件を登録"," files to register")+
+        (copies.length?" · "+tr("作品内にコピー ","Copy into project ")+(copies.reduce((n,row)=>n+row.file.bytes,0)/1048576).toFixed(2)+" MiB":"");
+      commit.textContent=copies.length?tr("作品外の素材をコピーして登録","Copy outside files and register"):tr("候補に登録","Register candidates");
+      commit.disabled=!rows.length;
+    };
+    mapping.forEach(({select})=>select.onchange=update);update();
+    actions(p,btn(t("cancel"),closeDlg),commit);
   };
-  actions(panel,btn(tr("ファイルを選ぶ…","Browse files…"),async()=>{
-    const result=await act("projects/browse",{pid:projectId,kind,language:en?"en":"ja"});
-    if(result.paths.length){paths.value=result.paths.join("\n");await preview();}
+  actions(panel,btn(folder?tr("フォルダーを選ぶ…","Browse folders…"):tr("ファイルを選ぶ…","Browse files…"),async()=>{
+    const result=await act("projects/browse",{pid:projectId,kind:folder?"media-folder":kind,language:en?"en":"ja"});
+    const chosen=folder?result.path:result.paths.join("\n");
+    if(chosen){paths.value=chosen;await preview();}
   }),btn(tr("登録内容を確認","Review import"),preview));
 }
 function savedFile(path) {
@@ -112,11 +161,10 @@ function drawProjectHome() {
     return box;
   };
   for(const r of recent){
-    const card=btn('',()=>r.available?openProjectPath(r.path):portableOpenProject(r.path),'project-card');
+    const card=btn('',()=>openProjectPath(r.path),'project-card');
     card.dataset.key=r.key;card.title=r.path;
     const body=el('div','project-card-body');body.append(el('strong','',r.name));
-    body.append(el('span','info',r.available?
-      r.scenes+tr(' シーン · ',' scenes · ')+duration(r.seconds):tr('見つかりません · 場所を指定','Not found · Locate project')));
+    body.append(el('span','info',r.scenes+tr(' シーン · ',' scenes · ')+duration(r.seconds)));
     const folder=el('span','project-path',r.path.replace(/[/\\][^/\\]+$/,''));body.append(folder);
     card.append(picture(r.cover),body);grid.append(card);
   }

@@ -233,6 +233,16 @@ class Project:
         atomic_json(self.marker, self.info)
 
 
+def read_marker(marker):
+    if marker.suffix.lower() != ".mvproj" or not marker.is_file():
+        raise ValueError(".mvproj を選んでください / Choose a .mvproj file")
+    info = json.loads(marker.read_text("utf-8"))
+    if not isinstance(info,dict) or info.get("format")!=FORMAT or info.get("version")!=VERSION or not re.fullmatch("[a-f0-9]{32}",str(info.get("project_id",""))):
+        raise ValueError("対応していないプロジェクト形式です / Unsupported project format")
+    if not isinstance(info.get("name"),str) or not info["name"].strip(): raise ValueError("Invalid project name")
+    return info
+
+
 class Manager:
     def __init__(self, app_root, initialize, protected):
         self.root = Path(app_root).resolve(); self.protected = Path(protected).resolve()
@@ -308,12 +318,7 @@ class Manager:
 
     def open(self, filename):
         marker = self.permitted(filename)
-        if marker.suffix.lower() != ".mvproj" or not marker.is_file():
-            raise ValueError(".mvproj を選んでください / Choose a .mvproj file")
-        info = json.loads(marker.read_text("utf-8"))
-        if not isinstance(info,dict) or info.get("format")!=FORMAT or info.get("version")!=VERSION or not re.fullmatch("[a-f0-9]{32}",str(info.get("project_id",""))):
-            raise ValueError("対応していないプロジェクト形式です / Unsupported project format")
-        if not isinstance(info.get("name"),str) or not info["name"].strip(): raise ValueError("Invalid project name")
+        info = read_marker(marker)
         paths = Paths(marker.parent); database = paths/"studio.sqlite"
         if not database.is_file(): raise ValueError("状態ファイルがありません / Project state is missing")
         try:

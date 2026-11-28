@@ -3,6 +3,8 @@ import json
 import os
 import re
 import shutil
+import sqlite3
+from contextlib import closing
 import tempfile
 import time
 import urllib.parse
@@ -101,19 +103,31 @@ def post(s,h,path,query,raw):
         if path.endswith("/audio"):
             motion.take_audio(s,pid,name,raw)
             return {}
-        with s.db() as c:
-            if not pid:
-                if project_store.MANAGER: raise ValueError("先にプロジェクトを新規作成してください / Create a project first")
-                pid=s.uid()
-                c.execute("INSERT INTO projects VALUES(?,?)",(pid,name or "MV"))
-            else:
-                s.project(c,pid)
-            try:
-                result=motion.bundle(s,c,pid,raw)
-                project_store.preserve_input(name or "MV_stills.zip",raw,"handoff/incoming")
+        ctx=project_store.current()
+        created=[]
+        try:
+            if q.get("preview")==["1"]:
+                if not ctx or not ctx.id: raise ValueError("プロジェクトを開いてください / Open a project")
+                # Exercise the same merge and SRT checks without locking or modifying the live project.
+                with closing(sqlite3.connect(":memory:")) as trial:
+                    trial.row_factory=sqlite3.Row
+                    with ctx.connection() as source: source.backup(trial)
+                    return motion.bundle(s,trial,pid,raw,preview=True)
+            with s.db() as c:
+                if not pid:
+                    if project_store.MANAGER: raise ValueError("先にプロジェクトを新規作成してください / Create a project first")
+                    pid=s.uid()
+                    c.execute("INSERT INTO projects VALUES(?,?)",(pid,name or "MV"))
+                else:
+                    s.project(c,pid)
+                result=motion.bundle(s,c,pid,raw,confirmation=q.get("confirmation",[None])[0],created=created)
+                saved=project_store.preserve_input(name or "MV_stills.zip",raw,"handoff/incoming")
+                if saved: created.append(ctx.paths.resolve(saved))
                 return result
-            except zipfile.BadZipFile as e:
-                raise ValueError("Invalid ZIP") from e
+        except BaseException as exc:
+            for target in created: target.unlink(missing_ok=True)
+            if isinstance(exc,zipfile.BadZipFile): raise ValueError("Invalid ZIP") from exc
+            raise
     body=json.loads(raw)
     pid=body.get("pid","")
     op=path.rsplit("/",1)[-1]

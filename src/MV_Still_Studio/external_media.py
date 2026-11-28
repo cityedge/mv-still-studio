@@ -86,6 +86,18 @@ def fit_mode(value):
     return value
 
 
+def inspect_folder(ctx, value, kind):
+    if kind not in FORMATS or not isinstance(value,str) or not value.strip():
+        raise ValueError("素材フォルダーを指定してください / Choose a media folder")
+    folder=(ctx.root / value.strip().strip('"')).resolve()
+    if not folder.is_dir(): raise ValueError("フォルダーが見つかりません / Folder not found")
+    paths=sorted((p for p in folder.iterdir() if p.suffix.lower() in FORMATS[kind] and p.is_file()),
+                 key=lambda p:(p.name.casefold(),p.name))
+    if not paths: raise ValueError("直下に対応する素材がありません / No supported files directly in this folder")
+    if len(paths)>500: raise ValueError("一度に500ファイルまでです / Choose a folder with at most 500 supported files")
+    return inspect_paths(ctx,paths,kind)
+
+
 def stamp(path):
     stat=path.stat()
     return stat.st_size,stat.st_mtime_ns

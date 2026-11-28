@@ -40,8 +40,17 @@ function environmentFeature(row){
   if(row.install)card.append(el("p","info",tr("導入：", "Install: ")+row.install));
   return card;
 }
+function openEnvironmentSettings(){
+  if(pid){
+    const content=openDlg($("environmentSettings").textContent);
+    drawEnvironment(content);
+  }else{
+    $("environmentPanel").scrollIntoView({block:"nearest"});
+    $("environmentCheck").focus();
+  }
+}
 function redrawEnvironment(){
-  const panel=$("environmentPanel");if(panel)drawEnvironment(null,panel);
+  const panel=$("environmentPanel");if(panel)renderEnvironment(panel);
 }
 async function loadEnvironmentURLs(){
   if(environmentView.loading||environmentView.urls!==null)return;
@@ -59,10 +68,18 @@ async function checkEnvironment(){
   }catch(error){environmentView.error=error.message;}
   finally{environmentView.busy=false;redrawEnvironment();}
 }
-function drawEnvironment(home,existing){
-  const view=environmentView,panel=existing||el("section","environment-panel");panel.id="environmentPanel";panel.replaceChildren();
+function drawEnvironment(host){
+  const panel=$("environmentPanel")||el("section","environment-panel");
+  panel.id="environmentPanel";
+  host.append(panel);
+  renderEnvironment(panel);
+}
+function renderEnvironment(panel){
+  const view=environmentView;panel.replaceChildren();
   const head=el("div","environment-heading"),titles=el("div");
-  titles.append(el("h2","",tr("導入環境", "Installed environment")),el("p","info",tr("使うモデル・機能だけを導入すればOK。未導入の追加機能は異常ではありません。",
+  if(!panel.closest("dialog"))titles.append(el("h2","",tr("導入環境", "Installed environment")));
+  if(state.endpoints?.default)titles.append(el("strong","",tr("既定の接続先","Default server")+" · "+state.endpoints.default));
+  titles.append(el("p","info",tr("使うモデル・機能だけを導入すればOK。未導入の追加機能は異常ではありません。",
     "Install only the models and features you need. Missing optional components are not errors.")));
   const check=btn(view.busy?tr("確認中…", "Checking…"):view.report?tr("再確認", "Check again"):tr("使える機能を確認", "Check available features"),checkEnvironment);
   const inventory=el("a","",tr("AIに渡すモデル配置一覧（Markdown）", "Download model inventory for AI (.md)"));
@@ -72,8 +89,8 @@ function drawEnvironment(home,existing){
   connection.append(el("summary","info",tr("確認するComfyUIの接続先", "ComfyUI servers to check")));
   const urls=field(connection,tr("URL（1行1件・最大6件）", "URLs (one per line, up to six)"),view.urls||"","textarea");
   urls.id="environmentURLs";urls.rows=2;urls.disabled=view.busy||view.loading;urls.oninput=()=>view.urls=urls.value;
-  connection.append(el("p","info",tr("既定と個別指定の接続先を初期表示します。入力後に確認し、稼働中の行から既定を指定できます。空欄ならこのPCのツールだけ確認します。",
-    "Starts with the default server and any overrides. Check the URLs, then choose a running server as the default. Leave blank to check only local tools.")));
+  connection.append(el("p","info",tr("既定と個別指定の接続先を初期表示します。確認後、稼働中の行から既定を指定できます。このPCの全作品で、接続先を個別指定していないモデルに適用されます。空欄ならこのPCのツールだけ確認します。",
+    "Starts with the default server and any overrides. Check the URLs, then choose a running server as the default for all projects on this PC. Model-specific overrides take priority. Leave blank to check only local tools.")));
   panel.append(connection);
   const message=el("p","info");message.setAttribute("role","status");panel.append(message);
   if(view.busy)message.textContent=tr("モデル一覧とノード定義を取得中です。モデルのロードや生成は行いません。", "Reading model and node inventories. No model loading or generation.");
@@ -94,6 +111,7 @@ function drawEnvironment(home,existing){
           row.append(btn(tr("既定の接続先に指定", "Set as default server"),async()=>{
             await request("/api/environment/default",{url:server.url});
             await refresh(true);
+            if($("dialog").open && $("content").contains(panel))redrawEnvironment();
             toast(tr("既定の接続先を保存しました", "Default server saved"));
           }));
         }
@@ -107,6 +125,5 @@ function drawEnvironment(home,existing){
       panel.append(columns);
     }
   }
-  if(home)home.append(panel);
   if(view.urls===null&&!view.loading&&!view.error)loadEnvironmentURLs();
 }

@@ -524,7 +524,9 @@ def bundle_choices(z, prefix, rows, max_seed):
     return choices
 
 
-def bundle(s,c,pid,raw):
+def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None):
+    """Preview uses a disposable database. Apply uses the caller's project transaction."""
+    from PIL import Image
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         if sum(i.file_size for i in z.infolist())>1024**3 or len(z.namelist())>10000:
             raise ValueError("ZIP too large")
@@ -534,18 +536,45 @@ def bundle(s,c,pid,raw):
         prefix=files[0][:-8]
         rows=s.parse_input(z.read(files[0]).decode("utf-8-sig"))
         choices = bundle_choices(z, prefix, rows, s.MAX_SEED)
-        if c.execute("SELECT 1 FROM cuts WHERE pid=? LIMIT 1",(pid,)).fetchone():
-            raise ValueError("セットは空のプロジェクトに読み込んでください / Import a bundle into an empty project")
-        s.merge(c,pid,rows)
+        def count(table,condition="1"):
+            return c.execute(f"SELECT count(*) FROM {table} WHERE pid=? AND {condition}",(pid,)).fetchone()[0]
+        current={"scenes":count("cuts"), "images":count("takes","status!='deleted'"),
+                 "videos":count("clips","status!='deleted'"), "upscales":count("post_jobs","kind='clip' AND status!='deleted'")}
+        replacing=bool(current["scenes"])
+        token=None
+        if preview or confirmation is not None:
+            revision=c.execute("SELECT revision FROM project_meta WHERE id=1").fetchone()[0]
+            token=hashlib.sha256(f"{pid}:{revision}:".encode()+hashlib.sha256(raw).digest()).hexdigest()
+        if confirmation is not None and confirmation!=token:
+            raise ValueError("確認後に作品またはZIPが変わりました。もう一度ZIPを選択してください / Project or ZIP changed; review it again")
+        if replacing:
+            if not preview and confirmation is None:
+                raise ValueError("現在のシーンの置き換えを先に確認してください / Review replacement first")
+            timeline.require_idle(c,pid)
+            if count("exports","status IN ('queued','running')"):
+                raise ValueError("書き出し完了までお待ちください / Wait for the export to finish")
+            for table in ("takes","clips","exports","timelines","cuts"):
+                c.execute("DELETE FROM "+table+" WHERE pid=?",(pid,))
+            c.execute("DELETE FROM post_jobs WHERE pid=? AND kind='clip'",(pid,))
+        s.merge(c,pid,rows,initialize_canvas=not replacing)
         for f in rows:
             name=f.get("selected_image")
             if not name:
                 continue
-            data=z.read(prefix+name.replace("\\","/"))
-            if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-                raise ValueError("PNG expected: "+name)
+            member=prefix+name.replace("\\","/")
+            if member not in z.NameToInfo:
+                raise ValueError("ZIP内に画像がありません / Missing image: "+name)
+            data=z.read(member)
+            with Image.open(io.BytesIO(data)) as image:
+                if image.format!="PNG":
+                    raise ValueError("PNG expected: "+name)
+                image.load()
             job=s.uid()
-            s.atomic_image(s.DATA/"images"/(job+".png"),data)
+            if not preview:
+                target=s.DATA/"images"/(job+".png")
+                if created is not None:
+                    created.extend((target,target.with_suffix(".part")))
+                s.atomic_image(target,data)
             choice = choices.get(f["cut_id"], {})
             snapshot = {key: value for key, value in choice.items()
                         if key not in ("cut_id", "selected_image", "seed", "edit_seed")}
@@ -560,6 +589,9 @@ def bundle(s,c,pid,raw):
             if diff["structural"]:
                 raise ValueError("同梱SRTとカット表の順序・時刻が不一致 / Bundle timing mismatch")
             timeline.apply(c,pid,cues,"",diff["revision"],diff["mapping"])
+        if preview:
+            return {"current":current,"count":len(rows),"images":sum(bool(r.get("selected_image")) for r in rows),
+                    "srt":prefix+"mv.srt" in z.namelist(),"confirmation":token}
         return {"pid":pid,"count":len(rows)}
 
 

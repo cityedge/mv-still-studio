@@ -1,4 +1,4 @@
-"""Read-only recent-project cards and their covers."""
+"""Startup history, project cards and their covers."""
 import hashlib
 import io
 import json
@@ -14,43 +14,63 @@ def key_for(path):
 
 
 def inspect_recent(recent):
-    marker=Path(recent['path']).resolve();key=key_for(recent['path'])
-    card={**recent,'key':key,'available':False,'cover':''}
+    marker=Path(recent['path']);key=key_for(recent['path'])
     try:
-        info=json.loads(marker.read_text('utf-8'))
-        if info.get('format')!=store.FORMAT or info.get('version')!=store.VERSION:return card
+        info=store.read_marker(marker)
         paths=store.Paths(marker.parent)
         with closing(sqlite3.connect((paths/'studio.sqlite').as_uri()+'?mode=ro',uri=True,timeout=.3)) as c:
             c.row_factory=sqlite3.Row
+            meta=c.execute('SELECT project_id,version FROM project_meta WHERE id=1').fetchone()
+            if not meta or tuple(meta)!=(info['project_id'],store.VERSION):return None
             n=c.execute('SELECT count(*) FROM cuts WHERE archived=0').fetchone()[0]
             row=c.execute('SELECT cues FROM timelines LIMIT 1').fetchone()
             cues=json.loads(row[0]) if row else []
             ends=[v['end'] for v in cues] if cues else [float(json.loads(r[0]).get('end_ms') or 0) for r in c.execute('SELECT fields FROM cuts WHERE archived=0')]
             seconds=max(ends,default=0)/1000
             still=c.execute("SELECT t.image,t.snapshot FROM cuts s JOIN takes t ON t.job=s.chosen WHERE s.archived=0 AND t.status IN ('done','imported') ORDER BY s.ord LIMIT 1").fetchone()
-        cover=''
+    except (OSError,ValueError,KeyError,TypeError,sqlite3.Error):
+        return None
+    cover=''
+    try:
         if still and still[0] and Path(still[0]).name==still[0] and candidate_path(paths,"images",still[0],still[1]).is_file():
             cover='/api/projects/cover?key='+key
-        card.update(name=info['name'],available=True,scenes=n,seconds=seconds,cover=cover)
-    except (OSError,ValueError,KeyError,TypeError,sqlite3.Error):pass
-    return card
+    except (OSError,ValueError,KeyError,TypeError):
+        pass  # A missing external cover does not prevent opening the project.
+    return {**recent,'key':key,'name':info['name'],'available':True,'scenes':n,'seconds':seconds,'cover':cover}
+
+
+def stamp(path):
+    try:
+        stat=path.stat()
+        return stat.st_mtime_ns,stat.st_size
+    except OSError:
+        return None
 
 
 def cards(manager):
-    # Cache by source metadata; polling must not reopen nine databases every second.
-    cache=getattr(manager,'home_cache',{})
-    rows=[]
-    for recent in manager.runtime.get('recent',[])[:9]:
-        p=Path(recent['path']);db=p.parent/'_studio/state.sqlite'
-        def stamp(path):
-            try:s=path.stat();return (s.st_mtime_ns,s.st_size)
-            except OSError:return None
-        signature=(stamp(p),stamp(db),stamp(db.with_name('state.sqlite-wal')),recent)
-        old=cache.get(str(p))
-        if not old or old[0]!=signature:cache[str(p)]=(signature,inspect_recent(recent))
-        rows.append(cache[str(p)][1])
-    manager.home_cache={r['path']:cache[r['path']] for r in rows}
-    return rows
+    with manager.guard:
+        history=manager.runtime.get('recent',[])
+        previous=getattr(manager,'home_cache',{})
+        cache={}
+        kept=[]
+        rows=[]
+        for recent in history:
+            path=recent['path']
+            marker=Path(path)
+            db=marker.parent/'_studio/state.sqlite'
+            signature=(stamp(marker),stamp(db),stamp(db.with_name('state.sqlite-wal')),recent)
+            if signature[0] is None or signature[1] is None:continue
+            old=previous.get(path)
+            card=old[1] if old and old[0]==signature else inspect_recent(recent)
+            if card is None:continue
+            kept.append(recent)
+            rows.append(card)
+            cache[path]=(signature,card)
+        if len(kept)!=len(history):
+            store.atomic_json(manager.runtime_file,{**manager.runtime,'recent':kept})
+            manager.runtime['recent']=kept
+        manager.home_cache=cache
+        return rows[:9]
 
 
 def cover(manager,key):

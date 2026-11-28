@@ -30,13 +30,13 @@ function localFile(p,label,accept,onFile) {
   input.type="file"; input.accept=accept; input.hidden=true;
   input.onchange=()=>perform(async()=>{
     const file=input.files[0];
-    if(file) await onFile(file);
     input.value="";
+    if(file) await onFile(file);
   });
   p.append(input,btn(label,()=>input.click()));
 }
-async function binary(name,file,project=pid) {
-  const q=new URLSearchParams({pid:project,name:file.name});
+async function binary(name,file,project=pid,options={}) {
+  const q=new URLSearchParams({pid:project,name:file.name,...options});
   const r=await fetch("/api/motion/"+name+"?"+q,{method:"POST",headers:{"X-Still-Studio":"1"},body:file});
   const j=await r.json(); if(!r.ok) throw Error(j.error);
   return j;
@@ -89,8 +89,27 @@ function videoSettings(section="all", editingModel=null) {
   const p=openDlg(section==="assets"?tr("原曲・SRT・画像セット","Song, SRT & image bundle"):section==="model"?tr("動画生成設定","Video generation settings"):tr("素材・動画設定","Assets & video settings"));
   if(section!=="model") {
   localFile(p,tr("完成画像セットZIPを開く","Open cut bundle ZIP"),".zip",async f=>{
-    const result=await binary("bundle",f,pid);
-    await switchTo(result.pid); closeDlg();
+    const target=pid;
+    const load=async(options)=>{
+      const result=await binary("bundle",f,target,options);
+      await switchTo(result.pid);closeDlg();
+    };
+    if(!target)return load({});
+    const input=p.querySelector('input[type="file"]');
+    const review=await binary("bundle",f,target,{preview:"1"});
+    if(!input.isConnected||!$("dialog").open||pid!==target)return;
+    if(!review.current.scenes)return load({confirmation:review.confirmation});
+    const reviewPanel=openDlg(tr("完成画像セットでシーンを置き換える","Replace scenes from image bundle"));
+    const old=review.current;
+    reviewPanel.append(el("p","",tr("現在の作品","Current project")+" · "+state.project.name),
+      el("p","",tr("置き換える内容","To replace")+" · "+old.scenes+tr(" シーン、静止画候補 "," scenes, stills ")+old.images+
+        tr("、動画候補 ",", clips ")+old.videos+tr("、超解像候補 ",", upscales ")+old.upscales),
+      el("p","",f.name+" · "+review.count+tr(" シーン、採用画像 "," scenes, adopted stills ")+review.images),
+      el("p","info",review.srt?tr("字幕はZIP内のmv.srtに切り替えます。","The ZIP’s mv.srt will replace the timeline."):
+        tr("ZIPにmv.srtがありません。以前の字幕対応を解除します。","No mv.srt in this ZIP. The previous subtitle mapping will be cleared.")),
+      el("p","info",tr("シーン設定・採用・書き出し履歴も置き換えます。原曲・参照素材・作品全体の設定と、既存のファイルは保持します。",
+        "Scene settings, selections and export history will be reset. The song, references, project settings and existing files are kept.")));
+    actions(reviewPanel,btn(t("cancel"),closeDlg),btn(tr("現在のシーンを置き換えて読み込む","Replace current scenes and import"),()=>load({confirmation:review.confirmation}),"primary"));
   });
   if(!pid) return;
   p.append(el("h3","",tr("原曲とタイムライン","Song and timeline")));

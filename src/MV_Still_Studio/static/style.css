@@ -5,6 +5,9 @@
 .environment-panel{border:1px solid var(--line);border-radius:9px;background:var(--panel);padding:16px;margin-bottom:22px}
 .environment-heading{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.environment-heading>div{flex:1;min-width:220px}.environment-heading h2{font-size:17px}.environment-heading button{font-size:12px}
 .environment-heading a{font-size:12px;color:#a9cddf}
+.environment-heading strong{font-size:13px;overflow-wrap:anywhere}
+dialog:has(.environment-panel){width:min(960px,94vw)}
+dialog .environment-panel{border:0;padding:0;margin:0;background:none}
 .environment-connections{margin-top:8px}.environment-connections summary,.environment-feature summary,.environment-connection-status summary{cursor:pointer}.environment-connections textarea{min-height:64px}
 .environment-server-choice{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin:6px 0}.environment-server-choice details{min-width:0;overflow-wrap:anywhere}.environment-server-choice>span{color:var(--mint)}
 .environment-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.environment-groups h3{font-size:13px;color:var(--accent);margin:12px 0 6px}

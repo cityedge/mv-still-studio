@@ -177,8 +177,8 @@ def parse_input(raw):
     return result
 
 
-def merge(c,pid,rows,*,from_import=True):
-    if from_import:
+def merge(c,pid,rows,*,from_import=True,initialize_canvas=True):
+    if from_import and initialize_canvas:
         motion.import_canvas(c, pid, rows)
     nextord=c.execute("SELECT coalesce(max(ord),0)+1 FROM cuts WHERE pid=?",(pid,)).fetchone()[0]
     active_timeline={x["id"]:x for x in timeline.load(c,pid)[0]}
@@ -288,13 +288,14 @@ def state(c,pid):
             "workflow_sizes":workflow_sizes}
     if project_store.MANAGER:
         manager=project_store.MANAGER;ctx=project_store.current()
+        import project_home
         with manager.guard:
             projects=[{"id":x.id,"name":x.name,"path":str(x.marker),"readonly":x.readonly} for x in manager.opened.values()]
             result["endpoints"] = project_store.endpoint_settings(manager.runtime)
-        import project_home
-        result.update(projects=projects,recent=manager.runtime.get("recent",[]),
+            if not ctx.id:result['home']={'recent':project_home.cards(manager)}
+            result["recent"]=manager.runtime.get("recent",[])
+        result.update(projects=projects,
                       project=ctx.details() if ctx.id else None,missing=ctx.missing(c) if ctx.id else [])
-        if not ctx.id:result['home']={'recent':project_home.cards(manager)}
     return result
 
 

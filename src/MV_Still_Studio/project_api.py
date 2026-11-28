@@ -13,9 +13,9 @@ def post(s, operation, body):
     manager=store.MANAGER
     if operation=="browse":
         kind=body.get("kind","folder")
-        if kind not in ("folder","project","image","video"): raise ValueError("Invalid picker")
+        if kind not in ("folder","project","image","video","media-folder"): raise ValueError("Invalid picker")
         with manager.use(body.get("pid","")) as ctx:
-            initial = [str(ctx.root)] if ctx.id and kind in external_media.FORMATS else []
+            initial = [str(ctx.root)] if ctx.id and (kind in external_media.FORMATS or kind=="media-folder") else []
         result=subprocess.run([sys.executable,"-X","utf8",str(Path(__file__).with_name("project_picker.py")),kind,body.get("language","ja"),*initial],
                               capture_output=True,text=True,encoding="utf-8",creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         if result.returncode: raise ValueError("フォルダー／ファイルのパスを直接入力してください / Enter the path directly")
@@ -46,6 +46,7 @@ def post(s, operation, body):
     with manager.use(pid,operation not in ("reveal",)) as ctx:
         if not ctx.id: raise ValueError("プロジェクトを開いてください / Open a project")
         if operation=="media-inspect": return {"files":external_media.inspect_paths(ctx,body["paths"],body["kind"])}
+        if operation=="media-folder": return {"files":external_media.inspect_folder(ctx,body["folder"],body["kind"])}
         if operation=="media-import": return external_media.register(s,ctx,body)
         if operation=="last-frame":
             import last_frame
