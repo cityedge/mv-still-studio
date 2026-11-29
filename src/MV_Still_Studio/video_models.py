@@ -108,6 +108,8 @@ def scene_config(cfg, row, model=None):
     config = effective(cfg, model or override(row))
     scale = saved_scale(row)
     config["render_scale"] = scale if scale in ltx.render_scales(config) else 1
+    if config["render_scale"] == "max":
+        config["render_pass1_size"] = list(ltx.pass1_dimensions(config))
     return config
 
 
@@ -117,8 +119,8 @@ def save_scene(c, pid, cid, selected, original, *, scale=None, original_scale=No
     if not row: raise ValueError("Unknown active scene")
     if override(row) != original or (scale is not None and saved_scale(row) != original_scale):
         raise ValueError("モデルまたは生成倍率が更新済みです。開き直してください / Scene selection changed. Reopen the dialog.")
-    if scale is not None and (type(scale) not in (int, float) or scale not in ltx.render_scales(cfg)):
-        raise ValueError("生成倍率を確認してください。1.5倍には縦横とも128の倍数が必要です / Invalid scale; 1.5× requires both dimensions to be multiples of 128")
+    if scale is not None and (isinstance(scale, bool) or scale not in ltx.render_scales(cfg)):
+        raise ValueError("この作品サイズで選べる生成倍率を指定してください / Invalid scale for this project resolution")
     ensure_schema(c)
     c.execute("UPDATE cuts SET video_model=?,video_scale=? WHERE pid=? AND id=?",
               (selected, saved_scale(row) if scale is None else scale, pid, cid))

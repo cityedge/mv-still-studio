@@ -6,6 +6,7 @@ import re
 import hashlib
 import time
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -40,13 +41,53 @@ DEFAULTS = {"url": comfy.DEFAULT_URL, "width":768, "height":384, "fps":24, "pre_
             "tail_loss_frames":0, "options":MODEL_DEFAULTS}
 
 
+WIDE = ((576,320), (896,512), (1024,576), (1344,768), (1920,1088))
+CLASSIC = ((512,384), (768,576), (1024,768), (1536,1152))
+PANORAMA = ((768,384), (1024,512), (1536,768), (1920,960))
+RESOLUTION_PRESETS = {
+    "16:9": WIDE, "9:16": tuple((h,w) for w,h in WIDE),
+    "1:1": tuple((n,n) for n in (512,640,704,768,1024,1408)),
+    "4:3": CLASSIC, "3:4": tuple((h,w) for w,h in CLASSIC),
+    "2:1": PANORAMA, "1:2": tuple((h,w) for w,h in PANORAMA),
+}
+PRESET_MAX = {size:group[-1] for group in RESOLUTION_PRESETS.values() for size in group}
+MAX_PIXELS = 1920 * 1088
+
+
+@lru_cache(maxsize=128)
+def max_dimensions(w, h):
+    if (w,h) in PRESET_MAX:
+        return PRESET_MAX[w,h]
+    # Legacy canvases can have any aspect. Stay within 1% and never shrink an axis.
+    candidates = ((a,b) for a in range(w, MAX_PIXELS // h + 1, 64)
+                  for b in range(h, MAX_PIXELS // a + 1, 64)
+                  if 100 * abs(a*h-b*w) <= b*w)
+    return max(candidates, key=lambda p:(p[0]*p[1], -abs(p[0]/p[1]-w/h)), default=(w,h))
+
+
 def render_scales(config):
-    return (1, 1.5, 2) if all(int(config[k]) % 128 == 0 for k in ("width","height")) else (1, 2)
+    w,h = dimensions(config)
+    maximum = max_dimensions(w,h)
+    scales = [1]
+    for scale in (1.5, 2):
+        if scale == 1.5 and any(int(config[k]) % 128 for k in ("width","height")):
+            continue
+        if w*h*scale**2 <= MAX_PIXELS:
+            scales.append(scale)
+    if maximum != (w,h):
+        scales.append("max")
+    return scales
 
 
 def pass1_dimensions(config):
     scale = config.get("render_scale", 1)
-    if scale not in render_scales(config):
+    if scale == "max":
+        size = config.get("render_pass1_size")
+        if size:
+            return tuple(size)
+        return tuple(n // 2 for n in max_dimensions(*dimensions(config)))
+    # Existing checkpoints may predate the generation pixel limit.
+    if scale not in (1, 1.5, 2):
         raise ValueError("この作品サイズでは指定した生成倍率を使えません / Unsupported generation scale for this canvas")
     return tuple(int(n * scale / 2) for n in dimensions(config))
 

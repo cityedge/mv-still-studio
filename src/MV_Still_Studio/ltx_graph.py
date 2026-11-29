@@ -58,8 +58,13 @@ def bind_io(graph, image, work, snap, before):
     video["images"] = [accumulated, 0]
     if snap["config"].get("render_scale", 1) != 1:
         w, h = dimensions(snap["config"])
+        crop = "disabled"
+        if snap["config"]["render_scale"] == "max":
+            latent = graph["218:183"]["inputs"]
+            if latent["width"] * h != latent["height"] * w:
+                crop = "center"
         graph["delivery_resize"] = {"class_type": "ImageScale", "inputs": {
-            "image": video["images"], "width": w, "height": h, "upscale_method": "area", "crop": "disabled"}}
+            "image": video["images"], "width": w, "height": h, "upscale_method": "area", "crop": crop}}
         video["images"] = ["delivery_resize", 0]
     video["audio"] = ["297", 0]
 

@@ -134,26 +134,43 @@ function videoSettings(section="all", editingModel=null) {
   sceneAudioControls(p);
   }
   if(section==="assets"||!pid) return;
-  p.append(el("h3","","LTX 2.3 / 2.5 · I2V"));
+  p.append(el("h3","","LTX 2.3 / 2.5 · I2V / T2V"));
   const defaultModel=field(p,tr("プロジェクトの既定モデル","Project default model"),"","select");
   for(const v of ["2.5","2.3"])defaultModel.append(option(v,"LTX "+v));
   defaultModel.value=c.default_model||"2.3";
   p.append(el("p","info",tr("各シーンでモデルを上書きできます。変更は新しい生成に適用され、過去の動画や採用は保持します。",
     "Each scene can override the model. Changes apply to new generations; existing videos and choices are kept.")));
   const url=endpointField(p,"video",tr("動画用ComfyUI","Video ComfyUI URL"),c.url);
-  const label=el("label","field",tr("本番サイズ","Final resolution")),sel=el("select");
-  const presets=["576x320","896x512","1024x576","768x384","512x384","512x512","640x640","704x704","768x768","320x576","512x896","576x1024"];
-  presets.forEach(x=>sel.append(option(x,x.replace("x"," × "))));
-  sel.append(option("custom",tr("カスタム","Custom")));label.append(sel);p.append(label);
-  const w=field(p,tr("幅","Width"),c.width),h=field(p,tr("高さ","Height"),c.height);
+  const presets={...v.resolutionPresets}, current=[c.width,c.height].join("x");
+  let currentGroup=Object.keys(presets).find(key=>presets[key].some(pair=>pair.join("x")===current));
+  if(!currentGroup){
+    currentGroup="legacy";
+    presets.legacy=[[c.width,c.height]];
+  }
+  const aspect=field(p,tr("動画の画面比","Video aspect ratio"),"","select");
+  const sel=field(p,tr("本番サイズ","Final resolution"),"","select");
+  for(const key of Object.keys(presets)){
+    const [w,h]=key.split(":").map(Number);
+    let label=tr("既存作品のカスタム寸法","Existing custom size");
+    if(key!=="legacy"){
+      const shape=w===h?tr("正方形","Square"):w>h?tr("横長","Landscape"):tr("縦長","Portrait");
+      label=shape+" · "+key;
+    }
+    aspect.append(option(key,label));
+  }
   const effective=el("p","info"); p.append(effective);
   function show() {
-    const ew=Math.floor(Number(w.value)/64)*64,eh=Math.floor(Number(h.value)/64)*64;
+    const [ew,eh]=sel.value.split("x").map(n=>Math.floor(Number(n)/64)*64);
     effective.textContent=tr("通常倍率の1パス ","Pass 1 at 1× ")+ew/2+" × "+eh/2+tr("　／　本番 ","   /   Final ")+ew+" × "+eh;
   }
-  sel.value=presets.includes(c.width+"x"+c.height)?c.width+"x"+c.height:"custom";
-  sel.onchange=()=>{if(sel.value!=="custom") [w.value,h.value]=sel.value.split("x"); show();};
-  w.oninput=h.oninput=()=>{sel.value="custom";show();};show();
+  function showGroup(){
+    const pairs=presets[aspect.value];
+    sel.replaceChildren(...pairs.map(pair=>option(pair.join("x"),pair.join(" × "))));
+    const defaults={"16:9":"896x512","9:16":"512x896","1:1":"640x640"};
+    sel.value=aspect.value===currentGroup?current:(defaults[aspect.value]||pairs[0].join("x"));
+    show();
+  }
+  aspect.value=currentGroup;aspect.onchange=showGroup;sel.onchange=show;showGroup();
   const fps=field(p,"FPS",c.fps),pre=field(p,tr("前の余裕（フレーム）","Pre-roll frames"),String(c.pre_frames)),
     tail=field(p,tr("後の余裕（フレーム）","Tail frames"),String(c.tail_loss_frames));
   p.append(el("p","info",tr("各シーンのLTXボタンで生成倍率を選べます。仕上げた動画は作品サイズで保存します。",
@@ -169,7 +186,8 @@ function videoSettings(section="all", editingModel=null) {
   };
   editing.onchange=showWorkflow;showWorkflow();
   actions(p,btn(t("save"),async()=>{
-    await V("settings",{url:url.value,width:w.value,height:h.value,fps:fps.value,pre_frames:pre.value,
+    const [width,height]=sel.value.split("x").map(Number);
+    await V("settings",{url:url.value,...(sel.value===current?{}:{width,height}),fps:fps.value,pre_frames:pre.value,
        tail_loss_frames:tail.value,default_model:defaultModel.value});
     closeDlg(); await refresh(true);
   },"primary"));
@@ -340,14 +358,14 @@ async function queueVideos(mode,entries,review=false,openSeeds=false,initial={})
     const route=item.route==="draft"?tr("この1パスの続き → 第2パスのみ","Continue this pass 1 → pass 2 only")
       :item.route==="rough"?tr("ラフから → ","From rough → ")+(mode==="final"?tr("1パス＋第2パス","pass 1 + pass 2"):modeName(mode))
       :tr("新規生成","Generate from scratch");
-    list.append(el("p","",item.id+" · LTX "+(item.model||"2.3")+" · "+(item.t2v?"T2V":"I2V")+(mode==="rough"?"":" · "+item.scale+"×")+" · "+route));
+    list.append(el("p","",item.id+" · LTX "+(item.model||"2.3")+" · "+(item.t2v?"T2V":"I2V")+(mode==="rough"?"":" · "+scaleLabel(item.scale))+" · "+route));
     readers.set(item.id,reviewSeeds(list,item,mode,openSeeds,initial[item.id]||{}));
     if(item.reference?.enabled)list.append(el("p","info",msrReferenceText(item.reference)));
     if(item.reference_changed)list.append(el("p","warn",tr("現在の人物参照と1パス生成時の条件が異なります。この候補の仕上げには元の参照画像・第1パスの結果を使います。",
       "This scene’s character reference differs from the saved pass 1. Finishing this candidate keeps its original reference and first-pass result.")));
     if(item.model_changed||item.input_changed||item.reference_changed||item.scale_changed){
-      if(item.scale_changed)list.append(el("p","warn",tr("元の1パスの倍率で仕上げます。現在の倍率を使うには1パスから生成してください。",
-        "Finishing uses the saved pass-1 scale. Start a new pass 1 to use the current scene scale.")));
+      if(item.scale_changed)list.append(el("p","warn",tr("保存済み1パスの倍率と作品サイズで仕上げます。現在の設定を使うには1パスから生成してください。",
+        "Finishing uses the saved scale and project resolution. Start a new pass 1 to use the current settings.")));
       if(item.model_changed)list.append(el("p","warn",tr("シーンの指定はLTX ","Scene requests LTX ")+item.requested_model+tr("ですが、元の候補を続けるためLTX ","; continuing this candidate uses LTX ")+item.model+tr("を使用します。",".")));
       if(item.input_changed)list.append(el("p","warn",tr("元の候補の入力方式を引き継ぎます。現在のシーン指定は","Continuing uses the original input mode. The scene now uses ")+(item.t2v?"I2V":"T2V")));
       list.append(btn(item.id+tr("を現在の設定で最初から生成"," · Start fresh with current settings"),()=>{
@@ -476,10 +494,11 @@ function sceneControls(s,video,utilities,tools) {
       btn(tr("1パス生成","Pass 1"),()=>queueVideos("draft",[{id:s.id}],true)),
       btn(tr("完成まで生成","Generate final"),()=>queueVideos("final",[{id:s.id}],true)),upscale);
     const version=s.video_model?.effective||state.video.cfg.default_model||"2.3",scale=s.video_scale||1;
-    const model=sceneSetting("LTX "+version+(scale>1?" · "+scale+"×":""),()=>sceneModelDialog(s),
-      s.video_model?.override||s.saved_video_scale>1||scale>1,
-      (s.video_model?.override?tr("シーン指定","Scene override"):tr("作品の既定","Project default"))+" · LTX "+version+" · "+scale+"×"+
-      (s.saved_video_scale>scale?tr("（この作品サイズでは保存済みの倍率を使用できません）"," (saved scale unavailable at this project size)"):""));
+    const unavailable=(s.saved_video_scale??1)!==scale;
+    const model=sceneSetting("LTX "+version+(scale!==1?" · "+scaleLabel(scale):""),()=>sceneModelDialog(s),
+      s.video_model?.override||unavailable||scale!==1,
+      (s.video_model?.override?tr("シーン指定","Scene override"):tr("作品の既定","Project default"))+" · LTX "+version+" · "+scaleLabel(scale)+
+      (unavailable?tr("（この作品サイズでは保存済みの倍率を使用できません）"," (saved scale unavailable at this project size)"):""));
     const ref=s.video_reference;
     const missingRef=ref?.enabled && !state.refs.includes(ref.name);
     const reference=sceneSetting(missingRef?tr("人物参照・画像未登録","Character ref · missing image"):tr("人物参照","Character ref"),()=>sceneReferenceDialog(s),ref?.enabled,
@@ -500,6 +519,7 @@ function sceneControls(s,video,utilities,tools) {
   settings.append(color);
   tools.append(generateRow,settings);
 }
+function scaleLabel(scale) {return scale==="max"?"MAX":(scale??1)+"×";}
 function sceneModelDialog(s) {
   const owner=pid,original=s.video_model?.override||"",cfg=state.video.cfg;
   const p=openDlg(s.id+" · "+tr("動画生成設定","Video generation settings"));
@@ -508,13 +528,21 @@ function sceneModelDialog(s) {
   for(const v of ["2.5","2.3"])model.append(option(v,"LTX "+v));
   model.value=original;
   const sizes=state.video.pass1Sizes, scale=field(p,tr("生成倍率","Generation scale"),"","select");
-  for(const n of [1,1.5,2]){
-    const choice=option(String(n),n===1?tr("通常（1×）","Standard (1×)"):n+"×");
-    choice.disabled=!sizes[n];
-    if(choice.disabled&&n===s.saved_video_scale)choice.textContent+=tr("（現在は通常）"," (currently standard)");
-    scale.append(choice);
+  const maxAlias=[1.5,2].find(n=>sizes[n]&&sizes.max&&sizes[n].join()===sizes.max.join());
+  for(const n of [1,1.5,2,"max"]){
+    if(!sizes[n]||(n==="max"&&maxAlias))continue;
+    let label=n===1?tr("通常（1×）","Standard (1×)"):scaleLabel(n);
+    if(n===maxAlias)label+=" (MAX)";
+    const value=n===maxAlias&&s.video_scale==="max"?"max":String(n);
+    scale.append(option(value,label+" · "+sizes[n].map(v=>v*2).join(" × ")));
   }
-  scale.value=String(s.saved_video_scale);
+  const unavailable=s.saved_video_scale!==s.video_scale;
+  if(unavailable){
+    // Keep the stored preference on a model-only save. Standard remains selectable explicitly.
+    const current=option("",tr("現在は通常","Currently standard")+" · "+sizes[1].map(n=>n*2).join(" × "));
+    current.hidden=true;current.disabled=true;scale.prepend(current);
+  }
+  scale.value=unavailable?"":String(s.video_scale);
   const dims=el("p","info");p.append(dims);
   const showSizes=()=>{
     const first=sizes[scale.value]||sizes[1], second=first.map(n=>n*2), delivery=sizes[1].map(n=>n*2);
@@ -522,17 +550,16 @@ function sceneModelDialog(s) {
       +tr(" → 保存 "," → Save ")+delivery.join("×");
   };
   scale.onchange=showSizes;showSizes();
-  if(!sizes[1.5])p.append(el("p","info",tr("1.5倍は作品に設定した幅・高さがともに128の倍数のときに選べます。",
-    "1.5× requires both project dimensions to be multiples of 128.")));
-  if(s.saved_video_scale!==s.video_scale)p.append(el("p","info",tr("保存した1.5倍は、この作品サイズでは通常倍率として扱います。通常または2倍を選ぶと設定を上書きできます。",
-    "The saved 1.5× setting uses standard scale at this project resolution. Select Standard or 2× to replace it.")));
+  if(unavailable)p.append(el("p","info",scaleLabel(s.saved_video_scale)+tr(" はこの作品サイズでは使えないため、現在は通常倍率です。「通常」を選んで保存すると以前の倍率指定を解除できます。",
+    " · The saved scale is unavailable at this resolution. Select Standard and save to clear the previous setting.")));
   p.append(el("p","info",tr("倍率は新しい1パスから適用します。保存済み1パスの仕上げでは、生成時の倍率を引き継ぎます。",
     "The scale applies from a new pass 1. Finishing a saved pass 1 uses its recorded scale.")));
   p.append(el("p","info",tr("採用したラフや1パスの続きを作るときは、その候補のモデルを使います。シーンの指定モデルが変わっている場合は生成前に選択できます。",
     "Continuing an adopted rough or pass 1 uses its original model. If the scene now uses a different model, you can choose which to use before generation.")));
   const save=btn(t("save"),async()=>{
     if(pid!==owner)throw Error(tr("プロジェクトが変わりました","Project changed"));
-    const changes=sizes[scale.value]?{scale:Number(scale.value),original_scale:s.saved_video_scale}:{};
+    const selected=scale.value==="max"?"max":Number(scale.value);
+    const changes=scale.value!==""&&selected!==s.saved_video_scale?{scale:selected,original_scale:s.saved_video_scale}:{};
     await V("scene-model",{cut:s.id,model:model.value,original,...changes});closeDlg();await refresh(true);
   },"primary");save.disabled=!!state.project?.readonly;
   actions(p,btn(t("cancel"),closeDlg),save);
@@ -734,7 +761,7 @@ function clipDialog(s,x) {
     actions(p,find);p.append(message);
   }
   const seeds=el("div","clip-seeds");p.append(seeds);
-  if(x.mode!=="rough")p.append(el("p","info",tr("生成時の倍率 ","Generation scale ")+x.scale+"×"));
+  if(x.mode!=="rough"&&!x.external)p.append(el("p","info",tr("生成時の倍率 ","Generation scale ")+scaleLabel(x.scale)));
   if(x.padding)p.append(el('p','info',tr('生成時の追加フレーム：','Extra frames used: ')+paddingText(x.padding,x.fps)));
   if(x.reference?.enabled)p.append(el('p','info',msrReferenceText(x.reference)));
   actions(p,btn(diagnosticName(),()=>diagnosticsDialog(x.job)),candidateDeleteButton("video",x));
@@ -789,7 +816,7 @@ function videoStrip(s,strip) {
     box.append(el("small","",x.external?tr("取り込み","Imported")+" · "+x.external.path.split("/").pop():"LTX "+(x.model||"2.3")+(x.t2v?" · T2V":" · I2V")+(x.reference?.enabled?" · MSR":"")+" · "+mode+" · …"+String(x.seed).slice(-5)));
     const stats=[];
     if(x.size) stats.push(x.size.join("×"));
-    if(x.scale>1) stats.push(x.scale+"×");
+    if(x.scale&&x.scale!==1) stats.push(scaleLabel(x.scale));
     if(x.steps) stats.push(x.steps+tr("ステップ"," steps"));
     if(x.elapsed_ms!=null) stats.push(tr("生成 ","Render ")+(x.elapsed_ms/1000).toFixed(1)+tr("秒"," s"));
     if(stats.length) box.append(el("small","",stats.join(" · ")));

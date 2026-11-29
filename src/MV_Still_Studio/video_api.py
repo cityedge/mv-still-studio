@@ -274,6 +274,8 @@ def post(s,h,path,query,raw):
                 common['url'] = project_store.requested_endpoint(body['url'])
             updated = {**cfg,**ltx.settings({**cfg,**common})}
             if (updated["width"], updated["height"]) != (cfg["width"], cfg["height"]):
+                if (updated["width"], updated["height"]) not in ltx.PRESET_MAX:
+                    raise ValueError("動画生成の解像度をプリセットから選んでください / Choose a video generation resolution preset")
                 updated["video_size_manual"] = True
             selected=body.get('default_model',cfg['default_model'])
             if 'options' in body:

@@ -87,7 +87,7 @@ def import_canvas(c, pid, rows):
         still, (width, height) = video_models.CANVAS_PRESETS[ratio]
         if not cfg.get("still_size_manual"):
             cfg["still_size"] = list(still)
-        if not cfg.get("video_size_manual"):
+        if not cfg.get("video_size_manual") and (cfg["width"],cfg["height"]) in ltx.PRESET_MAX:
             cfg.update(width=width, height=height)
         postprocess.initialize_output_size(c, pid, ratio)
     cfg["cut_aspect_ratio"] = ratio
@@ -255,7 +255,11 @@ def generation_plan(c,pid,body,root):
                     reference,video_reference.settings(row),cfg["models"]["2.5"]["options"])
             saved_seed=ltx.saved_pass2_seed(root/"jobs"/parent/"full.json")
             snap["pass2_seed"]=saved_seed if saved_seed is not None else ltx.project_pass2_seed(snap["config"]["options"])
-            entries.append({"id":cid,"route":"draft","source":parent,"snap":snap,"current_reference":video_reference.effective(current_reference,scene_cfg),"current_padding":video_padding.values(scene_cfg),"current_scale":scene_cfg["render_scale"],"requested_model":requested_model,"current_t2v":text_input(row)})
+            saved_cfg=snap["config"]
+            scale_changed=(saved_cfg.get("render_scale",1)!=scene_cfg["render_scale"]
+                           or ltx.dimensions(saved_cfg)!=ltx.dimensions(scene_cfg)
+                           or ltx.pass1_dimensions(saved_cfg)!=ltx.pass1_dimensions(scene_cfg))
+            entries.append({"id":cid,"route":"draft","source":parent,"snap":snap,"current_reference":video_reference.effective(current_reference,scene_cfg),"current_padding":video_padding.values(scene_cfg),"scale_changed":scale_changed,"requested_model":requested_model,"current_t2v":text_input(row)})
             continue
         rough_id=(entry.get("rough") or (None if explicit else row["rough_pick"])) if mode in ("draft","final") else None
         still=entry.get("still") or row["chosen"];seed=None
@@ -287,6 +291,7 @@ def generation_plan(c,pid,body,root):
         if rough_id:snap["source_rough"]=rough_id
         if mode=="rough":
             scene_cfg["render_scale"]=1
+            scene_cfg.pop("render_pass1_size",None)
             snap["render_size"]=list(ltx.rough_dimensions(scene_cfg))
         entries.append({"id":cid,"route":"rough" if rough_id else "new","source":rough_id or "","snap":snap,"requested_model":requested_model,"current_t2v":text_input(row)})
         if mode=="final":
@@ -317,7 +322,7 @@ def generation_summary(plan):
                         "model":video_models.config_version(x['snap']['config']),"requested_model":x['requested_model'],
                         "model_changed":video_models.config_version(x['snap']['config'])!=x['requested_model'],
                         "scale":x["snap"]["config"].get("render_scale",1),
-                        "scale_changed":x["route"]=="draft" and x["current_scale"]!=x["snap"]["config"].get("render_scale",1),
+                        "scale_changed":x.get("scale_changed",False),
                         "t2v":bool(x['snap'].get('t2v')),
                         "input_changed":x['route'] in ('rough','draft') and bool(x['snap'].get('t2v'))!=x['current_t2v'],
                         "reference":video_reference.clip_reference(x['snap'],plan['mode']),
@@ -395,7 +400,7 @@ def decorate(c,pid,cuts,root):
         scene["frame_window"]=windows.get(scene["id"])
         scene["preview_source"]=preview_selection.source(scene)
     pass1_sizes={scale:ltx.pass1_dimensions({**cfg,"render_scale":scale}) for scale in ltx.render_scales(cfg)}
-    return {"cfg":cfg,"pass1Sizes":pass1_sizes,"roughSize":ltx.rough_dimensions(cfg),"audio":name,"audioKey":audio,"revision":rev,"srtPath":path,"undo":undo,"exports":exports,"final_output":final_output,"gpu":gpu.status(c),
+    return {"cfg":cfg,"resolutionPresets":ltx.RESOLUTION_PRESETS,"pass1Sizes":pass1_sizes,"roughSize":ltx.rough_dimensions(cfg),"audio":name,"audioKey":audio,"revision":rev,"srtPath":path,"undo":undo,"exports":exports,"final_output":final_output,"gpu":gpu.status(c),
             "postprocess":post}
 
 
