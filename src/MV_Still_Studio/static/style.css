@@ -192,6 +192,20 @@ dialog:has(.diagnostic-table){width:min(1100px,94vw)}.diagnostic-controls{displa
   background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 4px; pointer-events: none;
 }
 .scene-button-line button:focus-visible { outline-offset: -2px; }
+.seed-split { display: inline-flex; vertical-align: middle; }
+.cardmeta .seed-split { margin: 1px 3px 3px 0; }
+.seed-split > button:first-child { margin: 0; border-radius: 4px 0 0 4px; }
+.seed-split > button:last-child { margin: 0; border-radius: 0 4px 4px 0; border-left: 0; padding-inline: 4px; }
+.review-seeds, .clip-seed { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.review-seeds { margin: 2px 0 6px; color: var(--soft); }
+.scene-plan + .scene-plan { border-top: 1px solid var(--line); padding-top: 4px; }
+.review-seeds button, .clip-seed button { padding: 2px 6px; font-size: 12px; }
+.seed-fields { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(min(100%,175px),1fr)); }
+.seed-fields[hidden] { display: none; }
+.seed-fields .field { margin: 0 0 6px; }
+.seed-fields input { width: 100%; min-width: 0; }
+.clip-seed { margin: 5px 0; }
+.clip-seed code { user-select: all; }
 @media (min-width: 651px) {
   .scene-button-line button { font-size: 11px; line-height: 16px; }
   .row:lang(en) { --scene: min(435px, 50vw); }

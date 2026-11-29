@@ -5,6 +5,7 @@ import math
 import re
 import hashlib
 import time
+import uuid
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -28,7 +29,7 @@ MODEL_DEFAULTS = {"ltx_version":"2.3", "use_gguf_model":True,
     "clip_name1":"gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition.safetensors",
     "clip_name2":"ltx-2.3_text_projection_bf16.safetensors", "vae_name":"LTX23_video_vae_bf16.safetensors",
     "audio_vae_name":"LTX23_audio_vae_bf16.safetensors", "upscale_model_name":"ltx-2.3-spatial-upscaler-x2-1.1.safetensors"}
-MODEL_DEFAULTS_25 = {"ltx_version":"2.5", "use_gguf_model":False,
+MODEL_DEFAULTS_25 = {"ltx_version":"2.5", "use_gguf_model":False, **ltx_msr.GUIDE_STRENGTHS,
     "diffusion_model_name":"ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
     "clip_name1":"gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
     "vae_name":"ltx-2.5-video-vae-conv-bf16.safetensors",
@@ -214,7 +215,17 @@ def check_graph(server, graph, info=None):
         raise ValueError("ComfyUIの不足ノード・モデル / Missing nodes or models:\n" + "\n".join(sorted(missing)))
 
 
-def stage(full, mode, key, job, *, pass2_strength=None):
+def project_pass2_seed(options):
+    return options.get("workflow_values", {}).get("node:219:189.noise_seed",
+                                                ltx_graph.TEMPLATE["219:189"]["inputs"]["noise_seed"])
+
+
+def saved_pass2_seed(path):
+    graph = json.loads(path.read_text(encoding="utf-8"))
+    return graph.get("219:189", {}).get("inputs", {}).get("noise_seed")
+
+
+def stage(full, mode, key, job, *, pass2_strength=None, pass2_seed=None):
     graph = copy.deepcopy(full)
     expected = {FIRST:"SamplerCustomAdvanced", SECOND:"SamplerCustomAdvanced", SPLIT:"LTXVSeparateAVLatent",
                 "273":"VHS_VideoCombine","936":"VAEDecode","530":"ImageFromBatch"}
@@ -234,6 +245,8 @@ def stage(full, mode, key, job, *, pass2_strength=None):
             graph[SAVE] = {"class_type":"MVStudioNextSaveAV","inputs":{"key":key,"video":clean_video,"audio":[SPLIT,1]}}
             outputs.append(SAVE)
     else:
+        if pass2_seed is not None:
+            graph["219:189"]["inputs"]["noise_seed"] = pass2_seed
         if msr:
             ltx_msr.resume_clean_video(graph, LOAD)
             if pass2_strength is not None:
@@ -286,6 +299,8 @@ def execute(root, job, mode, parent, snap, progress, server=None):
             if options["use_gguf_model"] and str(options["ltx_version"]) == "2.3":
                 options["unet_name"] = snap.get("gguf_model") or resolve_gguf(server, cfg["options"])
             size = snap["render_size"] if mode == "rough" else pass1_dimensions(cfg)
+            if reference.get("enabled"):
+                snap = {**snap, "video_reference": video_reference.clip_reference(snap, mode)}
             full = ltx_graph.build(snap, options, image, work, size, before, frames)
             if mode == "draft":
                 graph_path.write_text(json.dumps(full, ensure_ascii=False), encoding="utf-8")
@@ -297,7 +312,8 @@ def execute(root, job, mode, parent, snap, progress, server=None):
         full["msr:reference"]["inputs"]["image"] = comfy.upload(server, source, source.stem)
     cache_path=root/"latents"/((parent or job)+".safetensors")
     cache_path.parent.mkdir(parents=True,exist_ok=True)
-    graph = stage(full,mode,str(cache_path.resolve()),job,pass2_strength=reference.get("msr_guide2_strength"))
+    graph = stage(full,mode,str(cache_path.resolve()),job,pass2_strength=reference.get("msr_guide2_strength"),
+                  pass2_seed=snap.get("pass2_seed"))
     if "msr:loader" in graph:
         ltx_msr.require(comfy.api(server,"/object_info"), {"msr_lora_name":graph["msr:loader"]["inputs"]["lora_name"]})
     rough_steps = rough_schedule(graph) if mode=="rough" else None
@@ -305,7 +321,13 @@ def execute(root, job, mode, parent, snap, progress, server=None):
     submitted = root/"jobs"/job
     submitted.mkdir(parents=True, exist_ok=True)
     (submitted/"prompt.api.json").write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
-    ticket = comfy.api(server,"/prompt",{"prompt":graph,"client_id":job})["prompt_id"]
+    # A lost HTTP reply can still mean that ComfyUI accepted the prompt.
+    requested_id = str(uuid.uuid4())
+    receipt = submitted/"submission.json"
+    project_store.atomic_json(receipt, {"server":server, "prompt_id":requested_id})
+    ticket = comfy.api(server,"/prompt",{"prompt":graph,"client_id":job,"prompt_id":requested_id})["prompt_id"]
+    if ticket != requested_id:  # Older ComfyUI versions allocate their own IDs.
+        project_store.atomic_json(receipt, {"server":server, "prompt_id":ticket})
     progress(ticket)
     deadline = time.monotonic()+12*3600
     missing = 0
@@ -319,6 +341,22 @@ def execute(root, job, mode, parent, snap, progress, server=None):
         time.sleep(2)
     else:
         raise RuntimeError("ComfyUI timeout: "+ticket)
+    output = history_video(rec,ticket)
+    cache = ""
+    if mode=="draft":
+        cache = next(iter(rec.get("outputs",{}).get(SAVE,{}).get("mv_cache",[])),"")
+        if not cache or not Path(cache).is_file():
+            raise ValueError("潜在データを確認できません / Checkpoint unavailable on this PC")
+        if Path(cache).resolve()!=cache_path.resolve():
+            raise ValueError("潜在データの保存先がプロジェクトと一致しません / Unexpected checkpoint location")
+    temp = root/"videos"/(job+".part")
+    diagnostics.record("event","video_download_start",prompt_id=ticket)
+    temp.write_bytes(download_video(server,output))
+    diagnostics.record("event","video_download_end",prompt_id=ticket)
+    return temp, cache, rough_steps
+
+
+def history_video(rec, ticket):
     status = rec.get("status",{})
     if status.get("status_str")=="error":
         for kind, detail in status.get("messages",[]):
@@ -327,20 +365,12 @@ def execute(root, job, mode, parent, snap, progress, server=None):
                                    +str(detail.get('exception_message','Generation failed'))[:2800])
         raise RuntimeError(str(status.get("messages",[]))[-3000:])
     out = rec.get("outputs",{})
-    cache = ""
-    if mode=="draft":
-        cache = next(iter(out.get(SAVE,{}).get("mv_cache",[])),"")
-        if not cache or not Path(cache).is_file():
-            raise ValueError("潜在データを確認できません / Checkpoint unavailable on this PC")
-        if Path(cache).resolve()!=cache_path.resolve():
-            raise ValueError("潜在データの保存先がプロジェクトと一致しません / Unexpected checkpoint location")
     files = [item for values in out.get("273",{}).values() if isinstance(values,list) for item in values
              if isinstance(item,dict) and str(item.get("filename","")).lower().endswith(".mp4")]
     if not files:
         raise RuntimeError("No MP4 in ComfyUI history: "+ticket)
-    query = urlencode({k:files[-1][k] for k in ("filename","subfolder","type") if k in files[-1]})
-    temp = root/"videos"/(job+".part")
-    diagnostics.record("event","video_download_start",prompt_id=ticket)
-    temp.write_bytes(comfy.request(server,"/view?"+query))
-    diagnostics.record("event","video_download_end",prompt_id=ticket)
-    return temp, cache, rough_steps
+    return files[-1]
+
+
+def download_video(server, item):
+    return comfy.request(server,"/view?"+urlencode({k:item[k] for k in ("filename","subfolder","type") if k in item}))

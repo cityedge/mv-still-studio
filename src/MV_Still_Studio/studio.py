@@ -24,8 +24,10 @@ from pathlib import Path
 import comfy
 import mimetypes
 import external_media
+import media
 import time
 import motion
+import video_reference
 import ltx
 import timeline
 import video_api
@@ -163,6 +165,8 @@ def parse_input(raw):
             raise ValueError("cut_id 不明または重複 / Invalid or duplicate cut_id: "+key)
         seen.add(key)
         row["cut_id"]=key
+        if "video_msr_reference" in item:
+            video_reference.validate_filename(item["video_msr_reference"], key)
         if "image_method" in row:
             row["image_method"]=LEGACY.get(row["image_method"],row["image_method"])
         if "番号" in item:
@@ -177,7 +181,8 @@ def parse_input(raw):
     return result
 
 
-def merge(c,pid,rows,*,from_import=True,initialize_canvas=True):
+def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False):
+    default_model = None
     if from_import and initialize_canvas:
         motion.import_canvas(c, pid, rows)
     nextord=c.execute("SELECT coalesce(max(ord),0)+1 FROM cuts WHERE pid=?",(pid,)).fetchone()[0]
@@ -191,7 +196,8 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True):
                             ("video_direction_ja", "video_prompt", "video_profile", "video_controls"))
         if active_timeline and not old:
             raise ValueError(cid+"：まずSRTにシーンを追加 / Add the scene via SRT first")
-        f.update({k:v for k,v in row.items() if k not in ("aspect_ratio","video_input_mode")})
+        f.pop("video_msr_reference",None)
+        f.update({k:v for k,v in row.items() if k not in ("aspect_ratio","video_input_mode","video_msr_reference")})
         if video_changed and "video_source_image" not in row:
             f["video_source_image"] = ""
         if cid in active_timeline:
@@ -215,6 +221,27 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True):
                   ON CONFLICT(pid,id) DO UPDATE SET ord=excluded.ord,fields=excluded.fields,
                   bindings=excluded.bindings,prompt_defaults=excluded.prompt_defaults""",
                   (pid,cid,order,dump(f),bindings,dump(defaults),int(initial_t2v)))
+        if from_import and "video_msr_reference" in row:
+            name = row["video_msr_reference"]
+            video_reference.validate_filename(name, cid)
+            reference = video_reference.settings(old) if old else dict(video_reference.OFF)
+            if not name and not reference["enabled"]:
+                continue
+            model = old["video_model"] if old else ""
+            if name:
+                if default_model is None:
+                    default_model = motion.project(c,pid)[0]["default_model"]
+                if (model or default_model) != "2.5":
+                    model = "2.5"
+                if not preview and not c.execute("SELECT 1 FROM refs WHERE pid=? AND name=?", (pid,name)).fetchone():
+                    folder = DATA / "refs"
+                    source = (folder / name).resolve()
+                    if source.parent == folder.resolve() and source.is_file():
+                        asset(c, pid, name, source.read_bytes())
+                reference["name"] = name
+            reference["enabled"] = bool(name)
+            c.execute("UPDATE cuts SET video_reference=?,video_model=? WHERE pid=? AND id=?",
+                      (dump(reference),model,pid,cid))
 
 
 def asset(c,pid,name,data):
@@ -513,6 +540,8 @@ def export_project(c,pid):
     rows=[]; files=[]; log=[]
     for cut in c.execute("SELECT * FROM cuts WHERE pid=? AND archived=0 ORDER BY ord,id",(pid,)):
         f=json.loads(cut["fields"]); prev=f.get("selected_image",""); f["selected_image"]=""
+        reference = video_reference.settings(cut)
+        f["video_msr_reference"] = reference["name"] if reference["enabled"] else ""
         if motion.text_input(cut):
             f["video_input_mode"]="t2v"
         if "lyric" in f:
@@ -580,7 +609,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type",ctype)
         self.send_header("Content-Length",str(len(data)))
         self.send_header("X-Content-Type-Options","nosniff")
-        self.send_header("Cache-Control","private, max-age=86400" if self.path.startswith(("/img/","/thumb/")) else "no-store")
+        self.send_header("Cache-Control","private, max-age=86400" if status==200 and self.path.startswith(("/img/","/thumb/")) else "no-store")
         for k,v in extra:self.send_header(k,v)
         self.end_headers();self.wfile.write(data)
 
@@ -677,6 +706,12 @@ class Handler(BaseHTTPRequestHandler):
                     target=self.media_path("videos",Path(path).name)
                     return video_api.file_response(self,target,"download" in q,target.name,content_type="video/webm" if target.suffix.lower()==".webm" else "video/mp4")
                 return video_api.file_response(self,target,"download" in q,name)
+            clip_thumb=re.fullmatch(r"/thumb/(videos|upscaled)/([a-f0-9]{32})\.jpg",path)
+            if clip_thumb:
+                folder,job=clip_thumb.groups()
+                filename=job+".mp4"
+                original=self.media_path(folder,filename) if folder=="videos" else DATA/folder/filename
+                return self.send_bytes(media.first_frame_thumbnail(original),"image/jpeg")
             if re.fullmatch(r"/thumb/[a-f0-9]{32}\.png",path):
                 filename=path.split("/")[-1]
                 original=self.media_path("images",filename)

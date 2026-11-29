@@ -4,9 +4,9 @@ GUIDE = "ComfyUILTX25MSRMultiReferenceGuide"
 LORA = "LTX-2.5-Licon-MSR-V2.safetensors"
 REPO = "https://github.com/liconstudio/ComfyUI-LTX2.5-MSR"
 MODELS = "https://huggingface.co/LiconStudio/LTX-2.5-Multiple-Subject-Reference"
-GUIDE_STRENGTHS = ("msr_guide1_strength", "msr_guide2_strength")
+GUIDE_STRENGTHS = {"msr_guide1_strength": 0.4, "msr_guide2_strength": 0.6}
 DEFAULTS = {"msr_lora_name": LORA, "msr_lora_strength": 1.0,
-            "msr_guide1_strength": 1.0, "msr_guide2_strength": 1.0}
+            **GUIDE_STRENGTHS}
 FIELDS = {"msr_lora_name": ["msr:loader", "lora_name"],
           "msr_lora_strength": ["msr:loader", "strength_model"],
           "msr_guide1_strength": ["msr:guide1", "strength"],

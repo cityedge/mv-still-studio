@@ -5,9 +5,11 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import wave
 import zipfile
 from fractions import Fraction
+from functools import lru_cache
 from pathlib import Path
 import scene_color
 
@@ -21,6 +23,28 @@ def run(tool,args):
     if p.returncode:
         raise ValueError(tool+" · "+p.stderr.decode("utf-8","replace")[-1500:])
     return p.stdout
+
+
+_thumbnail_slots = threading.BoundedSemaphore(2)
+
+
+def first_frame_thumbnail(path):
+    stat = path.stat()
+    with _thumbnail_slots:
+        return _decode_thumbnail(path, stat.st_mtime_ns, stat.st_size)
+
+
+@lru_cache(maxsize=128)
+def _decode_thumbnail(path, mtime_ns, size):
+    # The file stamp invalidates cached JPEGs when an imported original changes.
+    # A candidate file already starts at the first displayed frame (padding is trimmed).
+    scale = "scale=w='max(1,min(400,240*dar))':h='max(1,min(240,400/dar))',setsar=1"
+    jpeg = run("ffmpeg", ["-threads", "1", "-i", path, "-map", "0:v:0", "-frames:v", "1",
+                         "-vf", scale, "-threads", "1", "-c:v", "mjpeg", "-q:v", "4",
+                         "-f", "image2pipe", "pipe:1"])
+    if not jpeg:
+        raise ValueError("先頭フレームを取得できません / No first frame was decoded")
+    return jpeg
 
 
 def normalize(src,dst):

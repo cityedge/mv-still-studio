@@ -156,7 +156,7 @@ def validate_request(c, pid, body):
         if not row:
             raise ValueError("Unknown active cut: " + cid)
         if mode == "final":
-            explicit = entry.get("restart") or any(k in entry for k in ("still", "seed", "rough"))
+            explicit = entry.get("restart") or any(k in entry for k in ("still", "rough"))
             parent = entry.get("draft") or (None if explicit else row["draft_pick"])
             draft = c.execute("SELECT snap FROM clips WHERE pid=? AND cut=? AND job=? AND mode='draft'",
                               (pid, cid, parent)).fetchone()
@@ -206,6 +206,18 @@ def text_input(row):
     return "t2v" in row.keys() and bool(row["t2v"])
 
 
+def plan_token(plan):
+    return hashlib.sha256(json.dumps(plan,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+
+def requested_seed(value):
+    if isinstance(value,str) and value.isascii() and value.isdecimal() and len(value)<=16:
+        value=int(value)
+    if type(value) is not int or not 0<=value<2**53:
+        raise ValueError("Seedは0〜9007199254740991の整数を指定してください / Seed must be an integer from 0 to 9007199254740991")
+    return value
+
+
 def generation_plan(c,pid,body,root):
     """Resolve every scene before queueing; random seeds are assigned only on commit."""
     validate_request(c,pid,body)
@@ -226,7 +238,7 @@ def generation_plan(c,pid,body,root):
         a,b=interval(f,scene_cfg)
         if a>=b or b>total:
             raise ValueError(cid+"：音源の範囲・尺を確認 / Cue outside audio or shorter than one frame")
-        explicit=entry.get("restart") or any(k in entry for k in ("still","seed","rough"))
+        explicit=entry.get("restart") or any(k in entry for k in ("still","rough"))
         parent=(entry.get("draft") or (None if explicit else row["draft_pick"])) if mode=="final" else None
         if parent:
             draft=c.execute("SELECT * FROM clips WHERE pid=? AND cut=? AND job=? AND mode='draft' AND status='done'",(pid,cid,parent)).fetchone()
@@ -237,14 +249,16 @@ def generation_plan(c,pid,body,root):
             if stale(snap,f,cfg,audio):
                 raise ValueError(cid+"：音源または区間が変更済み。1パスを作り直してください / Render a new draft for the current timing")
             reference=snap.get("video_reference",{})
-            video_reference.check(reference,snap["config"],root)
+            video_reference.check(reference,snap["config"],root,cid)
             if reference.get("enabled"):
                 snap["video_reference"]=video_reference.finish_reference(
                     reference,video_reference.settings(row),cfg["models"]["2.5"]["options"])
+            saved_seed=ltx.saved_pass2_seed(root/"jobs"/parent/"full.json")
+            snap["pass2_seed"]=saved_seed if saved_seed is not None else ltx.project_pass2_seed(snap["config"]["options"])
             entries.append({"id":cid,"route":"draft","source":parent,"snap":snap,"current_reference":video_reference.effective(current_reference,scene_cfg),"current_padding":video_padding.values(scene_cfg),"current_scale":scene_cfg["render_scale"],"requested_model":requested_model,"current_t2v":text_input(row)})
             continue
         rough_id=(entry.get("rough") or (None if explicit else row["rough_pick"])) if mode in ("draft","final") else None
-        still=entry.get("still") or row["chosen"];seed=entry.get("seed")
+        still=entry.get("still") or row["chosen"];seed=None
         t2v=text_input(row) and not entry.get("still")
         if rough_id:
             rough=c.execute("SELECT snap FROM clips WHERE pid=? AND cut=? AND job=? AND mode='rough' AND status='done'",(pid,cid,rough_id)).fetchone()
@@ -262,12 +276,9 @@ def generation_plan(c,pid,body,root):
                 raise ValueError(cid+"：開始画像を採用するかT2Vを選んでください / Choose a still or select T2V")
             image=take["image"]
             still_snapshot=json.loads(take["snapshot"])
-        if seed is not None:
-            seed=int(seed)
-            if not 0<=seed<2**53:raise ValueError("Invalid seed")
         snap={"config":scene_cfg,"audio":audio,"start":int(f["start_ms"]),"end":int(f["end_ms"]),"a":a,"b":b,
               "seed":seed,"prompt":f["video_prompt"],"t2v":t2v,"still":still,"image":image,**video_spec(f,cid)}
-        video_reference.check(current_reference,scene_cfg,root)
+        video_reference.check(current_reference,scene_cfg,root,cid)
         imported=still_snapshot.get("external")
         if imported: snap["image_external"]=imported["path"]
         snap["video_reference"]=video_reference.for_stage(current_reference,mode)
@@ -279,16 +290,30 @@ def generation_plan(c,pid,body,root):
             snap["render_size"]=list(ltx.rough_dimensions(scene_cfg))
         entries.append({"id":cid,"route":"rough" if rough_id else "new","source":rough_id or "","snap":snap,"requested_model":requested_model,"current_t2v":text_input(row)})
         if mode=="final":
+            snap["pass2_seed"]=ltx.project_pass2_seed(scene_cfg["options"])
             unused=[r[0] for r in c.execute("SELECT job FROM clips WHERE pid=? AND cut=? AND mode='draft' AND status='done' ORDER BY n",(pid,cid))]
             if unused:warnings.append({"id":cid,"drafts":unused})
     plan={"mode":mode,"entries":entries,"warnings":warnings}
-    plan["token"]=hashlib.sha256(json.dumps(plan,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+    # Verify the inputs the dialog originally showed before binding its one-run edits.
+    if body.get("base_plan_token") and plan_token(plan)!=body["base_plan_token"]:
+        raise ValueError("生成条件が変更されました。確認画面を開き直してください / Generation inputs changed; reopen the review")
+    for requested,item in zip(body["entries"],entries):
+        if "seed" in requested:
+            if item["route"]=="draft":
+                raise ValueError("保存済み1パスのSeedは変更できません / The saved pass 1 seed is fixed")
+            item["snap"]["seed"]=requested_seed(requested["seed"])
+        if "pass2_seed" in requested:
+            if mode!="final":
+                raise ValueError("第2パスを生成するときだけ指定できます / Pass 2 seed requires a finish")
+            item["snap"]["pass2_seed"]=requested_seed(requested["pass2_seed"])
+    plan["token"]=plan_token(plan)
     return plan
 
 
 def generation_summary(plan):
     return {"mode":plan["mode"],"token":plan["token"],"warnings":[x["id"] for x in plan["warnings"]],
             "entries":[{"id":x["id"],"route":x["route"],"source":x["source"],"seed":x["snap"]["seed"],
+                        "pass2_seed":x["snap"].get("pass2_seed"),
                         "model":video_models.config_version(x['snap']['config']),"requested_model":x['requested_model'],
                         "model_changed":video_models.config_version(x['snap']['config'])!=x['requested_model'],
                         "scale":x["snap"]["config"].get("render_scale",1),
@@ -394,6 +419,7 @@ def enqueue(c,pid,body,root,checked_cfg=None,gguf_model=None,resolved_models=Non
             if model:snap["gguf_model"]=model
             if mode=="final":
                 draft={**snap,"video_reference":video_reference.for_stage(snap["video_reference"],"draft")}
+                draft.pop("pass2_seed")
                 parent=insert(cid,"draft",None,draft)
         insert(cid,mode,parent,snap)
     return {"count":len(plan["entries"])}
@@ -414,20 +440,26 @@ def render(s,row,server=None):
     temp,cache,steps=ltx.execute(s.DATA,row["job"],row["mode"],row["parent"],snap,report,server)
     if cache and project_store.MANAGER:
         cache=project_store.current().paths.relative(cache)
-    w,h=ltx.dimensions(snap["config"])
-    if row["mode"]=="draft":
-        w,h=ltx.pass1_dimensions(snap["config"])
-    elif row["mode"]=="rough":
-        w,h=snap["render_size"]
+    if row["mode"]=="rough":
         snap["steps"]=steps
-    expected=(w,h,snap["b"]-snap["a"])
-    actual=media.inspect_clip(temp)
-    if actual!=expected:
-        raise ValueError(f"Builderの出力寸法・尺を確認 / Unexpected output: {actual}, expected {expected}")
+    verify_clip(temp, row["mode"], snap)
     os.replace(temp,s.DATA/"videos"/(row["job"]+".mp4"))
     with s.db() as c:
         c.execute("UPDATE clips SET status='done',cache=?,elapsed_ms=?,snap=?,detail='' WHERE job=?",
                   (cache,round((time.monotonic()-started)*1000),json.dumps(snap,ensure_ascii=False),row["job"]))
+
+
+def verify_clip(path, mode, snap):
+    if mode == "rough":
+        size = snap["render_size"]
+    elif mode == "draft":
+        size = ltx.pass1_dimensions(snap["config"])
+    else:
+        size = ltx.dimensions(snap["config"])
+    expected = (*size, snap["b"] - snap["a"])
+    actual = media.inspect_clip(path)
+    if actual != expected:
+        raise ValueError(f"出力の寸法・フレーム数が一致しません / Unexpected output: {actual}, expected {expected}")
 
 
 def pick(c,pid,body):
@@ -556,7 +588,7 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None):
             for table in ("takes","clips","exports","timelines","cuts"):
                 c.execute("DELETE FROM "+table+" WHERE pid=?",(pid,))
             c.execute("DELETE FROM post_jobs WHERE pid=? AND kind='clip'",(pid,))
-        s.merge(c,pid,rows,initialize_canvas=not replacing)
+        s.merge(c,pid,rows,initialize_canvas=not replacing,preview=preview)
         for f in rows:
             name=f.get("selected_image")
             if not name:

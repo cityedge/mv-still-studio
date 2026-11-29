@@ -26,8 +26,8 @@ function workflowControls(panel, target, url, config, reopen) {
   if (target === "ltx25") {
     trial = field(panel, tr("お試し生成の方式", "Trial operation"), "", "select");
     trial.append(option("i2v", tr("通常のI2V", "Standard I2V")), option("i2v_msr", tr("人物参照MSR（追加導入が必要）", "Character reference MSR (optional install)")));
-    panel.append(el("p", "info", tr("MSRのLoRA・第1／第2パスの参照強度は標準1です。変更する場合だけ人物参照MSRの設定ワークフローを使用します。参照画像と有効／無効は各シーンで選びます。",
-      "MSR LoRA and both guide strengths default to 1. Use the MSR settings workflow only to change these. Select the reference and enable MSR per scene.")));
+    panel.append(el("p", "info", tr("MSRの標準はLoRA 1.0、第1パスのGuide 0.4、第2パスのGuide 0.6です。作品全体の値はMSR設定ワークフローで、シーンごとの参照画像とGuide強度は「人物参照」で設定します。",
+      "MSR defaults to LoRA 1.0, pass 1 guide 0.4, and pass 2 guide 0.6. Use the MSR settings workflow for project values and Character reference for each scene’s image and guide strengths.")));
   }
   if (target === "qwen21-comfy" || hidream || anima) {
     trial = field(panel, tr("お試し生成の方式", "Trial operation"), "", "select");

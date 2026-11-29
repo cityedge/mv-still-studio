@@ -33,7 +33,9 @@ function localFile(p,label,accept,onFile) {
     input.value="";
     if(file) await onFile(file);
   });
-  p.append(input,btn(label,()=>input.click()));
+  const button=btn(label,()=>input.click());
+  p.append(input,button);
+  return button;
 }
 async function binary(name,file,project=pid,options={}) {
   const q=new URLSearchParams({pid:project,name:file.name,...options});
@@ -257,25 +259,89 @@ function videoPrompt(s) {
 function generationName(mode) {
   return mode==="final"?tr("完成まで生成（2パス）","Generate final (2 passes)"):modeName(mode);
 }
-async function queueVideos(mode,entries,review=false) {
+function quickVideoButton(label,mode,entry,cls="",hint="") {
+  const group=el("span","seed-split");
+  const quick=btn(label,()=>queueVideos(mode,[entry]),cls);
+  quick.title=hint;
+  const review=btn("▾",()=>queueVideos(mode,[entry],true,true));
+  review.title=label+" · "+tr("Seedを指定して生成","Set seed for this run");
+  review.setAttribute("aria-label",review.title);
+  group.append(quick,review);
+  return group;
+}
+function seedLabel(key,mode) {
+  if(mode==="rough")return tr("ラフSeed","Rough seed");
+  return key==="seed"?tr("第1パスSeed","Pass 1 seed"):tr("第2パスSeed","Pass 2 seed");
+}
+function reviewSeeds(list,item,mode,expanded,initial) {
+  const row=el("div","review-seeds"),summary=el("span"),panel=el("div","seed-fields"),inputs=[];
+  const toggle=btn(tr("Seed設定","Set seed"),()=>show(panel.hidden));
+  function show(open) {
+    panel.hidden=!open;
+    toggle.setAttribute("aria-expanded",String(open));
+  }
+  const keys=mode==="final"?["seed","pass2_seed"]:["seed"];
+  for(const key of keys) {
+    if(item.route==="draft"&&key==="seed")continue;
+    const input=field(panel,seedLabel(key,mode),String(initial[key]??""));
+    input.inputMode="numeric";
+    input.placeholder=item[key]==null?tr("ランダム","Random"):String(item[key]);
+    input.oninput=describe;
+    inputs.push([key,input]);
+  }
+  function describe() {
+    const edits=Object.fromEntries(inputs.map(([key,input])=>[key,input.value.trim()]));
+    summary.textContent=keys.map(key=>{
+      const value=edits[key]||(item[key]??tr("ランダム（予約時）","Random when queued"));
+      const fixed=key==="seed"&&item.route==="draft"?tr("（固定）"," (fixed)"):"";
+      return seedLabel(key,mode)+" "+value+fixed;
+    }).join(" · ");
+  }
+  describe();show(expanded||Object.keys(initial).length>0);
+  row.append(summary,toggle);list.append(row,panel);
+  return ()=>{
+    const edits={};
+    for(const [key,input] of inputs) {
+      const value=input.value.trim();
+      if(!value)continue;
+      if(!/^[0-9]+$/.test(value)||!Number.isSafeInteger(Number(value))) {
+        show(true);input.focus();
+        throw Error(item.id+" · "+seedLabel(key,mode)+tr("は0〜9007199254740991の整数で指定してください"," must be an integer from 0 to 9007199254740991"));
+      }
+      edits[key]=Number(value);
+    }
+    return edits;
+  };
+}
+async function queueVideos(mode,entries,review=false,openSeeds=false,initial={}) {
   const owner=pid,plan=await V("render-plan",{mode,entries});
+  const readers=new Map();
+  const edits=()=>Object.fromEntries(Array.from(readers,([id,read])=>[id,read()]));
   const start=async()=>{
     if(pid!==owner)throw Error(tr("プロジェクトが変わりました。開き直してください","Project changed; reopen this action"));
-    const result=await V("render",{mode,entries,plan_token:plan.token,acknowledge_unadopted:plan.warnings.length>0,
+    const overrides=edits(),specified=entries.map(entry=>({...entry,...overrides[entry.id]}));
+    const edited=Object.values(overrides).some(values=>Object.keys(values).length);
+    const confirmed=edited?await V("render-plan",{pid:owner,mode,entries:specified,base_plan_token:plan.token}):plan;
+    if(pid!==owner)throw Error(tr("プロジェクトが変わりました","Project changed"));
+    const result=await V("render",{pid:owner,mode,entries:specified,plan_token:confirmed.token,acknowledge_unadopted:plan.warnings.length>0,
       acknowledge_model:plan.entries.some(x=>x.model_changed),acknowledge_input:plan.entries.some(x=>x.input_changed)});
     changeView("video");
     await refresh(true);toast(result.count+tr("シーンを予約"," scenes queued"));
   };
   if(!review&&!plan.warnings.length&&!plan.entries.some(x=>x.padding_changed||x.model_changed||x.reference_changed||x.input_changed||x.scale_changed))return start();
   const p=openDlg(generationName(mode));
-  p.append(el("p","info",tr("1パスからの仕上げは元のモデル・プロンプト・参照画像を引き継ぎ、MSRの第2パスGuide強度は仕上げ予約時の値を使います。ラフからは元のモデル・画像・Seedと、現在のプロンプト・モデル設定を使います。",
-    "Finishing pass 1 keeps its model, prompt and reference image. The MSR pass 2 guide strength is set when you queue the finish. A rough retains its model, still and seed and uses the current prompt and model settings.")));
-  const list=el("div","generation-plan");
+  p.append(el("p","info",tr("1パスの仕上げには元のモデル・プロンプト・参照画像と、仕上げ予約時のMSR第2パスGuide強度を使います。ラフから続けるときは、元のモデル・入力と現在のプロンプトを使い、Seedは空欄ならラフから引き継ぎます。",
+    "Finishing pass 1 keeps its model, prompt and reference image. The MSR pass 2 guide strength is set when you queue the finish. Continuing a rough uses its model and input with the current prompt. Leave the seed blank to keep the rough seed.")));
+  const plans=el("div","generation-plan");
   for(const item of plan.entries) {
+    const list=el("section","scene-plan");
+    list.setAttribute("aria-label",item.id);
+    plans.append(list);
     const route=item.route==="draft"?tr("この1パスの続き → 第2パスのみ","Continue this pass 1 → pass 2 only")
-      :item.route==="rough"?tr("ラフのSeed → ","Rough seed → ")+(mode==="final"?tr("1パス＋第2パス","pass 1 + pass 2"):modeName(mode))
-      :(item.seed==null?tr("新しいSeed","New seed"):tr("指定Seed","Specified seed"))+" → "+(mode==="final"?tr("1パス＋第2パス","pass 1 + pass 2"):modeName(mode));
+      :item.route==="rough"?tr("ラフから → ","From rough → ")+(mode==="final"?tr("1パス＋第2パス","pass 1 + pass 2"):modeName(mode))
+      :tr("新規生成","Generate from scratch");
     list.append(el("p","",item.id+" · LTX "+(item.model||"2.3")+" · "+(item.t2v?"T2V":"I2V")+(mode==="rough"?"":" · "+item.scale+"×")+" · "+route));
+    readers.set(item.id,reviewSeeds(list,item,mode,openSeeds,initial[item.id]||{}));
     if(item.reference?.enabled)list.append(el("p","info",msrReferenceText(item.reference)));
     if(item.reference_changed)list.append(el("p","warn",tr("現在の人物参照と1パス生成時の条件が異なります。この候補の仕上げには元の参照画像・第1パスの結果を使います。",
       "This scene’s character reference differs from the saved pass 1. Finishing this candidate keeps its original reference and first-pass result.")));
@@ -286,7 +352,7 @@ async function queueVideos(mode,entries,review=false) {
       if(item.input_changed)list.append(el("p","warn",tr("元の候補の入力方式を引き継ぎます。現在のシーン指定は","Continuing uses the original input mode. The scene now uses ")+(item.t2v?"I2V":"T2V")));
       list.append(btn(item.id+tr("を現在の設定で最初から生成"," · Start fresh with current settings"),()=>{
         if(pid!==owner)throw Error(tr("プロジェクトが変わりました","Project changed"));
-        return queueVideos(mode,entries.map(x=>x.id===item.id?{id:x.id,restart:true}:x),true);
+        return queueVideos(mode,entries.map(x=>x.id===item.id?{id:x.id,restart:true}:x),true,false,edits());
       }));
     }
     if(item.padding)list.append(el("p",item.padding_changed?"warn":"info",
@@ -294,7 +360,7 @@ async function queueVideos(mode,entries,review=false) {
     if(item.padding_changed)list.append(el("p","warn",tr("現在のシーン設定とは異なります。変更した追加フレームを使うには、1パスから生成し直してください。",
       "These differ from the current scene settings. Generate a new pass 1 to use the changed extra frames.")));
   }
-  p.append(list);
+  p.append(plans);
   const run=btn(generationName(mode)+" × "+entries.length,async()=>{await start();closeDlg();},"primary");
   if(plan.warnings.length) {
     p.append(el("p","warn",plan.warnings.join(", ")+tr("：完成した1パス候補がありますが、採用されていません。今回の生成では使わず、1パス目から作り直します。候補を引き継ぐ場合は、キャンセルして採用してください。",
@@ -406,7 +472,7 @@ function sceneControls(s,video,utilities,tools) {
     const upscale=btn(tr("超解像","Upscale"),()=>upscaleDialog([{id:s.id,source:s.upscale_source.job}]));
     upscale.disabled=!s.upscale_source;
     if(upscale.disabled)upscale.title=tr("完成した2パスまたは取り込み動画が必要です","Requires a finished two-pass or imported video");
-    generateRow.append(btn(tr("ラフ","Quick"),()=>queueVideos("rough",[{id:s.id}])),
+    generateRow.append(quickVideoButton(tr("ラフ","Quick"),"rough",{id:s.id}),
       btn(tr("1パス生成","Pass 1"),()=>queueVideos("draft",[{id:s.id}],true)),
       btn(tr("完成まで生成","Generate final"),()=>queueVideos("final",[{id:s.id}],true)),upscale);
     const version=s.video_model?.effective||state.video.cfg.default_model||"2.3",scale=s.video_scale||1;
@@ -415,7 +481,9 @@ function sceneControls(s,video,utilities,tools) {
       (s.video_model?.override?tr("シーン指定","Scene override"):tr("作品の既定","Project default"))+" · LTX "+version+" · "+scale+"×"+
       (s.saved_video_scale>scale?tr("（この作品サイズでは保存済みの倍率を使用できません）"," (saved scale unavailable at this project size)"):""));
     const ref=s.video_reference;
-    const reference=sceneSetting(tr("人物参照","Character ref"),()=>sceneReferenceDialog(s),ref?.enabled,
+    const missingRef=ref?.enabled && !state.refs.includes(ref.name);
+    const reference=sceneSetting(missingRef?tr("人物参照・画像未登録","Character ref · missing image"):tr("人物参照","Character ref"),()=>sceneReferenceDialog(s),ref?.enabled,
+      missingRef?tr("素材の参照画像に登録してください：","Register this reference image: ")+ref.name:
       ref?.enabled?"MSR · "+ref.name:tr("LTX 2.5の人物参照（MSR）","LTX 2.5 character reference (MSR)"),"reference-button");
     const padding=s.video_padding;
     const frames=sceneSetting(tr("追加フレーム","Extra frames"),()=>scenePaddingDialog(s),
@@ -484,16 +552,29 @@ async function sceneReferenceDialog(s) {
   const reference=field(p,tr("参照画像1枚（pic1）","Reference image (pic1)"),"","select");reference.id="msr-reference";
   const names=()=>{reference.replaceChildren(option("",tr("画像を選択","Select an image")));for(const n of state.refs)reference.append(option(n,n));};
   names();if(original.name&&!state.refs.includes(original.name))reference.append(option(original.name,original.name+tr("（未登録）"," (missing)")));reference.value=original.name;
-  reference.disabled=readonly;
   const preview=el("img","msr-reference-preview");preview.alt=tr("選択した人物参照","Selected character reference");
-  const show=()=>{preview.hidden=!reference.value||!state.refs.includes(reference.value);if(!preview.hidden)preview.src="/api/reference-image?pid="+encodeURIComponent(owner)+"&name="+encodeURIComponent(reference.value);};
-  reference.onchange=show;show();p.append(preview);
-  if(!readonly)localFile(p,tr("参照画像を登録","Upload reference image"),".png,.jpg,.jpeg,.webp",async file=>{
+  const show=()=>{
+    preview.hidden=!reference.value||!state.refs.includes(reference.value);
+    // A successful upload can replace the image under the same name.
+    if(!preview.hidden)preview.src="/api/reference-image?"+new URLSearchParams({pid:owner,name:reference.value,v:Date.now()});
+  };
+  const selectReference=()=>{
+    show();
+    if(!reference.value)enabled.checked=false;
+    else if(!preview.hidden&&available&&model==="2.5")enabled.checked=true;
+    sync();
+  };
+  reference.onchange=selectReference;show();p.append(preview);
+  const upload=readonly?null:localFile(p,tr("参照画像を登録","Upload reference image"),".png,.jpg,.jpeg,.webp",async file=>{
     if(pid!==owner)throw Error(tr("プロジェクトが変わりました","Project changed"));
-    const response=await fetch("/api/ref?pid="+encodeURIComponent(owner)+"&name="+encodeURIComponent(file.name),
-      {method:"POST",headers:{"X-Still-Studio":"1"},body:file});
-    const result=await response.json();if(!response.ok)throw Error(result.error||response.statusText);
-    await refresh(true);if(!p.isConnected||pid!==owner)return;names();reference.value=file.name;show();
+    uploading=true;sync();
+    try {
+      const response=await fetch("/api/ref?pid="+encodeURIComponent(owner)+"&name="+encodeURIComponent(file.name),
+        {method:"POST",headers:{"X-Still-Studio":"1"},body:file});
+      const result=await response.json();if(!response.ok)throw Error(result.error||response.statusText);
+      await refresh(true);if(!reference.isConnected||pid!==owner)return;
+      names();reference.value=file.name;selectReference();
+    } finally {uploading=false;sync();}
   });
   const guides=el("div","msr-guide-fields"),inputs={};
   const defaults=state.video.cfg.models["2.5"].options;
@@ -501,23 +582,32 @@ async function sceneReferenceDialog(s) {
                             ["msr_guide2_strength",tr("第2パスのGuide強度","Pass 2 guide strength")]]){
     const input=field(guides,title,String(original[key]??""));
     input.type="number";input.min="0";input.max="1";input.step="0.01";
-    input.placeholder=String(defaults[key]??1);inputs[key]=input;
+    input.placeholder=String(defaults[key]);inputs[key]=input;
   }
   p.append(guides,el("p","info",tr("空欄のパスにはプロジェクトの設定値（欄内に表示）を使います。","An empty field uses the project value shown in that field.")));
   p.append(el("p","info",tr("第2パスの強度を変えて保存し、同じ候補の「この1パスを仕上げる」を押すと、元の参照画像と1パスの結果を使って比較できます。動画プロンプトでは参照人物を pic1 として指示できます。",
     "To compare pass 2 strengths, save a new value and choose “Finish this pass 1” on the same candidate. It reuses the original reference image and pass-1 result. You can refer to the person as pic1 in the video prompt.")));
   const status=el("p","info"),links=el("p","info");p.append(status,links);
   if(model!=="2.5")p.append(el("p","warn",tr("このシーンはLTX ","This scene uses LTX ")+model+tr("です。人物参照を有効にするにはLTX 2.5に変更してください。",". Switch to LTX 2.5 to enable character reference.")));
-  let available=false;
+  let available=false,checking=false,uploading=false;
   const sync=()=>{
-    enabled.disabled=readonly||(!enabled.checked&&(!available||model!=="2.5"));
+    const busy=checking||uploading;
+    reference.disabled=save.disabled=readonly||busy;
+    if(upload)upload.disabled=busy;
+    enabled.disabled=readonly||busy||(!enabled.checked&&(!available||model!=="2.5"));
     for(const input of Object.values(inputs))input.disabled=readonly||!enabled.checked;
   };
-  enabled.onchange=sync;sync();
+  enabled.onchange=sync;
   const check=async()=>{
+    if(uploading||checking)return;
+    checking=true;available=false;sync();
     status.textContent=tr("導入状況を確認中…","Checking installation…");
-    const result=await V("msr-status",{pid:owner});if(!p.isConnected||pid!==owner)return;
-    available=!!result.available;sync();
+    let result;
+    try {
+      result=await V("msr-status",{pid:owner});
+      available=!!result.available;
+    } finally {checking=false;sync();}
+    if(!reference.isConnected||pid!==owner)return;
     status.className=available?"info":"warn";
     status.textContent=available?tr("MSRノード・LoRAを確認しました。","MSR nodes and LoRA are available."):result.unreachable?tr("ComfyUIに接続できません。通常のプロジェクト閲覧はできます。","ComfyUI is unreachable. Project viewing remains available."):
       tr("MSRは未導入です。有効なシーンの生成は開始されません。不足：","MSR is unavailable. Reference-enabled scenes cannot render. Missing: ")+result.missing.join(", ");
@@ -574,9 +664,30 @@ function scenePaddingDialog(s) {
   actions(p,btn(t('cancel'),closeDlg),save);
 }
 function draftButtons(s,tk) {
-  const rough=btn(modeName("rough"),()=>queueVideos("rough",[{id:s.id,still:tk.job}]),"draftbtn");
-  rough.title=roughLabel();
-  return [rough,btn(tr("この画像で1パス生成","Pass 1 from this still"),()=>queueVideos("draft",[{id:s.id,still:tk.job}]),"draftbtn")];
+  const entry={id:s.id,still:tk.job};
+  return [quickVideoButton(modeName("rough"),"rough",entry,"draftbtn",roughLabel()),
+    quickVideoButton(tr("この画像で1パス生成","Pass 1 from this still"),"draft",entry,"draftbtn")];
+}
+function clipSeedRow(parent,key,value,mode) {
+  const row=el("div","clip-seed");
+  const number=el("code","",value==null?tr("未記録","Not recorded"):String(value));
+  row.append(el("span","",seedLabel(key,mode)),number);
+  if(value!=null) {
+    const copy=btn(tr("コピー","Copy"),async()=>{
+      try {
+        await navigator.clipboard.writeText(String(value));
+        toast(tr("Seedをコピーしました","Seed copied"));
+      } catch {
+        const range=document.createRange(),selection=window.getSelection();
+        range.selectNodeContents(number);
+        selection.removeAllRanges();selection.addRange(range);
+        toast(tr("Seedを選択しました。Ctrl+Cでコピーできます","Seed selected. Press Ctrl+C to copy."));
+      }
+    });
+    copy.setAttribute("aria-label",seedLabel(key,mode)+tr("をコピー"," · Copy"));
+    row.append(copy);
+  }
+  parent.append(row);
 }
 function clipDialog(s,x) {
   const p=openDlg(s.id+" · "+(x.external?tr("取り込み動画","Imported video"):"LTX "+(x.model||"2.3")+" · "+modeName(x.mode)));
@@ -593,12 +704,46 @@ function clipDialog(s,x) {
     actions(p,candidateDeleteButton("video",x),frame,save);return;
   }
   if(x.status==="done") {mediaPlayer(p,videoSrc(x.job));actions(p,lastFrameButton(s,x));}
+  if(x.status==="failed") {
+    p.append(el("p","warn",x.detail));
+    const owner=pid, message=el("p","info");
+    message.setAttribute("role","status");
+    const find=btn(tr("生成済みの動画を探す","Find generated video"),async()=>{
+      message.textContent=tr("プロジェクトとComfyUIの出力を確認中…","Checking the project and ComfyUI output…");
+      try {
+        const result=await V("recover-clip",{job:x.job});
+        if(result.state==="done") {
+          if(pid!==owner)return;
+          await refresh(true);
+          if(pid!==owner||!message.isConnected||!$("dialog").open)return;
+          const scene=state.cuts.find(c=>c.id===s.id), clip=scene?.clips.find(c=>c.job===x.job);
+          if(clip)await clipDialog(scene,clip);
+          toast(tr("生成済みの動画を回収しました","Recovered the generated clip"));
+        } else {
+          const labels={
+            running:tr("ComfyUIで生成中です。完了後にもう一度確認できます。","ComfyUI is still rendering. Check again after it finishes."),
+            waiting:tr("ComfyUIで順番待ちです。完了後にもう一度確認できます。","The prompt is queued in ComfyUI. Check again after it finishes."),
+            not_found:tr("この候補の完成MP4は見つかりませんでした。","No completed MP4 was found for this candidate."),
+            no_submission:tr("この候補の動画と送信記録が見つかりませんでした。","No video or submission record was found for this candidate.")
+          };
+          message.textContent=labels[result.state];
+        }
+      } catch(error) {message.textContent=error.message;}
+    });
+    find.disabled=!!state.project?.readonly;
+    actions(p,find);p.append(message);
+  }
+  const seeds=el("div","clip-seeds");p.append(seeds);
   if(x.mode!=="rough")p.append(el("p","info",tr("生成時の倍率 ","Generation scale ")+x.scale+"×"));
   if(x.padding)p.append(el('p','info',tr('生成時の追加フレーム：','Extra frames used: ')+paddingText(x.padding,x.fps)));
   if(x.reference?.enabled)p.append(el('p','info',msrReferenceText(x.reference)));
   actions(p,btn(diagnosticName(),()=>diagnosticsDialog(x.job)),candidateDeleteButton("video",x));
   const details=el("pre","recipe");p.append(details);
-  return V("clip",{job:x.job}).then(obj=>{details.textContent=JSON.stringify(obj,null,2);});
+  return V("clip",{job:x.job}).then(obj=>{
+    clipSeedRow(seeds,"seed",obj.seed??x.seed,x.mode);
+    if(x.mode==="final")clipSeedRow(seeds,"pass2_seed",obj.pass2_seed);
+    details.textContent=JSON.stringify(obj,null,2);
+  });
 }
 function latestClipCandidates(mode) {
   if(mode==="upscale")return state.cuts.filter(s=>!s.upscaled&&s.upscales?.some(x=>x.status==="done"&&!x.stale));
@@ -635,12 +780,10 @@ function videoStrip(s,strip) {
       const choice=choiceButton(chosen,async()=>{await V("pick",{job:x.job,clear:chosen});await refresh();toast(t(chosen?"unchosen":"restored"));});
       choice.title=x.mode==="final"?tr("完成MVに使う候補","Candidate for the final MV"):tr("この描写を次の生成へ引き継ぐ","Use this depiction for the next generation");box.append(choice);
       if(x.mode==="final"&&!x.stale) box.append(btn(x.external?tr("この動画を超解像","Upscale this clip"):tr("この2パスを超解像","Upscale this pass 2"),()=>upscaleDialog([{id:s.id,source:x.job}])));
-      if(x.mode==="draft"&&x.cached&&!x.stale) box.append(btn(tr("この1パスを仕上げる","Finish this pass 1"),()=>queueVideos("final",[{id:s.id,draft:x.job}])));
+      if(x.mode==="draft"&&x.cached&&!x.stale) box.append(quickVideoButton(tr("この1パスを仕上げる","Finish this pass 1"),"final",{id:s.id,draft:x.job}));
       if(x.mode==="rough") {
-        const normal=btn(tr("このラフから1パス生成","Pass 1 from this rough"),
-          ()=>queueVideos("draft",[{id:s.id,rough:x.job}]));
-        normal.title=x.t2v?tr("このラフのモデル・Seedを使い、現在の動画プロンプトでT2Vを生成","Use this rough's model and seed for T2V with the current prompt"):tr("このラフのモデル・画像・Seedと、現在の動画プロンプト・モデル設定を使用","Use this rough's model, still and seed with the current prompt and model settings");
-        box.append(normal);
+        const hint=x.t2v?tr("このラフのモデル・Seedを使い、現在の動画プロンプトでT2Vを生成","Use this rough's model and seed for T2V with the current prompt"):tr("このラフのモデル・画像・Seedと、現在の動画プロンプト・モデル設定を使用","Use this rough's model, still and seed with the current prompt and model settings");
+        box.append(quickVideoButton(tr("このラフから1パス生成","Pass 1 from this rough"),"draft",{id:s.id,rough:x.job},"",hint));
       }
     } else box.append(btn(t(({running:"running",queued:"waiting",failed:"failed",cancelled:"cancelled"})[x.status]||x.status),()=>clipDialog(s,x),"pending"));
     box.append(el("small","",x.external?tr("取り込み","Imported")+" · "+x.external.path.split("/").pop():"LTX "+(x.model||"2.3")+(x.t2v?" · T2V":" · I2V")+(x.reference?.enabled?" · MSR":"")+" · "+mode+" · …"+String(x.seed).slice(-5)));

@@ -46,7 +46,7 @@ def start(args,**kwargs):
 
 def run(args,work,name,cancelled,progress=lambda:None,cwd=None):
     started=time.monotonic()
-    diagnostics.record("event","process_start",name=name,args=list(map(str,args)))
+    diagnostics.record("event","process_start",process=name,args=list(map(str,args)))
     path=work/(name+".log")
     with path.open("wb") as log:
         process=start(args,cwd=cwd,stdout=log,stderr=log)
@@ -58,7 +58,8 @@ def run(args,work,name,cancelled,progress=lambda:None,cwd=None):
         finally:
             close_process(process)
             diagnostics.record("artifact",path,name)
-            diagnostics.record("event","process_end",name=name,returncode=process.returncode,elapsed_ms=round((time.monotonic()-started)*1000))
+            diagnostics.record("event","process_end",process=name,returncode=process.returncode,
+                               duration_ms=round((time.monotonic()-started)*1000))
 
 
 def png_rgb(path,data,w,h):

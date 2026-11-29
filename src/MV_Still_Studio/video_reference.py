@@ -1,6 +1,7 @@
 """Portable scene reference settings and immutable generation snapshots."""
 import json
 import re
+from pathlib import PureWindowsPath
 
 import ltx_msr
 
@@ -40,7 +41,13 @@ def for_stage(values, mode):
 
 
 def clip_reference(snap, mode):
-    return for_stage(effective(snap.get("video_reference", OFF), snap["config"]), mode)
+    reference = snap.get("video_reference", OFF)
+    if not reference.get("enabled"):
+        return dict(OFF)
+    # Older snapshots omitted inherited strengths when they defaulted to 1.0.
+    options = snap["config"].get("options", {})
+    strengths = {key: options.get(key, 1.0) for key in ltx_msr.GUIDE_STRENGTHS}
+    return for_stage({**strengths, **reference}, mode)
 
 
 def finish_reference(original, scene, project_options):
@@ -53,6 +60,15 @@ def settings(row):
     return validate(json.loads(row["video_reference"]) if "video_reference" in row.keys() else {})
 
 
+def validate_filename(name, cid):
+    if name == "":
+        return
+    path = PureWindowsPath(name) if isinstance(name, str) else None
+    if (not path or re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or path.is_reserved()
+            or path.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp")):
+        raise ValueError(f"{cid}：video_msr_reference には参照画像のファイル名を指定してください / Expected a reference image filename")
+
+
 def snapshot(c, pid, row):
     value = settings(row)
     if not value["enabled"]:
@@ -61,14 +77,15 @@ def snapshot(c, pid, row):
     return {**value, "blob": ref[0] if ref else ""}
 
 
-def check(snapshot, cfg, root):
+def check(snapshot, cfg, root, cid=""):
     if not snapshot.get("enabled"):
         return
     if str(cfg["options"].get("ltx_version", "2.3")) != "2.5":
         raise ValueError("人物参照MSRはLTX 2.5専用です。シーンのモデルを確認してください / Character reference MSR requires LTX 2.5")
     blob = snapshot.get("blob", "")
     if not re.fullmatch(r"[a-f0-9]+\.[a-z0-9]+", blob) or not (root/"refs"/blob).is_file():
-        raise ValueError("人物参照画像が見つかりません。参照画像を登録・選択してください / Character reference image is missing; upload and select it")
+        name = snapshot.get("name", "")
+        raise ValueError(f"{cid} {name}：人物参照画像が見つかりません。素材の参照画像に同名のファイルを登録してください / Character reference image is missing. Register the file with this name.")
 
 
 def save(c, pid, cid, data, original):

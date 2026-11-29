@@ -131,6 +131,9 @@ def post(s,h,path,query,raw):
     body=json.loads(raw)
     pid=body.get("pid","")
     op=path.rsplit("/",1)[-1]
+    if op=="recover-clip":
+        import clip_recovery
+        return clip_recovery.recover(s,pid,body["job"])
     if op=="msr-status":
         with s.db() as c:
             s.project(c,pid)
@@ -192,7 +195,8 @@ def post(s,h,path,query,raw):
                 if full.get('530',{}).get('class_type')!='ImageFromBatch':
                     full=ltx_graph.convert_saved_draft(full,'',s.DATA/'jobs',snap,0)
                 strength=snap.get('video_reference',{}).get('msr_guide2_strength')
-                ltx.check_graph(url,ltx.stage(full,'final','preflight','preflight',pass2_strength=strength),info)
+                ltx.check_graph(url,ltx.stage(full,'final','preflight','preflight',pass2_strength=strength,
+                                              pass2_seed=snap["pass2_seed"]),info)
             else:
                 key=json.dumps([cfg,bool(snap.get('t2v')),bool(snap.get('video_reference',{}).get('enabled'))],sort_keys=True)
                 if key not in checked:
@@ -201,7 +205,7 @@ def post(s,h,path,query,raw):
                     if model:opts['unet_name']=model
                     full=ltx_graph.build(snap,opts,'',s.DATA/'jobs',snap.get('render_size') or ltx.pass1_dimensions(cfg),0,9)
                     stages=('draft','final') if body['mode']=='final' else (body['mode'],)
-                    for mode in stages:ltx.check_graph(url,ltx.stage(full,mode,'preflight','preflight'),info)
+                    for mode in stages:ltx.check_graph(url,ltx.stage(full,mode,'preflight','preflight',pass2_seed=snap.get("pass2_seed")),info)
                     checked[key]=model
                 resolved_models[item['id']]=checked[key]
     with s.db() as c:
@@ -334,10 +338,23 @@ def post(s,h,path,query,raw):
         elif op=="choose-latest":
             return motion.choose_latest(c,pid,body.get("mode"),s.DATA,body.get("ids"))
         elif op=="clip":
-            row=c.execute("SELECT snap,detail FROM clips WHERE pid=? AND job=?",(pid,body["job"])).fetchone()
+            row=c.execute("SELECT snap,detail,mode,parent FROM clips WHERE pid=? AND job=?",(pid,body["job"])).fetchone()
             if not row:
                 raise ValueError("Unknown clip")
-            return {**json.loads(row[0]),"detail":row[1]}
+            snap=json.loads(row["snap"])
+            if row["mode"]=="final" and "external" not in snap and "pass2_seed" not in snap:
+                # Older finals have no explicit pass-2 seed in their snapshot.
+                for job,filename in ((body["job"],"prompt.api.json"),(row["parent"],"full.json")):
+                    if not job:
+                        continue
+                    try:
+                        seed=ltx.saved_pass2_seed(s.DATA/"jobs"/job/filename)
+                    except (OSError,ValueError):
+                        continue
+                    if seed is not None:
+                        snap["pass2_seed"]=seed
+                        break
+            return {**snap,"detail":row["detail"]}
         else:
             raise ValueError("Unknown motion command")
     return {}
