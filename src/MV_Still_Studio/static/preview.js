@@ -80,7 +80,7 @@ class TimelinePreview {
     this.followText.textContent=tr("ボードを自動追従","Follow scene board");
     this.less.title=tr("時間軸を縮小","Zoom out timeline");this.more.title=tr("時間軸を拡大","Zoom in timeline");
     this.less.setAttribute("aria-label",this.less.title);this.more.setAttribute("aria-label",this.more.title);
-    this.caption.textContent=tr("超解像 → 完成（2パス・取り込み）→ 1パス → ラフ · 各段階で採用、なければ最新を再生","Upscale → final (pass 2 or imported) → pass 1 → rough · adopted, otherwise latest in each stage");
+    this.caption.textContent=tr("超解像 → 完成（取り込みを含む）→ 1パス → ラフ · 各段階で採用、なければ最新を再生","Upscale → final (including imports) → pass 1 → rough · adopted, otherwise latest in each stage");
     this.paint();
   }
   update(data) {

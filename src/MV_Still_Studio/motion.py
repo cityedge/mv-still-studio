@@ -9,6 +9,7 @@ import threading
 import time
 import uuid
 import zipfile
+from fractions import Fraction
 from pathlib import Path
 
 import comfy
@@ -148,11 +149,13 @@ def video_prompt_readiness(fields, cid):
 def validate_request(c, pid, body):
     """Validate every row before a network request or any queue insertion."""
     mode, entries = body["mode"], body["entries"]
-    if mode not in ("rough", "draft", "final"):
+    if mode not in ("rough", "draft", "final", "direct"):
         raise ValueError("Unknown render mode")
     if not isinstance(entries, list) or not entries:
         raise ValueError("シーンを選択 / Select scenes")
     for entry in entries:
+        if mode == "direct" and entry.get("draft"):
+            raise ValueError("作品サイズでの直接生成は保存済み1パスを使いません / Direct generation starts from scratch or a rough clip")
         if "restart" in entry and type(entry["restart"]) is not bool:
             raise ValueError("Invalid restart choice")
         if entry.get("restart") and any(k in entry for k in ("draft","rough")):
@@ -188,7 +191,15 @@ def context_changed(snap,f,cfg):
     old=snap["config"]
     # Effective guide strengths are compared per stage, after scene overrides.
     model_keys=(old["options"].keys() | cfg["options"].keys()).difference(ltx_msr.GUIDE_STRENGTHS)
-    if "render_size" in snap:
+    if snap.get("generation_method") == "direct":
+        size_changed = ltx.dimensions(old) != ltx.dimensions(cfg)
+        model_keys = {key for key in model_keys if not key.startswith(("pass2_", "second_pass_strength_"))
+                      and key not in ("pass1_sigmas", "upscale_model_name", "workflow_values")}
+        def direct_workflow_values(options):
+            return {key:value for key,value in options.get("workflow_values", {}).items() if not key.startswith("node:219:")}
+        if direct_workflow_values(old["options"]) != direct_workflow_values(cfg["options"]):
+            return True
+    elif "render_size" in snap:
         size_changed = list(ltx.rough_dimensions(cfg)) != snap["render_size"]
     else:
         size_changed = (ltx.dimensions(old) != ltx.dimensions(cfg)
@@ -269,7 +280,7 @@ def generation_plan(c,pid,body,root):
                            or ltx.pass1_dimensions(saved_cfg)!=ltx.pass1_dimensions(scene_cfg))
             entries.append({"id":cid,"route":"draft","source":parent,"snap":snap,"current_reference":video_reference.effective(current_reference,scene_cfg),"current_padding":video_padding.values(scene_cfg),"scale_changed":scale_changed,"guide_changed":guide_changed,"requested_model":requested_model,"current_t2v":text_input(row)})
             continue
-        rough_id=(entry.get("rough") or (None if explicit else row["rough_pick"])) if mode in ("draft","final") else None
+        rough_id=(entry.get("rough") or (None if explicit else row["rough_pick"])) if mode in ("draft","final","direct") else None
         still=entry.get("still") or row["chosen"];seed=None
         t2v=text_input(row) and not entry.get("still")
         if rough_id:
@@ -279,6 +290,11 @@ def generation_plan(c,pid,body,root):
             still,seed=original["still"],original["seed"]
             t2v=original.get("t2v",False)
             scene_cfg=video_padding.effective(video_models.scene_config(cfg,row,video_models.config_version(original["config"])),row)
+        if mode == "direct":
+            if video_models.config_version(scene_cfg) != "2.5":
+                raise ValueError(cid+"：作品サイズでの直接生成にはLTX 2.5を選んでください / Direct generation requires LTX 2.5")
+            scene_cfg["render_scale"] = 1
+            scene_cfg.pop("render_pass1_size", None)
         image="";still_snapshot={}
         if not f.get("video_prompt","").strip():
             raise ValueError(cid+"：動画プロンプトを入力してください / Enter a video prompt")
@@ -299,6 +315,8 @@ def generation_plan(c,pid,body,root):
         source=reviewed_source(cid,still,still_snapshot,f)
         snap.update(video_source_image=source,reviewed=bool(source),video_direction_ja=f.get("video_direction_ja",""))
         if rough_id:snap["source_rough"]=rough_id
+        if mode == "direct":
+            snap.update(generation_method="direct", render_size=list(ltx.dimensions(scene_cfg)), steps=8)
         if mode=="rough":
             scene_cfg["render_scale"]=1
             scene_cfg.pop("render_pass1_size",None)
@@ -333,6 +351,7 @@ def generation_summary(plan):
                         "model":video_models.config_version(x['snap']['config']),"requested_model":x['requested_model'],
                         "model_changed":video_models.config_version(x['snap']['config'])!=x['requested_model'],
                         "scale":x["snap"]["config"].get("render_scale",1),
+                        "size":ltx.dimensions(x["snap"]["config"]),
                         "scale_changed":x.get("scale_changed",False),
                         "t2v":bool(x['snap'].get('t2v')),
                         "input_changed":x['route'] in ('rough','draft') and bool(x['snap'].get('t2v'))!=x['current_t2v'],
@@ -398,17 +417,19 @@ def decorate(c,pid,cuts,root):
             s["clips"].append({**card,"external":asset,
                                "size":[asset["width"],asset["height"]],"stale":not external_media.material_path(root,asset["path"],"video").is_file()})
             continue
-        reference=video_reference.clip_reference(snap,r["mode"])
+        stage=snap.get("generation_method",r["mode"])
+        reference=video_reference.clip_reference(snap,stage)
         s["clips"].append({**card,"parent":r["parent"],"detail":r["detail"],
                            "seed":snap["seed"],"source":snap["still"],"t2v":bool(snap.get("t2v")),"stale":stale(snap,s["f"],cfg,audio),
                            "source_rough":snap.get("source_rough",""),
+                           "generation_method":snap.get("generation_method"),
                            "size":snap.get("render_size"),"steps":snap.get("steps"),"elapsed_ms":r["elapsed_ms"],
                            "padding":video_padding.values(snap['config']),"fps":snap['config']['fps'],
                            "model":video_models.config_version(snap['config']),
                            "scale":snap["config"].get("render_scale",1),
                            "reference":reference,
                            "use_vocals":bool(snap.get("vocal_stem")),
-                           "changed":vocal_stems.guide_changed(snap,s["use_vocals"],stem_state) or context_changed(snap,s["f"],configs[s['id']]) or reference!=video_reference.for_stage(references[s['id']],r['mode']),
+                           "changed":vocal_stems.guide_changed(snap,s["use_vocals"],stem_state) or context_changed(snap,s["f"],configs[s['id']]) or reference!=video_reference.for_stage(references[s['id']],stage),
                            "cached":bool(r["cache"] and project_store.asset_path(root,r["cache"]).is_file() and (root/"jobs"/r["job"]/"full.json").is_file())})
     exports=[dict(r) for r in c.execute("SELECT * FROM exports WHERE pid=? ORDER BY rowid DESC LIMIT 5",(pid,))]
     last_final=c.execute("SELECT * FROM exports WHERE pid=? AND mode='final' ORDER BY rowid DESC LIMIT 1",(pid,)).fetchone()
@@ -451,7 +472,7 @@ def enqueue(c,pid,body,root,checked_cfg=None,gguf_model=None,resolved_models=Non
                 draft={**snap,"video_reference":video_reference.for_stage(snap["video_reference"],"draft")}
                 draft.pop("pass2_seed")
                 parent=insert(cid,"draft",None,draft)
-        insert(cid,mode,parent,snap)
+        insert(cid,"final" if mode=="direct" else mode,parent,snap)
     return {"count":len(plan["entries"])}
 
 
@@ -461,7 +482,8 @@ def render(s,row,server=None):
         import face_repair
         return face_repair.render(s,row,server or project_store.runtime_config(snap["config"],"video")["url"])
     video_spec(snap, row["cut"])
-    if row["mode"]=="final":
+    stage=snap.get("generation_method",row["mode"])
+    if stage=="final":
         with s.db(read_only=True) as c:
             parent=c.execute("SELECT status FROM clips WHERE pid=? AND job=?",(row["pid"],row["parent"])).fetchone()
         if not parent or parent[0]!="done":
@@ -469,7 +491,7 @@ def render(s,row,server=None):
     started=time.monotonic()
     def report(msg):
         s.update_job("clips", row["job"], detail=msg)
-    temp,cache,steps=ltx.execute(s.DATA,row["job"],row["mode"],row["parent"],snap,report,server)
+    temp,cache,steps=ltx.execute(s.DATA,row["job"],stage,row["parent"],snap,report,server)
     if cache and project_store.MANAGER:
         cache=project_store.current().paths.relative(cache)
     if row["mode"]=="rough":
@@ -685,6 +707,22 @@ def scene_audio_plan(s, c, body):
     return master, fps, intervals
 
 
+def final_export_source(s,c,pid,row,cfg,audio,use_upscaled):
+    fields=json.loads(row["fields"])
+    if use_upscaled:
+        path,post=postprocess.selected(c,pid,row,s.DATA)
+        if stale(json.loads(post["source_snap"]),fields,cfg,audio):
+            raise ValueError(row["id"]+"：超解像のタイミング・音源が古い状態です / Upscale timing or audio is stale")
+        return str(path),"video",None
+    clip=c.execute("SELECT * FROM clips WHERE pid=? AND job=? AND status='done'",(pid,row["final_pick"])).fetchone()
+    if clip:
+        snap=json.loads(clip["snap"])
+        path=external_media.candidate_path(s.DATA,"videos",clip["job"]+".mp4",clip["snap"])
+        if not stale(snap,fields,cfg,audio) and path.is_file():
+            return str(path),"video",snap.get("external")
+    return "","black",None
+
+
 def plan_export(s,c,pid,mode,options=None):
     options=options or {}
     cfg,audio,_=project(c,pid)
@@ -693,19 +731,38 @@ def plan_export(s,c,pid,mode,options=None):
         raise ValueError("原曲・SRTを確認 / Set the song and timeline")
     master=s.DATA/"audio"/audio
     fps=cfg["fps"]
-    total=round(media.duration(master)*fps)
+    encoding="convert" if mode=="preview" else options.get("encoding","copy")
+    if encoding not in ("copy","convert","match"):
+        raise ValueError("Unknown export encoding")
     segments=[]
     segment_options={}
     head=0
     missing=[]
     use_upscaled=mode=="final" and bool(options.get("upscaled",False))
+    size=postprocess.settings(c,pid)["output_size"] if use_upscaled else ltx.dimensions(cfg)
+    reference={}
+    if encoding=="match":
+        cid=options.get("reference_scene")
+        if not any(cue["id"]==cid for cue in cues):
+            raise ValueError("基準シーンを選択してください / Select a reference scene")
+        path,kind,_=final_export_source(s,c,pid,s.record(c,pid,cid),cfg,audio,use_upscaled)
+        if kind!="video":
+            raise ValueError(cid+" · 基準にする動画を採用してください / Adopt a reference video")
+        try:
+            info=media.video_info(path)
+        except (ValueError,OSError) as exc:
+            raise ValueError(f"{cid} · {exc}") from exc
+        media.check_join_reference(info,cid)
+        fps=Fraction(info["fps"])
+        size=[info["width"],info["height"]]
+        reference={"reference_scene":cid}
+    total=round(media.duration(master)*fps)
     preview_sources={scene["id"]:scene["preview_source"] for scene in s.state(c,pid)["cuts"]} if mode=="preview" else {}
     for cue in cues:
-        a,b=ltx.frame(cue["start"],fps),ltx.frame(cue["end"],fps)
+        a,b=(round(Fraction(int(cue[key])*fps,1000)) for key in ("start","end"))
         if b<=a or b>total:
             raise ValueError(cue["id"]+" · SRTが音源の範囲外 / Invalid cue at this FPS")
         r=s.record(c,pid,cue["id"])
-        f=json.loads(r["fields"])
         if a>head:
             segments.append(("", "black", a-head))
         media_path,kind="","black"
@@ -714,19 +771,8 @@ def plan_export(s,c,pid,mode,options=None):
             selected=preview_sources[cue["id"]]
             media_path,kind=preview_selection.export_media(selected,s.DATA,c)
             if kind=="video": imported=selected.get("external")
-        if use_upscaled:
-            media_path,post=postprocess.selected(c,pid,r,s.DATA)
-            if stale(json.loads(post["source_snap"]),f,cfg,audio):
-                raise ValueError(cue["id"]+"：超解像のタイミング・音源が古い状態です / Upscale timing or audio is stale")
-            media_path,kind=str(media_path),"video"
-        for key in (("final_pick",) if mode=="final" and not use_upscaled else ()):
-            clip=c.execute("SELECT * FROM clips WHERE pid=? AND job=? AND status='done'",(pid,r[key])).fetchone()
-            if clip and not stale(json.loads(clip["snap"]),f,cfg,audio):
-                path=external_media.candidate_path(s.DATA,"videos",clip["job"]+".mp4",clip["snap"])
-                imported=json.loads(clip["snap"]).get("external")
-                if path.is_file():
-                    media_path,kind=str(path),"video"
-                    break
+        else:
+            media_path,kind,imported=final_export_source(s,c,pid,r,cfg,audio,use_upscaled)
         if kind=="black":
             if mode=="final":
                 missing.append(cue["id"])
@@ -740,11 +786,7 @@ def plan_export(s,c,pid,mode,options=None):
         raise ValueError("本番採用が必要 / Choose current final clips: "+", ".join(missing))
     if head<total:
         segments.append(("","black",total-head))
-    size=postprocess.settings(c,pid)["output_size"] if use_upscaled else ltx.dimensions(cfg)
-    encoding="convert" if mode=="preview" else options.get("encoding","copy")
-    if encoding not in ("copy","convert"):
-        raise ValueError("Unknown export encoding")
-    return {"fps":fps,"audio":str(master),"segments":segments,"segment_options":segment_options,
+    return {**reference,"fps":int(fps) if fps==int(fps) else str(fps),"audio":str(master),"segments":segments,"segment_options":segment_options,
             "size":[n//2 for n in size] if mode=="preview" else size,"encoding":encoding,"preview":mode=="preview"}
 
 
@@ -771,7 +813,11 @@ def assemble(s,pid,mode,options=None):
             result=media.assemble(plan,output,report)
             output.with_suffix(".json").write_text(json.dumps({"plan":plan,"result":result},ensure_ascii=False,indent=2),encoding="utf-8")
             stat,detail="done",("映像無再圧縮 / Video stream copied" if result["encoding"]=="copy" else "映像を再エンコード / Video re-encoded")
-            if result.get("colored_clips"):
+            if result["encoding"]=="match":
+                detail=(f"{result['size'][0]}×{result['size'][1]} · {result['fps']} fps · "
+                        f"基準 {plan['reference_scene']} · 無再圧縮 {result['copied_clips']}・再圧縮 {result['reencoded_clips']}"
+                        f" / Reference {plan['reference_scene']} · {result['copied_clips']} copied, {result['reencoded_clips']} re-encoded")
+            elif result.get("colored_clips"):
                 detail=(f"カラー適用 {result['colored_clips']}・無再圧縮 {result['copied_clips']} / "
                         f"{result['colored_clips']} graded · {result['copied_clips']} stream-copied")
         except Exception as e:

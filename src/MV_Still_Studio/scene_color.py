@@ -5,7 +5,7 @@ from pathlib import Path
 
 LIMITS = {"mono": (0, 100), "sepia": (0, 100), "hue": (-180, 180), "temperature": (-100, 100),
           "brightness": (-100, 100), "contrast": (-100, 100),
-          "soft": (0, 100), "vignette": (0, 100)}
+          "soft": (0, 100), "vignette": (0, 100), "flip_horizontal": (0, 1)}
 MASK = Path(__file__).parent / "static" / "scene-vignette.png"
 
 
@@ -49,6 +49,11 @@ def mix_matrix(matrix, amount=1):
 
 def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, frame_tags, pix_fmt):
     """Grade fitted picture pixels, then pad the delivery frame. Operate in nonlinear RGB."""
+    delivery=f"pad={size[0]}:{size[1]}:(ow-iw)/2:(oh-ih)/2,setsar={sar},{frame_tags}[v]"
+    if values == {"flip_horizontal": 1}:
+        # Mirroring by itself needs no RGB grading round trip.
+        return [], (f"[0:v]{temporal},scale={width}:{height}:flags=lanczos:out_color_matrix={matrix}:out_range={color_range},"
+                    f"format={pix_fmt},hflip,{delivery}")
     parts = [f"[0:v]{temporal},scale={width}:{height}:flags=lanczos:out_range=pc,format=gbrp16le[base]"]
     current = "base"
     soft = values.get("soft", 0) / 100
@@ -78,6 +83,8 @@ def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, 
             factor = 1 + values[key]/100
             expr = f"val*{factor}" if key == "brightness" else f"(val-maxval/2)*{factor}+maxval/2"
             grading.append("lutrgb="+":".join(c+"="+expr for c in "rgb"))
+    if values.get("flip_horizontal"):
+        grading.append("hflip")
     if grading:
         parts.append(f"[{current}]"+",".join(grading)+"[graded]")
         current = "graded"
@@ -89,6 +96,5 @@ def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, 
         parts.extend([f"[1:v]scale={width}:{height}:flags=bilinear,format=gbrp16le[mask]",
                       f"[{current}][mask]blend=all_expr='A*(1-{amount}+{amount}*B/65535)'[shaded]"])
         current = "shaded"
-    parts.append(f"[{current}]scale=out_color_matrix={matrix}:in_range=pc:out_range={color_range},format={pix_fmt},"
-                 f"pad={size[0]}:{size[1]}:(ow-iw)/2:(oh-ih)/2,setsar={sar},{frame_tags}[v]")
+    parts.append(f"[{current}]scale=out_color_matrix={matrix}:in_range=pc:out_range={color_range},format={pix_fmt},{delivery}")
     return inputs, ";".join(parts)

@@ -3,6 +3,7 @@ const diagnosticName=()=>tr("生成診断","Generation diagnostics");
 function diagnosticStage(row) {
   if(row.family==="image")return tr("静止画","Still");
   if(row.family==="post")return tr("超解像","Upscale");
+  if(row.mode==="direct")return modeName("direct");
   return ({rough:tr("ラフ","Rough"),draft:tr("1パス","Pass 1"),final:tr("2パス","Pass 2")})[row.mode]||row.mode||"—";
 }
 const diagnosticTime=value=>value==null?"—":(value/1000).toFixed(2)+" s";

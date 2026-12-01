@@ -47,8 +47,8 @@ function upscaleRuntime(panel,cfg,model) {
 function upscaleDialog(entries=null) {
   const cfg=state.video.postprocess;
   const p=openDlg(tr("動画の超解像","Video upscaling"));
-  p.append(el("p","info",tr("2パス・取り込み動画を超解像します。各シーンの採用済み完成動画を優先し、未採用なら最新の完成候補を使います。",
-    "Upscale pass-2 or imported clips. Each scene uses its adopted final clip or its latest completed candidate.")));
+  p.append(el("p","info",tr("完成動画・取り込み動画を超解像します。各シーンの採用済み完成動画を優先し、未採用なら最新の完成候補を使います。",
+    "Upscale final or imported clips. Each scene uses its adopted final clip or its latest completed candidate.")));
   const model=upscaleModelField(p,cfg);
   p.append(el("p","info","H.264 · "+state.video.cfg.fps+" fps"));
   const size=upscaleSizeField(p,cfg,tr("MVの出力サイズ","MV output size"),model);
@@ -75,8 +75,8 @@ function upscaleDialog(entries=null) {
     const part=btn(tr("選択シーンの完成動画を超解像","Upscale selected final clips")+" ("+selected.length+")",()=>queue(selected));
     all.disabled=!adopted.length;part.disabled=!selected.length;
     actions(p,all,part);
-    p.append(el("p","info",tr("2パスまたは取り込み動画のあるシーンが対象です。完了後、動画ボードで超解像版を採用してください。",
-      "Applies to scenes with a pass-2 or imported clip. Adopt the upscaled results on the video board when complete.")));
+    p.append(el("p","info",tr("完成動画または取り込み動画のあるシーンが対象です。完了後、動画ボードで超解像版を採用してください。",
+      "Applies to scenes with a final or imported clip. Adopt the upscaled results on the video board when complete.")));
   }
   actions(p,btn(t("save"),async()=>{await save();await refresh(true);closeDlg();}));
 }

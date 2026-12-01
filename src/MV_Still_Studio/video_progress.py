@@ -33,7 +33,8 @@ NODE_LABELS = {
 }
 
 SAMPLING = {"rough": "ラフを生成 / Sampling rough clip", "draft": "1パスを生成 / Sampling pass 1",
-            "final": "2パス目を生成 / Sampling pass 2"}
+            "final": "2パス目を生成 / Sampling pass 2",
+            "direct": "作品サイズで直接生成 / Sampling at project resolution"}
 
 
 def node_label(graph, mode, live):

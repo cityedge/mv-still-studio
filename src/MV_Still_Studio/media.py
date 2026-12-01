@@ -180,8 +180,11 @@ SIGNATURE_FIELDS=("codec_name","codec_tag_string","profile","level","width","hei
                   "color_primaries","extradata_hash")
 
 
-def signature(info):
-    return tuple(info.get(k) for k in SIGNATURE_FIELDS)
+# The MP4 muxer can rewrite the track timescale while copying the H.264 payload.
+COPY_FIELDS=tuple(key for key in SIGNATURE_FIELDS if key!="time_base")
+
+def signature(info,fields=SIGNATURE_FIELDS):
+    return tuple(info.get(k) for k in fields)
 
 
 def display_size(info):
@@ -203,7 +206,7 @@ def fit_video(path, info, frames, fps, fit, work, label):
         run("ffmpeg",["-y","-i",path,"-map","0:v:0","-an","-c:v","copy",cycle])
         source=["-stream_loop","-1","-i",cycle]
     # Pad before resampling so even a single very short frame survives.
-    vf=f"setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={frames/fps+1},fps={fps},trim=end_frame={frames},setpts=PTS-STARTPTS"
+    vf=f"setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={float(frames/fps)+1},fps={fps},trim=end_frame={frames},setpts=PTS-STARTPTS"
     if info.get("sample_aspect_ratio") not in (None,"0:1","1:1","N/A"):
         w,h=display_size(info)
         vf+=f",scale={w}:{h},setsar=1"
@@ -216,30 +219,37 @@ def color_encoding(plan, fps):
         if kind!="video" or frames<=0 or plan["segment_options"].get(str(i),{}).get("color"):
             continue
         info=video_info(path)
-        if info["codec_name"]!="h264":
-            raise ValueError("無劣化結合にはH.264が必要です。「変換して結合」を選択してください / Choose conversion for non-H.264 clips")
-        # x264 writes its settings in the first picture's SEI. In particular,
-        # CRF changes the PPS even when all visible format fields match.
-        first=run("ffmpeg",["-i",path,"-map","0:v:0","-frames:v",1,"-c:v","copy","-f","h264","pipe:1"])
-        options=re.search(rb"x264 - core [^\x00]*?options: ([^\x00]+)",first)
-        params=dict(re.findall(r"(\w+)=([\w.:-]+)",options[1].decode("ascii","ignore"))) if options else {}
-        crf=params.get("crf","19")
-        if (info["pix_fmt"]=="yuv420p" and info["time_base"]==f"1/{fps*1000}" and info["level"]>=42
-                and params.get("keyint")==str(fps*2) and (info["level"]==42 or params.get("scenecut")=="0")):
-            return delivery_args(fps,crf,reference_level=f"{info['level']/10:.1f}"), "1", info
-        args=["-c:v","libx264","-preset","medium","-crf",crf,"-pix_fmt",info["pix_fmt"],
-              "-level:v",f"{info['level']/10:.1f}","-video_track_timescale",str(Fraction(info["time_base"]).denominator)]
-        keys=("ref","bframes","b_pyramid","weightp","weightb","cabac","8x8dct","open_gop","keyint","keyint_min","scenecut")
-        flags=[key.replace("_","-")+"="+params[key] for key in keys if key in params]
-        if flags:
-            args.extend(["-x264-params",":".join(flags)])
-        matrix=info.get("color_space","bt709")
-        if matrix not in ("bt709","bt470bg","smpte170m") or info.get("color_transfer") in ("smpte2084","arib-std-b67"):
-            raise ValueError("この色空間でカラーを揃えられません。「変換して結合」を選択してください / Choose conversion for this color space")
-        for field,option in (("color_range","-color_range"),("color_space","-colorspace"),("color_transfer","-color_trc"),("color_primaries","-color_primaries")):
-            args.extend([option,info.get(field,"unknown")])
-        return args, ("1" if info.get("sample_aspect_ratio")=="1:1" else "0"), info
+        return encoding_like(path,info,fps)
     return delivery_args(fps,size=plan["size"]), "1", None
+
+
+def encoding_like(path,info,fps):
+    if info["codec_name"]!="h264":
+        raise ValueError("無劣化結合にはH.264が必要です。「変換して結合」を選択してください / Choose conversion for non-H.264 clips")
+    # x264 writes its settings in the first picture's SEI. In particular,
+    # CRF changes the PPS even when all visible format fields match.
+    first=run("ffmpeg",["-i",path,"-map","0:v:0","-frames:v",1,"-c:v","copy","-f","h264","pipe:1"])
+    options=re.search(rb"x264 - core [^\x00]*?options: ([^\x00]+)",first)
+    params=dict(re.findall(r"(\w+)=([\w.:-]+)",options[1].decode("ascii","ignore"))) if options else {}
+    crf=params.get("crf","19")
+    if (info["pix_fmt"]=="yuv420p" and info["time_base"]==f"1/{fps*1000}" and info["level"]>=42
+            and info.get("color_space")=="bt709"
+            and all(info.get(key) in (None,"bt709") for key in ("color_transfer","color_primaries"))
+            and info.get("color_range")=="tv" and info.get("sample_aspect_ratio")=="1:1"
+            and params.get("keyint")==str(fps*2) and (info["level"]==42 or params.get("scenecut")=="0")):
+        return delivery_args(fps,crf,reference_level=f"{info['level']/10:.1f}"), "1", info
+    args=["-c:v","libx264","-preset","medium","-crf",crf,"-pix_fmt",info["pix_fmt"],
+          "-level:v",f"{info['level']/10:.1f}","-video_track_timescale",str(Fraction(info["time_base"]).denominator)]
+    keys=("ref","bframes","b_pyramid","weightp","weightb","cabac","8x8dct","open_gop","keyint","keyint_min","scenecut")
+    flags=[key.replace("_","-")+"="+params[key] for key in keys if key in params]
+    if flags:
+        args.extend(["-x264-params",":".join(flags)])
+    matrix=info.get("color_space","bt709")
+    if matrix not in ("bt709","bt470bg","smpte170m") or info.get("color_transfer") in ("smpte2084","arib-std-b67"):
+        raise ValueError("この色空間でカラーを揃えられません。「変換して結合」を選択してください / Choose conversion for this color space")
+    for field,option in (("color_range","-color_range"),("color_space","-colorspace"),("color_transfer","-color_trc"),("color_primaries","-color_primaries")):
+        args.extend([option,info.get(field,"unknown")])
+    return args, ("1" if info.get("sample_aspect_ratio")=="1:1" else "0"), info
 
 
 def frame_color_tags(tags):
@@ -248,16 +258,57 @@ def frame_color_tags(tags):
         (("range","color_range"),("colorspace","color_space"),("color_trc","color_transfer"),("color_primaries","color_primaries")))
 
 
+def copy_issues(info,size,fps,frames):
+    reasons=[]
+    if info["frames"]!=frames:
+        reasons.append(f"尺 / Frame count mismatch ({info['frames']} → {frames})")
+    if (info["width"],info["height"])!=tuple(size):
+        reasons.append(f"解像度 / incompatible size ({info['width']}×{info['height']} → {size[0]}×{size[1]})")
+    if Fraction(info["fps"])!=fps or not info["cfr"]:
+        reasons.append(f"FPS ({info['fps']} → {fps} CFR)")
+    if not info["first_key"] or info["codec_name"]!="h264":
+        reasons.append("H.264・先頭キーフレーム / H.264 and initial keyframe required")
+    if any(float(x.get("rotation",0)) for x in info.get("side_data_list",[])):
+        reasons.append("回転補正 / video rotation")
+    if info.get("sample_aspect_ratio") not in (None,"0:1","1:1","N/A"):
+        reasons.append("画素縦横比 / square pixels required")
+    return reasons
+
+
+def check_join_reference(info,label):
+    reasons=copy_issues(info,(info["width"],info["height"]),Fraction(info["fps"]),info["frames"])
+    if info.get("codec_tag_string")!="avc1" or Fraction(info["time_base"]).numerator!=1:
+        reasons.append("MP4のAVC映像 / MP4 AVC stream")
+    if info.get("color_space") not in (None,"bt709","bt470bg","smpte170m") or info.get("color_transfer") in ("smpte2084","arib-std-b67"):
+        reasons.append("SDR色空間 / SDR color space")
+    if reasons:
+        raise ValueError(f"{label} · 基準にできません。別のシーンを選んでください / Choose another reference scene: "+", ".join(reasons))
+
+
 def assemble(plan,output,report=None):
     w,h = plan["size"]
-    fps = plan["fps"]
-    copy_video=plan.get("encoding","convert")=="copy"
+    fps = Fraction(str(plan["fps"]))
+    mode=plan.get("encoding","convert")
+    copy_video=mode=="copy"
+    match=mode=="match"
     reference=None
     reference_label=""
     problems=[]
     copied=converted=colored=0
     has_color=any(opt.get("color") for opt in plan.get("segment_options",{}).values())
-    encoding,sar,output_info=(color_encoding(plan,fps) if copy_video and has_color else (delivery_args(fps,size=(w,h)),"1",None))
+    if match:
+        reference_label=plan["reference_scene"]
+        ref_path=next((path for i,(path,kind,_) in enumerate(plan["segments"]) if kind=="video"
+                       and plan["segment_options"].get(str(i),{}).get("scene")==reference_label),None)
+        if ref_path is None:
+            raise ValueError("基準シーンに採用動画がありません / No adopted reference clip")
+        reference=video_info(ref_path)
+        check_join_reference(reference,reference_label)
+        if (w,h)!=(reference["width"],reference["height"]) or fps!=Fraction(reference["fps"]):
+            raise ValueError(reference_label+" · 基準動画が変更されました / Reference video changed; reopen export")
+        encoding,sar,output_info=encoding_like(ref_path,reference,fps)
+    else:
+        encoding,sar,output_info=(color_encoding(plan,fps) if copy_video and has_color else (delivery_args(fps,size=(w,h)),"1",None))
     tags=output_info or dict(color_range="tv",color_space="bt709",color_transfer="bt709",color_primaries="bt709")
     matrix=tags.get("color_space","bt709" if h>=720 or w>=1280 else "smpte170m")
     color_range=tags.get("color_range","tv")
@@ -274,6 +325,7 @@ def assemble(plan,output,report=None):
             options=plan.get("segment_options",{}).get(str(i),{})
             color=scene_color.normalize(options.get("color",{}))
             label=options.get("scene",f"区間 / Segment {i+1}")
+            copy_segment=copy_video
             temporal=f"fps={fps}"
             if kind=="black":
                 source=["-f","lavfi","-i",f"color=black:s={w}x{h}:r={fps}"]
@@ -294,25 +346,27 @@ def assemble(plan,output,report=None):
             else:
                 source=["-i",path]
                 try:
-                    info=video_info(path)
+                    info=reference if match and path==ref_path else video_info(path)
                 except (ValueError,OSError) as exc:
-                    if not copy_video: raise
+                    if not (copy_video or match): raise
                     problems.append(f"{label} · {exc}")
                     continue
-                if copy_video:
-                    reasons=[]
-                    if info["frames"]!=frames:
-                        reasons.append(f"尺 / Frame count mismatch ({info['frames']} → {frames})")
-                    if (info["width"],info["height"])!=(w,h):
-                        reasons.append(f"解像度 / incompatible size ({info['width']}×{info['height']} → {w}×{h})")
-                    if Fraction(info["fps"])!=fps or not info["cfr"]:
-                        reasons.append(f"FPS ({info['fps']} → {fps} CFR)")
-                    if not info["first_key"] or info["codec_name"]!="h264":
-                        reasons.append("H.264・先頭キーフレーム / H.264 and initial keyframe required")
-                    if any(float(x.get("rotation",0)) for x in info.get("side_data_list",[])):
-                        reasons.append("回転補正 / video rotation")
-                    if info.get("sample_aspect_ratio") not in (None,"0:1","1:1","N/A"):
-                        reasons.append("画素縦横比 / square pixels required")
+                if match:
+                    copy_segment=(not color and not copy_issues(info,(w,h),fps,frames)
+                                  and signature(info,COPY_FIELDS)==signature(reference,COPY_FIELDS))
+                    if not copy_segment:
+                        if info.get("color_transfer") in ("smpte2084","arib-std-b67"):
+                            raise ValueError(f"{label} · SDRにトーンマッピングした素材を使用してください / An SDR version is needed for this HDR source")
+                        source,temporal=fit_video(path,info,frames,fps,options.get("fit","hold"),work,str(i))
+                        # Convert known differences in SDR primaries/transfer before filtering or retagging.
+                        space=info.get("color_space") or ("bt709" if info["height"]>=720 else "smpte170m")
+                        primaries=tags.get("color_primaries") or matrix
+                        transfer=tags.get("color_transfer") or "bt709"
+                        if (info.get("color_primaries",primaries)!=primaries or info.get("color_transfer",transfer)!=transfer):
+                            temporal+=(f",colorspace=ispace={space}:iprimaries={info.get('color_primaries',primaries)}"
+                                       f":itrc={info.get('color_transfer',transfer)}:space={matrix}:primaries={primaries}:trc={transfer}")
+                elif copy_video:
+                    reasons=copy_issues(info,(w,h),fps,frames)
                     if reasons:
                         problems.append(label+" · "+", ".join(reasons))
                         continue
@@ -320,8 +374,9 @@ def assemble(plan,output,report=None):
                     source,temporal=fit_video(path,info,frames,fps,options.get("fit","hold"),work,str(i))
                 elif info["frames"]!=frames:
                     raise ValueError(label+" · クリップの尺が一致しません / Frame count mismatch")
-            if copy_video and kind=="video" and not color:
-                run("ffmpeg",["-y",*source,"-map","0:v:0","-an","-c:v","copy",target])
+            if copy_segment and kind=="video" and not color:
+                timescale=["-video_track_timescale",str(Fraction(reference["time_base"]).denominator)] if match else []
+                command=["-y",*source,"-map","0:v:0","-an","-c:v","copy",*timescale,target]
                 copied+=1
             elif color and kind!="black":
                 if kind!="still":
@@ -330,38 +385,50 @@ def assemble(plan,output,report=None):
                 width,height=max(2,2*round(iw*ratio/2)),max(2,2*round(ih*ratio/2))
                 extra,graph=scene_color.graph(color,width,height,temporal,(w,h),fps,sar,matrix,color_range,
                                               frame_tags,tags.get("pix_fmt","yuv420p"))
-                run("ffmpeg",["-y",*source,*extra,"-filter_complex",graph,"-map","[v]","-an",
-                              "-frames:v",frames,*encoding,target])
+                command=["-y",*source,*extra,"-filter_complex",graph,"-map","[v]","-an",
+                         "-frames:v",frames,*encoding,target]
                 colored+=1
                 converted+=kind=="video"
             else:
                 vf=f"{temporal},scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos:out_color_matrix={matrix}:out_range={color_range},pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar={sar}"
-                if has_color: vf+=","+frame_tags
-                run("ffmpeg",["-y",*source,"-map","0:v:0","-an","-vf",vf,"-frames:v",frames,
-                              *encoding,target])
+                if has_color or match: vf+=","+frame_tags
+                command=["-y",*source,"-map","0:v:0","-an","-vf",vf,"-frames:v",frames,*encoding,target]
                 converted+=kind=="video"
-            if copy_video:
+            try:
+                run("ffmpeg",command)
+            except ValueError as exc:
+                raise ValueError(f"{label} · {exc}") from exc
+            if copy_video or match:
                 current=video_info(target)
+                if match and (current["frames"]!=frames or not current["cfr"]):
+                    problems.append(f"{label} · 変換後の尺・FPSが不一致 / Segment timing differs after conversion")
                 if reference is None:
                     reference,reference_label=current,label
                 elif signature(current)!=signature(reference):
                     fields=", ".join(k for k in SIGNATURE_FIELDS if reference.get(k)!=current.get(k))
                     problems.append(f"{reference_label} ↔ {label} · 映像形式 / stream headers differ ({fields})")
-            segments.append("file '"+target.name+"'\n" + f"duration {frames/fps:.9f}\n")
+            segments.append("file '"+target.name+"'\n" + f"duration {float(frames/fps):.9f}\n")
         if problems:
+            if match:
+                raise ValueError(f"基準 {reference_label} に揃えられません。別の基準を選ぶか「変換して結合」を使用してください / Could not match {reference_label}. Choose another reference or re-encode all.\n"+"\n".join(problems))
             raise ValueError("全曲の無劣化結合不可。「変換して結合」を選択してください / Cannot stream-copy the whole MV. Choose conversion.\n"+"\n".join(problems))
         manifest=work/"list.txt"
         manifest.write_text("".join(segments),encoding="ascii")
         target=work/"out.mp4"
         if report:
             report("映像を結合・音声を処理 / Joining segments and muxing audio")
+        join_timescale=["-video_track_timescale",str(Fraction(reference["time_base"]).denominator)] if match else []
         run("ffmpeg",["-y","-f","concat","-safe",1,"-i",manifest,"-i",plan["audio"],"-map","0:v:0","-map","1:a:0",
-                      "-c:v","copy","-c:a","aac","-b:a","256k","-movflags","+faststart",target])
+                      "-c:v","copy",*join_timescale,"-c:a","aac","-b:a","256k","-movflags","+faststart",target])
         if report:
             report("書き出した動画の尺を確認 / Verifying exported video")
         if inspect_clip(target)[2]!=sum(x[2] for x in plan["segments"]):
             raise ValueError("書き出しのフレーム数が不一致 / Export frame count differs")
+        if match:
+            joined=video_info(target)
+            if not joined["cfr"] or Fraction(joined["fps"])!=fps or signature(joined)!=signature(reference):
+                raise ValueError(f"{reference_label} · 結合結果が基準の形式・FPSと一致しません / Final stream does not match the reference")
         os.replace(target,output)
-    return {"encoding":"copy" if copy_video else "convert", "copied_clips":copied,"colored_clips":colored,
-            "reencoded_clips":converted, "size":[w,h], "fps":fps,
+    return {"encoding":mode, "copied_clips":copied,"colored_clips":colored,
+            "reencoded_clips":converted, "size":[w,h], "fps":plan["fps"],
             "audio":"continuous master encoded once to AAC 256k"}

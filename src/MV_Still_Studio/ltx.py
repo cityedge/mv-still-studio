@@ -276,9 +276,12 @@ def stage(full, mode, key, job, *, pass2_strength=None, pass2_seed=None):
     video = graph["273"]["inputs"]
     video.update(filename_prefix="MV_Studio/"+job, save_output=True, save_metadata=False)
     outputs = ["273"]
-    first_only = mode in ("draft","rough")
+    first_only = mode in ("draft","rough","direct")
     msr = "msr:loader" in graph
     if first_only:
+        if mode == "direct":
+            # This named eight-step recipe uses the distilled schedule even if the project customizes pass 1.
+            graph["218:209"]["inputs"]["sigmas"] = ltx_graph.TEMPLATE["218:209"]["inputs"]["sigmas"]
         if "delivery_resize" in graph:
             video["images"] = graph["delivery_resize"]["inputs"]["image"]
         clean_video = ["219:903",2] if msr else [SPLIT,0]
@@ -340,7 +343,7 @@ def execute(root, job, mode, parent, snap, progress, server=None):
             options = model_options(cfg["options"])
             if options["use_gguf_model"] and str(options["ltx_version"]) == "2.3":
                 options["unet_name"] = snap.get("gguf_model") or resolve_gguf(server, cfg["options"])
-            size = snap["render_size"] if mode == "rough" else pass1_dimensions(cfg)
+            size = snap["render_size"] if mode in ("rough","direct") else pass1_dimensions(cfg)
             if reference.get("enabled"):
                 snap = {**snap, "video_reference": video_reference.clip_reference(snap, mode)}
             full = ltx_graph.build(snap, options, image, work, size, before, frames)

@@ -35,7 +35,7 @@ def effective(reference, cfg):
 
 def for_stage(values, mode):
     """A rough clip or a pass-1 checkpoint has only used the first guide."""
-    if mode in ("rough", "draft"):
+    if mode in ("rough", "draft", "direct"):
         return {k: v for k, v in values.items() if k != "msr_guide2_strength"}
     return values
 

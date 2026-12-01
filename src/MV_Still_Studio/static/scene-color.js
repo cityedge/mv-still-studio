@@ -7,6 +7,7 @@ const sceneColorControls=[
   ["vignette","ビネット","Vignette",0,100]
 ];
 let vignetteMask, dialogColorView;
+const flipHorizontalLabel=()=>tr("左右反転","Flip horizontally");
 
 // The normal, expanded and settings previews use the same renderer. A neutral
 // scene displays its original HTML media element without allocating frame buffers.
@@ -88,7 +89,9 @@ class SceneColorView {
       balance.fillStyle="rgb("+channels.join(",")+")";balance.fillRect(0,0,w,h);balance.restore();
       picture=this.balanced;filters.unshift("brightness("+peak+")");
     }
-    ctx.save();ctx.globalCompositeOperation="copy";ctx.filter=filters.join(" ")||"none";ctx.drawImage(picture,0,0,w,h);ctx.restore();
+    ctx.save();
+    if(c.flip_horizontal){ctx.translate(w,0);ctx.scale(-1,1);}
+    ctx.globalCompositeOperation="copy";ctx.filter=filters.join(" ")||"none";ctx.drawImage(picture,0,0,w,h);ctx.restore();
     if(c.vignette){
       if(!vignetteMask){vignetteMask=new Image();vignetteMask.src="/scene-vignette.png";}
       if(vignetteMask.complete&&vignetteMask.naturalWidth){
@@ -154,7 +157,14 @@ function sceneColorDialog(s){
     }
     asset.src=mediaURL(src.url);
   }else stage.append(el("div","preview-blank",tr("画像・動画なし","No visual yet")));
-  const knobs=[];
+  const mirror=el("input"),mirrorLabel=el("label","checkline");
+  mirror.type="checkbox";mirror.disabled=readonly;mirror.checked=!!values.flip_horizontal;
+  mirror.onchange=()=>{
+    if(mirror.checked)values.flip_horizontal=1;else delete values.flip_horizontal;
+    display();
+  };
+  mirrorLabel.append(mirror,flipHorizontalLabel());sliders.append(mirrorLabel);
+  const knobs=[()=>{mirror.checked=!!values.flip_horizontal;}];
   for(const [key,ja,label,min,max] of sceneColorControls){
     const row=el("label","color-control"),slider=el("input"),output=el("output");
     slider.type="range";slider.min=min;slider.max=max;slider.step=1;slider.disabled=readonly;slider.dataset.color=key;

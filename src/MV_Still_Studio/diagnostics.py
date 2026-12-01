@@ -99,7 +99,7 @@ class Recorder:
         self.summary = {
             "schema": 1, "session": SESSION, "run": self.path.name, "job": row["job"],
             "project": row.get("pid"), "cut": row.get("cut"), "family": family,
-            "mode": row.get("mode") or row.get("kind") or snap.get("f", {}).get("image_method"),
+            "mode": snap.get("generation_method") or row.get("mode") or row.get("kind") or snap.get("f", {}).get("image_method"),
             "seed": row.get("seed", snap.get("seed")), "edit_seed": row.get("editseed"),
             "created": row.get("created"), "started_at": utc(), "status": "running",
             "server": server, "previous_job": LAST, "handoff": handoff,

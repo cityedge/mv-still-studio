@@ -7,6 +7,7 @@ const V = (name,body={}) => act("motion/"+name,body);
 const videoView = s => viewByCut.get(pid+"/"+s.id) || boardView;
 const videoSrc = id => mediaURL("/videos/"+id+".mp4");
 function modeName(mode) {
+  if(mode==="direct") return tr("完成・フル解像度8ステップ","Final · full-resolution 8 steps");
   if(mode==="image") return tr("静止画","Still image");
   if(mode==="rough") return tr("ラフ試写","Quick preview");
   if(mode==="upscale") return tr("超解像","Upscale");
@@ -68,7 +69,7 @@ function boardDisplayControls() {
   if(filter.dataset.menu!==menuKey) {
     filter.replaceChildren(option("all",tr("全部","All")));
     if(boardView==="video")filter.append(option("upscale",tr("超解像のみ","Upscale only")),
-      option("final",tr("2パスのみ","Pass 2 only")),option("draft",tr("1パスのみ","Pass 1 only")),option("rough",tr("ラフのみ","Rough only")));
+      option("final",tr("完成のみ","Final only")),option("draft",tr("1パスのみ","Pass 1 only")),option("rough",tr("ラフのみ","Rough only")));
     filter.append(option("adopted",tr("採用のみ","Adopted only")),option("unadopted",tr("不採用のみ","Unadopted only")));
     filter.dataset.menu=menuKey;
   }
@@ -302,17 +303,18 @@ function videoPrompt(s) {
 function generationName(mode) {
   return mode==="final"?tr("完成まで生成（2パス）","Generate final (2 passes)"):modeName(mode);
 }
-function quickVideoButton(label,mode,entry,cls="",hint="") {
+function quickVideoButton(label,mode,entry,cls="",hint="",reviewQuick=false) {
   const group=el("span","seed-split");
-  const quick=btn(label,()=>queueVideos(mode,[entry]),cls);
+  const quick=btn(label,()=>queueVideos(mode,[entry],reviewQuick),cls);
   quick.title=hint;
   const review=btn("▾",()=>queueVideos(mode,[entry],true,true));
-  review.title=label+" · "+tr("Seedを指定して生成","Set seed for this run");
+  review.title=label+" · "+(mode==="draft"?tr("生成方式・Seed設定","Generation method and seed"):tr("Seedを指定して生成","Set seed for this run"));
   review.setAttribute("aria-label",review.title);
   group.append(quick,review);
   return group;
 }
 function seedLabel(key,mode) {
+  if(mode==="direct")return "Seed";
   if(mode==="rough")return tr("ラフSeed","Rough seed");
   return key==="seed"?tr("第1パスSeed","Pass 1 seed"):tr("第2パスSeed","Pass 2 seed");
 }
@@ -356,10 +358,32 @@ function reviewSeeds(list,item,mode,expanded,initial) {
     return edits;
   };
 }
-async function queueVideos(mode,entries,review=false,openSeeds=false,initial={}) {
-  const owner=pid,plan=await V("render-plan",{mode,entries});
+function canChooseDirect(baseMode,entries) {
+  if(!["draft","final"].includes(baseMode)||entries.length!==1||entries[0].draft)return false;
+  const entry=entries[0],scene=state.cuts.find(s=>s.id===entry.id);
+  if(!scene)return false;
+  const rough=entry.rough||(!entry.still&&!entry.restart&&scene.rough);
+  const model=rough?scene.clips.find(x=>x.job===rough)?.model:scene.video_model?.effective;
+  return model==="2.5";
+}
+async function queueVideos(mode,entries,review=false,openSeeds=false,initial={},baseMode=mode) {
+  const owner=pid;
   const readers=new Map();
   const edits=()=>Object.fromEntries(Array.from(readers,([id,read])=>[id,read()]));
+  let p,method;
+  if(review&&canChooseDirect(baseMode,entries)) {
+    p=openDlg(generationName(mode));
+    method=field(p,tr("今回の生成方式","Generation method for this run"),"","select");
+    method.append(option(baseMode,generationName(baseMode)),option("direct",tr("作品サイズで直接完成（8ステップ）","Finish at project size (8 steps)")));
+    method.value=mode;
+    method.onchange=()=>perform(async()=>{
+      const next=method.value;
+      method.value=mode;
+      await queueVideos(next,entries,true,openSeeds,edits(),baseMode);
+    });
+  }
+  const plan=await V("render-plan",{mode,entries});
+  if(pid!==owner||(method&&(!method.isConnected||!$("dialog").open)))return;
   const start=async()=>{
     if(pid!==owner)throw Error(tr("プロジェクトが変わりました。開き直してください","Project changed; reopen this action"));
     const overrides=edits(),specified=entries.map(entry=>({...entry,...overrides[entry.id]}));
@@ -372,8 +396,10 @@ async function queueVideos(mode,entries,review=false,openSeeds=false,initial={})
     await refresh(true);toast(result.count+tr("シーンを予約"," scenes queued"));
   };
   if(!review&&!plan.warnings.length&&!plan.entries.some(x=>x.padding_changed||x.model_changed||x.reference_changed||x.input_changed||x.scale_changed||x.guide_changed))return start();
-  const p=openDlg(generationName(mode));
-  p.append(el("p","info",tr("1パスの仕上げには元のモデル・プロンプト・参照画像と、仕上げ予約時のMSR第2パスGuide強度を使います。ラフから続けるときは、元のモデル・入力と現在のプロンプトを使い、Seedは空欄ならラフから引き継ぎます。",
+  if(!p)p=openDlg(generationName(mode));
+  p.append(el("p","info",mode==="direct"
+    ?tr("作品サイズで8ステップ生成し、完成候補に保存します。ラフから生成する場合は、そのSeedを引き継ぎます。","Generate eight steps at project resolution and save a final candidate. Generating from a rough clip inherits its seed.")
+    :tr("1パスの仕上げには元のモデル・プロンプト・参照画像と、仕上げ予約時のMSR第2パスGuide強度を使います。ラフから続けるときは、元のモデル・入力と現在のプロンプトを使い、Seedは空欄ならラフから引き継ぎます。",
     "Finishing pass 1 keeps its model, prompt and reference image. The MSR pass 2 guide strength is set when you queue the finish. Continuing a rough uses its model and input with the current prompt. Leave the seed blank to keep the rough seed.")));
   const plans=el("div","generation-plan");
   for(const item of plan.entries) {
@@ -383,7 +409,7 @@ async function queueVideos(mode,entries,review=false,openSeeds=false,initial={})
     const route=item.route==="draft"?tr("この1パスの続き → 第2パスのみ","Continue this pass 1 → pass 2 only")
       :item.route==="rough"?tr("ラフから → ","From rough → ")+(mode==="final"?tr("1パス＋第2パス","pass 1 + pass 2"):modeName(mode))
       :tr("新規生成","Generate from scratch");
-    list.append(el("p","",item.id+" · LTX "+(item.model||"2.3")+" · "+(item.t2v?"T2V":"I2V")+(mode==="rough"?"":" · "+scaleLabel(item.scale))+" · "+route));
+    list.append(el("p","",item.id+" · LTX "+(item.model||"2.3")+" · "+(item.t2v?"T2V":"I2V")+(mode==="direct"?" · "+item.size.join("×"):mode==="rough"?"":" · "+scaleLabel(item.scale))+" · "+route));
     readers.set(item.id,reviewSeeds(list,item,mode,openSeeds,initial[item.id]||{}));
     if(item.reference?.enabled)list.append(el("p","info",msrReferenceText(item.reference)));
     if(item.reference_changed)list.append(el("p","warn",tr("現在の人物参照と1パス生成時の条件が異なります。この候補の仕上げには元の参照画像・第1パスの結果を使います。",
@@ -398,7 +424,7 @@ async function queueVideos(mode,entries,review=false,openSeeds=false,initial={})
       if(item.input_changed)list.append(el("p","warn",tr("元の候補の入力方式を引き継ぎます。現在のシーン指定は","Continuing uses the original input mode. The scene now uses ")+(item.t2v?"I2V":"T2V")));
       list.append(btn(item.id+tr("を現在の設定で最初から生成"," · Start fresh with current settings"),()=>{
         if(pid!==owner)throw Error(tr("プロジェクトが変わりました","Project changed"));
-        return queueVideos(mode,entries.map(x=>x.id===item.id?{id:x.id,restart:true}:x),true,false,edits());
+        return queueVideos(mode,entries.map(x=>x.id===item.id?{id:x.id,restart:true}:x),true,false,edits(),baseMode);
       }));
     }
     if(item.padding)list.append(el("p",item.padding_changed?"warn":"info",
@@ -407,7 +433,8 @@ async function queueVideos(mode,entries,review=false,openSeeds=false,initial={})
       "These differ from the current scene settings. Generate a new pass 1 to use the changed extra frames.")));
   }
   p.append(plans);
-  const run=btn(generationName(mode)+" × "+entries.length,async()=>{await start();closeDlg();},"primary");
+  const runLabel=mode==="direct"?plan.entries[0].size.join("×")+tr("・8ステップで完成を生成"," · Generate 8-step final"):generationName(mode)+" × "+entries.length;
+  const run=btn(runLabel,async()=>{await start();closeDlg();},"primary");
   if(plan.warnings.length) {
     p.append(el("p","warn",plan.warnings.join(", ")+tr("：完成した1パス候補がありますが、採用されていません。今回の生成では使わず、1パス目から作り直します。候補を引き継ぐ場合は、キャンセルして採用してください。",
       ": completed pass-1 candidates exist but are not adopted. This run will start again from pass 1. To continue an existing candidate, cancel and adopt it first.")));
@@ -422,7 +449,7 @@ function videoBatch(mode,all=false) {
     const scenes=state.cuts.filter(s=>s.upscale_source&&(all
       ?!s.upscales?.some(x=>x.source===s.upscale_source.job&&!x.stale&&["queued","running","done"].includes(x.status))
       :marked.has(s.id)));
-    if(!scenes.length)throw Error(tr("超解像できる2パス完成動画がありません","No completed pass-2 clips to upscale"));
+    if(!scenes.length)throw Error(tr("超解像できる完成動画がありません","No final clips to upscale"));
     return upscaleDialog(scenes.map(s=>({id:s.id,source:s.upscale_source.job})));
   }
   const entries=state.cuts.filter(s=>{
@@ -512,12 +539,13 @@ function sceneControls(s,video,utilities,tools) {
   },s.t2v,tr("開始画像なしで動画を生成。画像候補を採用するとI2Vに戻ります。","Generate video without a starting still. Adopting a still switches back to I2V."));
   toggle.setAttribute("aria-pressed",String(!!s.t2v));
   const effects=sceneColorControls.filter(([key])=>s.color?.[key]).map(([key,ja,label])=>tr(ja,label)+" "+s.color[key]+(key==="hue"?"°":"%"));
+  if(s.color?.flip_horizontal)effects.unshift(flipHorizontalLabel());
   const color=sceneSetting(tr("カラー","Color"),()=>sceneColorDialog(s),effects.length,
     effects.join(" · ")||tr("プレビューと書き出しのカラーを調整","Adjust the look of previews and exports"),"scene-color-button");
   if(video) {
     const upscale=btn(tr("超解像","Upscale"),()=>upscaleDialog([{id:s.id,source:s.upscale_source.job}]));
     upscale.disabled=!s.upscale_source;
-    if(upscale.disabled)upscale.title=tr("完成した2パスまたは取り込み動画が必要です","Requires a finished two-pass or imported video");
+    if(upscale.disabled)upscale.title=tr("完成動画または取り込み動画が必要です","Requires a final or imported clip");
     generateRow.append(quickVideoButton(tr("ラフ","Quick"),"rough",{id:s.id}),
       btn(tr("1パス生成","Pass 1"),()=>queueVideos("draft",[{id:s.id}],true)),
       btn(tr("完成まで生成","Generate final"),()=>queueVideos("final",[{id:s.id}],true)),upscale);
@@ -807,7 +835,7 @@ function refreshVideoDetail() {
 
 function clipDialog(s,x) {
   if(x.repair)return repairedClipDialog(s,x);
-  const p=openDlg(s.id+" · "+(x.external?tr("取り込み動画","Imported video"):"LTX "+(x.model||"2.3")+" · "+modeName(x.mode)));
+  const p=openDlg(s.id+" · "+(x.external?tr("取り込み動画","Imported video"):"LTX "+(x.model||"2.3")+" · "+modeName(x.generation_method||x.mode)));
   videoDetailProgress(p,s,x,"clips");
   if(x.external) {
     mediaPlayer(p,videoSrc(x.job));
@@ -857,15 +885,16 @@ function clipDialog(s,x) {
     actions(p,find);p.append(message);
   }
   const seeds=el("div","clip-seeds");p.append(seeds);
-  if(x.mode!=="rough"&&!x.external)p.append(el("p","info",tr("生成時の倍率 ","Generation scale ")+scaleLabel(x.scale)));
+  if(x.generation_method==="direct")p.append(el("p","info",tr("作品サイズ ","Project size ")+x.size.join("×")));
+  else if(x.mode!=="rough"&&!x.external)p.append(el("p","info",tr("生成時の倍率 ","Generation scale ")+scaleLabel(x.scale)));
   if(x.padding)p.append(el('p','info',tr('生成時の追加フレーム：','Extra frames used: ')+paddingText(x.padding,x.fps)));
   if(x.reference?.enabled)p.append(el('p','info',msrReferenceText(x.reference)));
   p.append(el("p","info",tr("歌唱ガイド音源 · ","Singing guide audio · ")+guideLabel(x.use_vocals)));
   actions(p,btn(diagnosticName(),()=>diagnosticsDialog(x.job)),candidateDeleteButton("video",x));
   const details=el("pre","recipe");p.append(details);
   return V("clip",{job:x.job}).then(obj=>{
-    clipSeedRow(seeds,"seed",obj.seed??x.seed,x.mode);
-    if(x.mode==="final")clipSeedRow(seeds,"pass2_seed",obj.pass2_seed);
+    clipSeedRow(seeds,"seed",obj.seed??x.seed,x.generation_method||x.mode);
+    if(x.mode==="final"&&!x.generation_method)clipSeedRow(seeds,"pass2_seed",obj.pass2_seed);
     details.textContent=JSON.stringify(obj,null,2);
   });
 }
@@ -874,7 +903,7 @@ function latestClipCandidates(mode) {
   return state.cuts.filter(s=>!s[mode]&&s.clips.some(x=>x.mode===mode&&x.status==="done"&&!x.stale));
 }
 function chooseLatestVideos(mode) {
-  const p=openDlg((mode==="final"?tr("完成動画（2パス・取り込み）","Final clips (pass 2 or imported)"):modeName(mode))+" · "+tr("最新の未採用を一括採用","Adopt latest where undecided"));
+  const p=openDlg((mode==="final"?tr("完成動画","Final clips"):modeName(mode))+" · "+tr("最新の未採用を一括採用","Adopt latest where undecided"));
   p.append(el("p","info",tr("選んだ種類が未採用のシーンだけに、最新の完成候補を採用します。採用済みの候補は保持します。生成中・失敗・音源や区間が変わった候補は対象外です。",
     "Adopt the latest completed clip where the selected video type has no choice yet. Existing choices are kept. Pending, failed, and clips with outdated audio or timing are skipped.")));
   const adopt=async ids=>{
@@ -894,7 +923,7 @@ function videoStrip(s,strip,candidates) {
   candidates.forEach((x,index)=>{
     const simple=boardDisplay.simple&&index>0;
     if(x.kind==="upscale") {upscaleCard(s,x,strip,simple);return;}
-    const mode=modeName(x.mode);
+    const mode=modeName(x.generation_method||x.mode);
     const chosen=x.job===s[x.mode];
     const box=el("div","tile vcard"+(chosen?" chosen":""));
     const open=()=>{const scene=state.cuts.find(c=>c.id===s.id)||s;return clipDialog(scene,scene.clips.find(c=>c.job===x.job)||x);};
@@ -902,7 +931,7 @@ function videoStrip(s,strip,candidates) {
       box.append(videoCandidatePreview(simple,videoSrc(x.job),tr("再生","Play"),open));
       const choice=choiceButton(chosen,async()=>{await V("pick",{job:x.job,clear:chosen});await refresh();toast(t(chosen?"unchosen":"restored"));});
       choice.title=x.mode==="final"?tr("完成MVに使う候補","Candidate for the final MV"):tr("この描写を次の生成へ引き継ぐ","Use this depiction for the next generation");box.append(choice);
-      if(x.mode==="final"&&!x.stale) box.append(btn(x.external?tr("この動画を超解像","Upscale this clip"):tr("この2パスを超解像","Upscale this pass 2"),()=>upscaleDialog([{id:s.id,source:x.job}])));
+      if(x.mode==="final"&&!x.stale) box.append(btn(tr("この動画を超解像","Upscale this clip"),()=>upscaleDialog([{id:s.id,source:x.job}])));
       if(x.mode==="draft"&&x.cached&&!x.stale) box.append(quickVideoButton(tr("この1パスを仕上げる","Finish this pass 1"),"final",{id:s.id,draft:x.job}));
       if(x.mode==="rough") {
         const hint=x.t2v?tr("このラフのモデル・Seedを使い、現在の動画プロンプトでT2Vを生成","Use this rough's model and seed for T2V with the current prompt"):tr("このラフのモデル・画像・Seedと、現在の動画プロンプト・モデル設定を使用","Use this rough's model, still and seed with the current prompt and model settings");
@@ -969,17 +998,39 @@ function exportsDialog() {
   const encodingLabel=el("label","field",tr("本番の結合方法","Final joining method")),encoding=el("select");
   encoding.setAttribute("aria-label",tr("本番の結合方法","Final joining method"));
   encoding.append(option("copy",tr("無劣化結合（形式不一致なら停止）","Lossless join (stop on incompatibility)")),
+    option("match",tr("基準シーンに合わせて結合（必要なシーンだけ再圧縮）","Match a reference scene (re-encode only where needed)")),
     option("convert",tr("変換して結合（再圧縮あり）","Convert and join (re-encode)")));
   encodingLabel.append(encoding);p.append(encodingLabel);
+  const referencePanel=el("div");p.append(referencePanel);
+  const reference=field(referencePanel,tr("結合の基準シーン","Reference scene for joining"),"","select");
+  referencePanel.append(el("p","info",tr("採用動画のカラー適用前の形式（寸法・FPSなど）を基準にします。基準には固定FPSのH.264・SDRを選んでください。基準シーンにも、そのシーンのカラーや尺調整を反映します。",
+    "The adopted clip’s format before grading sets the output size and frame rate. Choose a constant-frame-rate H.264 SDR clip. Grading and timing adjustments apply to each scene, including the reference.")));
+  const listReferences=()=>{
+    const previous=reference.value,upscaled=source.value==="upscaled";
+    const choices=state.cuts.filter(s=>{
+      if(s.num==null)return false;
+      const adopted=upscaled?s.upscaled:s.final;
+      return (upscaled?s.upscales:s.clips)?.some(x=>x.job===adopted&&x.status==="done"&&!x.stale);
+    }).sort((a,b)=>a.num-b.num);
+    reference.replaceChildren(...choices.map(s=>option(s.id,[s.id,s.f.lyric||s.f.section].filter(Boolean).join(" · "))));
+    if(choices.some(s=>s.id===previous))reference.value=previous;
+    if(!choices.length)reference.append(option("",tr("採用した動画がありません","No adopted clips")));
+    reference.disabled=!choices.length;
+    referencePanel.hidden=encoding.value!=="match";
+  };
+  source.onchange=encoding.onchange=()=>{listReferences();updateExportViews();};
+  listReferences();
   p.append(el("p","info",tr("無劣化結合ではカラー設定のあるシーンだけを加工し、形式と尺が揃った映像を結合します。「変換して結合」は全編を再圧縮します。超解像版は全シーンで採用が必要です。音声は原曲からAACへ1回変換します。",
     "Lossless joining encodes scenes with color effects and copies untouched clips. Formats and scene lengths must match. Conversion re-encodes the whole MV. Upscaled output requires an adopted upscale in every scene. The song is encoded once to AAC.")));
-  p.append(el("p","info",tr("プレビュー動画は超解像→完成（2パス・取り込み）→1パス→ラフの順で、各段階の採用動画、なければ最新の完成候補を使います。動画がなければ採用画像または最新画像、素材がなければ黒画面です。上の動画選択は完成MVだけに適用します。原曲は先頭から連続して再生します。",
-    "Preview video uses upscale → final (pass 2 or imported) → pass 1 → rough, preferring the adopted clip then the latest completed candidate at each stage. It falls back to the adopted or latest still, then black. The source selection above applies only to the final MV. One continuous song spans the timeline.")));
+  p.append(el("p","info",tr("プレビュー動画は超解像→完成（取り込みを含む）→1パス→ラフの順で、各段階の採用動画、なければ最新の完成候補を使います。動画がなければ採用画像または最新画像、素材がなければ黒画面です。上の動画選択は完成MVだけに適用します。原曲は先頭から連続して再生します。",
+    "Preview video uses upscale → final (including imports) → pass 1 → rough, preferring the adopted clip then the latest completed candidate at each stage. It falls back to the adopted or latest still, then black. The source selection above applies only to the final MV. One continuous song spans the timeline.")));
   attachExportHistory(p);
-  const start=async()=>{await V("assemble",{mode:'final',upscaled:source.value==="upscaled",encoding:encoding.value});await refresh(true);};
+  const start=async()=>{await V("assemble",{mode:'final',upscaled:source.value==="upscaled",encoding:encoding.value,
+    ...(encoding.value==="match"?{reference_scene:reference.value}:{})});await refresh(true);};
   const run=btn(tr("本番MP4を書き出す","Export final MP4"),start,"primary");
   run.onclick=()=>perform(async()=>{run.disabled=true;try{await start();}finally{updateExportViews();}});
-  activeExportView.button=run;actions(p,run);updateExportViews();
+  activeExportView.button=run;activeExportView.missingReference=()=>encoding.value==="match"&&!reference.value;
+  actions(p,run);updateExportViews();
 }
 const cleanupName=kind=>({
   unadopted:tr("不採用を削除","Delete unadopted"),
@@ -1005,8 +1056,8 @@ async function videoCleanupDialog(kind,target=null) {
     ?tr("静止画が採用済みのシーンで、他の静止画候補を削除します。採用がないシーンの完成画像は残します。取り消し・失敗は採用に関係なく削除します。",
       "Delete other still candidates where a still is adopted. Keep completed stills in undecided scenes. Cancelled and failed entries are deleted regardless of adoption.")
     :kind==="unadopted"
-    ?tr("取り消し・失敗は採用の有無に関係なく削除します。完成動画は、ラフ・1パス・2パスそれぞれで採用がある場合だけ、それ以外を削除します。採用がない段階の完成動画は残します。",
-      "Cancelled and failed entries are deleted regardless of adoption. Completed clips are handled separately for rough, pass 1 and pass 2: other clips are deleted only where that stage has an adopted clip. Undecided completed clips are kept.")
+    ?tr("取り消し・失敗は採用の有無に関係なく削除します。ラフ・1パス・完成の各段階に採用があれば、同じ段階の他の候補を削除します。未採用の段階では生成済みの候補を残します。",
+      "Cancelled and failed entries are deleted regardless of adoption. For rough, pass 1 and final, other completed candidates are deleted only where that stage has an adopted clip.")
     :tr("完成した2パスの元になった1パスを削除します。元の1パスが採用済みでも削除し、その1パスの採用を解除します。",
       "Delete pass-1 bases that have a completed pass-2 result. An adopted pass-1 base is also deleted and its adoption is cleared.")));
   const loading=el("p","info",tr("削除対象を確認中…","Checking cleanup candidates…"));p.append(loading);
@@ -1034,7 +1085,7 @@ async function videoCleanupDialog(kind,target=null) {
   if(cancelled)p.append(el("p","info",tr("取り消し済み ","Cancelled entries: ")+cancelled));
   if(plan.entries.some(x=>x.retained_inputs?.length))p.append(el("p","info",tr("単体超解像の入力素材として登録された元ファイルは残します。","Files registered as standalone-upscale inputs are retained.")));
   const list=el("div","cleanup-list");
-  for(const item of plan.entries)list.append(el("p","",item.cut+" · "+modeName(item.mode)+" · …"+item.job.slice(-8)
+  for(const item of plan.entries)list.append(el("p","",item.cut+" · "+(item.mode==="final"?tr("完成","Final"):modeName(item.mode))+" · …"+item.job.slice(-8)
     +(item.adopted?tr("（採用中）"," (adopted)"):"")+(item.retry?tr("（ファイル削除を再試行）"," (retry file removal)"):"")));
   p.append(list);
   if(plan.protected?.length){

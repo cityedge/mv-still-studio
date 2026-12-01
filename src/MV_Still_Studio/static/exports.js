@@ -37,7 +37,7 @@ function updateExportViews() {
       if(!rows.length)view.history.append(el("p","info",tr("まだ書き出しはありません","No exports yet")));
       view.key=key;
     }
-    if(view.button)view.button.disabled=items.some(x=>x.mode==='final'&&x.status==='running')||!!state.project?.readonly;
+    if(view.button)view.button.disabled=items.some(x=>x.mode==='final'&&x.status==='running')||!!state.project?.readonly||!!view.missingReference?.();
   }
   const bar=$("exportStatus");
   if(bar&&key!==exportStatusKey) {

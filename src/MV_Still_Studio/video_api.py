@@ -197,7 +197,7 @@ def post(s,h,path,query,raw):
             info=infos[url]
             if snap.get('video_reference',{}).get('enabled'):
                 ltx_msr.require(info,cfg['options'])
-            needed=[] if body['mode']=='rough' else ['MVStudioNextSaveAV'] if item['route']!='draft' else []
+            needed=[] if body['mode'] in ('rough','direct') else ['MVStudioNextSaveAV'] if item['route']!='draft' else []
             if body['mode']=='final':needed.append('MVStudioNextLoadAV')
             if any(kind not in info for kind in needed):
                 raise ValueError("Install_LTX_Nodes.cmd を実行してComfyUIを再起動 / Install the supplied nodes and restart ComfyUI")
@@ -364,7 +364,7 @@ def post(s,h,path,query,raw):
             if not row:
                 raise ValueError("Unknown clip")
             snap=json.loads(row["snap"])
-            if row["mode"]=="final" and "external" not in snap and "face_repair" not in snap and "pass2_seed" not in snap:
+            if row["mode"]=="final" and snap.get("generation_method")!="direct" and "external" not in snap and "face_repair" not in snap and "pass2_seed" not in snap:
                 # Older finals have no explicit pass-2 seed in their snapshot.
                 for job,filename in ((body["job"],"prompt.api.json"),(row["parent"],"full.json")):
                     if not job:

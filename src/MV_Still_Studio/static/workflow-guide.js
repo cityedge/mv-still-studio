@@ -79,8 +79,8 @@ class WorkflowGuide {
        "This stage is ready when every scene has an executable video prompt, including provisional prompts from skill step 6. Export adopted stills for the skill to check framing, mouths and motion. Import only its updates.json to preserve your still-prompt edits."],
       ["ラフ → 1パス → 2パスを試し、好きな描写を段階ごとに採用します。採用ラフは画像・Seedを、採用1パスは潜在データを次へ引き継ぎます。シーンのLTXボタンでモデルと生成倍率を、追加フレームで前後の余白を変更できます。新しい文や倍率を反映するには1パスから生成し直します。",
        "Try rough → pass 1 → pass 2 and adopt the depiction you prefer at each stage. Adopted roughs carry their still and seed. Pass 1 carries its latent checkpoint. Use the scene’s LTX button for the model and generation scale, and Frame padding for the lead and tail. Generate a new pass 1 to apply a new prompt or scale."],
-      ["必要なら完成動画（2パス・取り込み）を超解像します。採用した候補を優先し、未採用なら最新の完成候補を使います。結果を確認・採用してから本番MP4を書き出します。超解像は任意です。プレビュー動画は未採用や途中段階も含む通し確認用で、本番出力とは異なります。",
-       "Optionally upscale final clips (pass 2 or imported). Studio uses the adopted candidate, or the latest completed candidate if none is adopted. Review and adopt the results, then export the final MP4. Preview movies can include unadopted or intermediate material; they serve a different purpose from final export."]
+      ["必要なら完成動画（取り込みを含む）を超解像します。採用した候補を優先し、未採用なら最新の完成候補を使います。結果を確認・採用してから本番MP4を書き出します。超解像は任意です。プレビュー動画は未採用や途中段階も含む通し確認用で、本番出力とは異なります。",
+       "Optionally upscale final clips, including imports. Studio uses the adopted candidate, or the latest completed candidate if none is adopted. Review and adopt the results, then export the final MP4. Preview movies can include unadopted or intermediate material; they serve a different purpose from final export."]
     ];
     p.append(el("p","workflow-description",tr(...descriptions[index])));
     const node=el("div","workflow-detail-progress");node.setAttribute("role","status");p.append(node);
