@@ -107,6 +107,18 @@ def examine(c,pid,cues):
             "new_count":mapping.count("")}
 
 
+def has_production_prompt(fields):
+    return any(fields.get(key,"").strip() for key in ("image_prompt","image_edit_prompt","video_prompt"))
+
+
+def production_scene_ids(c,pid):
+    """Scenes with a decided input mode, prompts or candidates, including archived work."""
+    rows = c.execute("SELECT id,fields,chosen,t2v,input_mode_set FROM cuts WHERE pid=?", (pid,))
+    ids = {r["id"] for r in rows if r["input_mode_set"] or r["t2v"] or r["chosen"] or has_production_prompt(json.loads(r["fields"]))}
+    ids.update(r[0] for r in c.execute("SELECT cut FROM takes WHERE pid=? UNION SELECT cut FROM clips WHERE pid=?", (pid,pid)))
+    return ids
+
+
 def from_cut_table(c,pid,rows):
     """Restore only layout, by explicit cut_id, from a complete cut table."""
     required = {"cut_id","order","start_ms","end_ms","lyric"}
@@ -126,9 +138,9 @@ def from_cut_table(c,pid,rows):
     existing = {r["id"]:r for r in c.execute("SELECT id,fields,archived FROM cuts WHERE pid=?",(pid,))}
     if len(set(mapping))!=len(mapping) or not set(mapping)<=set(existing):
         raise ValueError("この作品の既存cut_idを持つCSVを選択してください / CSV must refer to existing scene IDs")
-    missing = [cid for cid,r in existing.items() if cid not in mapping and json.loads(r["fields"]).get("image_prompt", "").strip()]
+    missing = sorted(production_scene_ids(c,pid).difference(mapping))
     if missing:
-        raise ValueError("プロンプトのあるシーンがCSVにありません。全曲CSVを選択 / Incomplete cut table: "+", ".join(missing))
+        raise ValueError("制作中のシーンがCSVにありません。全曲CSVを選択 / Incomplete cut table: "+", ".join(missing))
     for cue,cid in zip(cues,mapping):
         lyric_text(cue["text"],json.loads(existing[cid]["fields"]))
     diff = examine(c,pid,cues)

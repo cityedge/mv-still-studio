@@ -134,9 +134,14 @@ def upload(server, path, digest, *, streaming=False):
 
 def queue_stage(server, job_id):
     data = api(server, "/queue")
+    if not isinstance(data, dict) or not all(isinstance(data.get(key), list) for key in ("queue_running", "queue_pending")):
+        raise RuntimeError("ComfyUIのキューを確認できません / Invalid ComfyUI queue response")
     for key, stage in (("queue_running","running"), ("queue_pending","waiting")):
-        if any(len(record)>1 and record[1]==job_id for record in data.get(key, [])):
-            return stage
+        for record in data[key]:
+            if not isinstance(record, list) or len(record) < 2:
+                raise RuntimeError("ComfyUIのキューを確認できません / Invalid ComfyUI queue entry")
+            if record[1] == job_id:
+                return stage
     return None
 
 class RenderFailure(RuntimeError):
@@ -154,7 +159,10 @@ def history_image(record):
     return images[0]
 
 def history(server, job_id):
-    item = api(server, "/history/" + job_id).get(job_id)
+    response = api(server, "/history/" + job_id)
+    if not isinstance(response, dict) or (job_id in response and not isinstance(response[job_id], dict)):
+        raise RuntimeError("ComfyUIの履歴を確認できません / Invalid ComfyUI history response")
+    item = response.get(job_id)
     if item is not None:
         diagnostics.record("history", job_id, item)
     return item

@@ -25,12 +25,12 @@ def summaries(root, job=""):
             continue
         try:
             value = json.loads(path.read_text("utf-8"))
-            if value.get("schema") == 1:
+            if isinstance(value, dict) and value.get("schema") == 1:
                 value["record_path"] = path.parent.relative_to(root).as_posix()
                 rows.append(value)
         except (OSError, ValueError):
             continue
-    return sorted(rows, key=lambda x:x.get("started_at", ""), reverse=True)
+    return sorted(rows, key=lambda x:str(x.get("started_at", "")), reverse=True)
 
 
 def compact(row):

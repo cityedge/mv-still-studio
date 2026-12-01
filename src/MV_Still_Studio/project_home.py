@@ -18,7 +18,7 @@ def inspect_recent(recent):
     try:
         info=store.read_marker(marker)
         paths=store.Paths(marker.parent)
-        with closing(sqlite3.connect((paths/'studio.sqlite').as_uri()+'?mode=ro',uri=True,timeout=.3)) as c:
+        with closing(sqlite3.connect((paths/'studio.sqlite').as_uri()+'?mode=ro',uri=True,timeout=0)) as c:
             c.row_factory=sqlite3.Row
             meta=c.execute('SELECT project_id,version FROM project_meta WHERE id=1').fetchone()
             if not meta or tuple(meta)!=(info['project_id'],store.VERSION):return None
@@ -28,7 +28,11 @@ def inspect_recent(recent):
             ends=[v['end'] for v in cues] if cues else [float(json.loads(r[0]).get('end_ms') or 0) for r in c.execute('SELECT fields FROM cuts WHERE archived=0')]
             seconds=max(ends,default=0)/1000
             still=c.execute("SELECT t.image,t.snapshot FROM cuts s JOIN takes t ON t.job=s.chosen WHERE s.archived=0 AND t.status IN ('done','imported') ORDER BY s.ord LIMIT 1").fetchone()
-    except (OSError,ValueError,KeyError,TypeError,sqlite3.Error):
+    except sqlite3.OperationalError as exc:
+        if str(exc).startswith(("no such table:", "no such column:")):
+            return None
+        raise  # A failed read (including a busy database) can succeed on the next refresh.
+    except (ValueError,KeyError,TypeError,sqlite3.DatabaseError):
         return None
     cover=''
     try:
@@ -43,7 +47,7 @@ def stamp(path):
     try:
         stat=path.stat()
         return stat.st_mtime_ns,stat.st_size
-    except OSError:
+    except (FileNotFoundError,NotADirectoryError):
         return None
 
 
@@ -58,14 +62,20 @@ def cards(manager):
             path=recent['path']
             marker=Path(path)
             db=marker.parent/'_studio/state.sqlite'
-            signature=(stamp(marker),stamp(db),stamp(db.with_name('state.sqlite-wal')),recent)
-            if signature[0] is None or signature[1] is None:continue
-            old=previous.get(path)
-            card=old[1] if old and old[0]==signature else inspect_recent(recent)
-            if card is None:continue
+            try:
+                signature=(stamp(marker),stamp(db),stamp(db.with_name('state.sqlite-wal')),recent)
+                if signature[0] is None or signature[1] is None:continue
+                old=previous.get(path)
+                card=old[1] if old and old[0]==signature else inspect_recent(recent)
+                if card is None:continue
+                cache[path]=(signature,card)
+            except (FileNotFoundError,NotADirectoryError):
+                continue
+            except (OSError,sqlite3.OperationalError):
+                # Keep the entry in order, but do not cache a transient failure.
+                card={**recent,'key':key_for(path),'available':False,'cover':''}
             kept.append(recent)
             rows.append(card)
-            cache[path]=(signature,card)
         if len(kept)!=len(history):
             store.atomic_json(manager.runtime_file,{**manager.runtime,'recent':kept})
             manager.runtime['recent']=kept

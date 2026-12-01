@@ -150,9 +150,11 @@ def video_info(path):
         raise ValueError("FPSを確認してください / Invalid frame rate")
     pts=sorted(float(p.get("pts_time","nan")) for p in packets)
     last=max(packets,key=lambda p:float(p.get("pts_time",0)))
-    duration=pts[-1]-pts[0]+float(last.get("duration_time") or 1/float(fps))
+    first_pts=pts[0]
+    frame_interval=float(1/fps)
+    duration=pts[-1]-first_pts+float(last.get("duration_time") or frame_interval)
     info.update(frames=len(packets), fps=str(fps), duration=duration,
-                cfr=all(abs(t-i/float(fps))<.0001 for i,t in enumerate(pts)),
+                cfr=all(abs((t-first_pts)-i*frame_interval)<.0001 for i,t in enumerate(pts)),
                 first_key="K" in packets[0].get("flags",""))
     return info
 
@@ -276,6 +278,18 @@ def assemble(plan,output,report=None):
             if kind=="black":
                 source=["-f","lavfi","-i",f"color=black:s={w}x{h}:r={fps}"]
             elif kind=="still":
+                from PIL import Image, ImageOps
+                with Image.open(path) as im:
+                    iw,ih=im.size
+                    if ("A" in im.getbands() or "transparency" in im.info
+                            or (color and im.getexif().get(274,1)!=1)):
+                        rgba=ImageOps.exif_transpose(im).convert("RGBA")
+                        iw,ih=rgba.size
+                        # Composite before scaling or grading so hidden RGB never bleeds into the picture.
+                        matte=Image.new("RGB",rgba.size,"black")
+                        matte.paste(rgba,mask=rgba.getchannel("A"))
+                        path=work/f"{i}-matte.png"
+                        matte.save(path)
                 source=["-loop","1","-framerate",fps,"-i",path]
             else:
                 source=["-i",path]
@@ -310,19 +324,7 @@ def assemble(plan,output,report=None):
                 run("ffmpeg",["-y",*source,"-map","0:v:0","-an","-c:v","copy",target])
                 copied+=1
             elif color and kind!="black":
-                if kind=="still":
-                    from PIL import Image, ImageOps
-                    with Image.open(path) as im:
-                        iw,ih=im.size
-                        if "A" in im.getbands() or "transparency" in im.info or im.getexif().get(274,1)!=1:
-                            rgba=ImageOps.exif_transpose(im).convert("RGBA")
-                            iw,ih=rgba.size
-                            matte=Image.new("RGB",rgba.size)
-                            matte.paste(rgba,mask=rgba.getchannel("A"))
-                            image_path=work/f"{i}-matte.png"
-                            matte.save(image_path)
-                            source=["-loop","1","-framerate",fps,"-i",image_path]
-                else:
+                if kind!="still":
                     iw,ih=display_size(info)
                 ratio=min(w/iw,h/ih)
                 width,height=max(2,2*round(iw*ratio/2)),max(2,2*round(ih*ratio/2))

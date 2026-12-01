@@ -58,19 +58,32 @@ def wait(server, ticket, graph, mode, report, *, check_cancel=None):
     poll_nodes = True
     previous = None
     missing = 0
+    unavailable_since = None
     while time.monotonic() < deadline:
         if check_cancel:
             check_cancel()
-        record = comfy.history(server, ticket)
-        if record:
-            return record
+        checked_at = time.monotonic()
+        history_error = None
+        try:
+            record = comfy.history(server, ticket)
+            if record:
+                return record
+        except (RuntimeError, ValueError) as exc:
+            history_error = exc
         try:
             stage = comfy.queue_stage(server, ticket)
-        except RuntimeError:
+        except (RuntimeError, ValueError):
             stage = "unknown"  # An unavailable queue probe does not invalidate a submitted job.
-        missing = missing + 1 if stage is None else 0
-        if not repair and missing > 20:
-            raise RuntimeError("ComfyUI job disappeared: " + ticket)
+        missing = missing + 1 if stage is None and history_error is None else 0
+        if missing > 20:
+            raise RuntimeError("ComfyUIのキューと履歴にジョブが見つかりません / ComfyUI job disappeared: " + ticket)
+        if stage == "unknown" or (history_error is not None and stage is None):
+            if unavailable_since is None:
+                unavailable_since = checked_at
+            if time.monotonic() - unavailable_since >= 120:
+                raise RuntimeError("ComfyUIの実行状態を確認できません / Could not verify ComfyUI job: " + ticket) from history_error
+        else:
+            unavailable_since = None
         live = diagnostics.record("live_node", ticket)
         if not live and poll_nodes and stage == "running":
             try:

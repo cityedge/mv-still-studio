@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import sqlite3
+import tempfile
 import threading
 import time
 import uuid
@@ -101,6 +102,15 @@ def current():
     return BOUND.get() or (MANAGER.app if MANAGER else None)
 
 
+def database_busy(exc):
+    # Python 3.10 has no sqlite_errorcode. Later versions can also return
+    # extended result codes whose low byte is SQLITE_BUSY (5) or SQLITE_LOCKED (6).
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is not None:
+        return (code & 255) in (5, 6)
+    return str(exc).split(":")[0] in ("database is locked", "database table is locked", "database schema is locked")
+
+
 @contextmanager
 def bind(ctx):
     token = BOUND.set(ctx)
@@ -154,9 +164,11 @@ class Project:
             return any(c.execute("SELECT 1 FROM "+table+" WHERE status IN ('queued','running') LIMIT 1").fetchone()
                        for table in ("takes", "clips", "post_jobs", "exports", "vocal_stems"))
 
-    def details(self):
-        with self.connection() as c:
-            row = c.execute("SELECT revision,updated_at FROM project_meta WHERE id=1").fetchone() if self.id else None
+    def details(self, c=None):
+        if c is None:
+            with self.connection() as conn:
+                return self.details(conn)
+        row = c.execute("SELECT revision,updated_at FROM project_meta WHERE id=1").fetchone() if self.id else None
         return {"id": self.id, "name": self.name, "path": str(self.marker or ""), "folder": str(self.root),
                 "readonly": self.readonly, "revision": row[0] if row else 0, "saved_at": row[1] if row else ""}
 
@@ -277,10 +289,11 @@ class Manager:
         atomic_json(self.runtime_file, self.runtime)
 
     def remember(self, ctx):
-        self.runtime["recent"] = [{"id":ctx.id,"name":ctx.name,"path":str(ctx.marker),"opened_at":now()}]+[
+        recent = [{"id":ctx.id,"name":ctx.name,"path":str(ctx.marker),"opened_at":now()}]+[
             r for r in self.runtime.get("recent", []) if r["path"] != str(ctx.marker)]
-        self.runtime["recent"] = self.runtime["recent"][:20]
-        self.persist_runtime()
+        recent = recent[:20]
+        atomic_json(self.runtime_file,{**self.runtime,"recent":recent})
+        self.runtime["recent"] = recent
 
     def create(self, folder, name):
         root = self.permitted(folder); name = safe_name(name)
@@ -308,7 +321,8 @@ class Manager:
                 for rel in ("generated/images","generated/clips","generated/upscaled","exports/previews","exports/final","exports/scene-audio","handoff/outgoing","handoff/incoming","inputs","refs","_studio/latents"):
                     ctx.paths.resolve(rel).mkdir(parents=True,exist_ok=True)
                 atomic_json(marker, info)
-                self.opened[ctx.id] = ctx; self.active = ctx.id; self.remember(ctx)
+                self.remember(ctx)
+                self.opened[ctx.id] = ctx; self.active = ctx.id
                 return ctx
             except BaseException:
                 lock.close()
@@ -326,16 +340,18 @@ class Manager:
                 if meta != (info["project_id"],VERSION) or ids != [(info["project_id"],)]: raise ValueError("Project identity mismatch")
                 if c.execute("PRAGMA quick_check").fetchone()[0] != "ok": raise ValueError("Project database is damaged")
         except sqlite3.Error as e:
+            if database_busy(e):
+                raise ValueError("作品のデータベースを使用中です。少し待って開き直してください / Project database is busy. Try again shortly.") from e
             raise ValueError("旧形式または不正なDBです / Unsupported project database") from e
         with self.guard:
             previous = self.opened.get(info["project_id"])
             if previous:
                 if previous.marker != marker: raise ValueError("同じ作品IDの別コピーが開いています。先に閉じてください / Close the other copy of this project first")
-                self.active=previous.id;self.remember(previous);return previous
+                self.remember(previous);self.active=previous.id;return previous
             lock = acquire_lock(paths.resolve("_studio/project.lock"))
             ctx = Project(marker.parent,marker,info,lock)
-            if not ctx.readonly:
-                try:
+            try:
+                if not ctx.readonly:
                     # ZIPs may omit empty runtime directories (notably the thumbnail cache).
                     for key in LAYOUT:
                         if key!='studio.sqlite':(paths/key).mkdir(parents=True,exist_ok=True)
@@ -346,10 +362,11 @@ class Manager:
                             c.execute("UPDATE "+table+" SET status='cancelled',detail='再開後に再予約 / Queue again after reopening' WHERE status='queued'")
                         if c.total_changes: c.execute("UPDATE project_meta SET revision=revision+1,updated_at=?",(now(),))
                         c.commit()
-                except BaseException:
-                    lock.close()
-                    raise
-            self.opened[ctx.id]=ctx; self.active=ctx.id; self.remember(ctx)
+                self.remember(ctx)
+            except BaseException:
+                if lock: lock.close()
+                raise
+            self.opened[ctx.id]=ctx; self.active=ctx.id
             return ctx
 
     def get(self, pid):
@@ -404,7 +421,25 @@ class Manager:
                 raise ValueError("別のStudioで閉じてからコピーしてください / Close this project in the other Studio before copying")
             self.check_copy_destination(source,destination)
             source.save()
-            return self.copy_project(source,destination,name)
+            destination.parent.mkdir(parents=True,exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".mvstudio-copy-",dir=destination.parent) as tmp:
+                staged=Path(tmp)/"project"
+                staged.mkdir()
+                self.write_project_copy(source,staged,name)
+                # Publish only a complete copy. Never remove a nonempty destination.
+                self.check_copy_destination(source,destination)
+                was_empty=destination.exists()
+                if was_empty: destination.rmdir()
+                try:
+                    staged.rename(destination)
+                except OSError:
+                    if was_empty and not destination.exists(): destination.mkdir()
+                    raise
+            marker=destination/(name+".mvproj")
+            try:
+                return self.open(marker)
+            except (OSError,ValueError,sqlite3.Error) as exc:
+                raise ValueError(f"コピーは保存済みです。作品を開き直してください / Copy saved. Reopen {marker}: {exc}") from exc
 
     def check_copy_destination(self,source,destination):
         if destination==source.root or destination.is_relative_to(source.root) or source.root.is_relative_to(destination):
@@ -412,11 +447,8 @@ class Manager:
         if destination.exists() and any(destination.iterdir()):
             raise ValueError("空の保存先を選んでください / Destination must be empty")
 
-    def copy_project(self,source,destination,name):
-        """Copy a stable source into an independent project for Save as."""
-        destination=self.permitted(destination);name=safe_name(name)
-        self.check_copy_destination(source,destination)
-        destination.mkdir(parents=True,exist_ok=True)
+    def write_project_copy(self,source,destination,name):
+        """Prepare an independent project and its checkpoint in a private staging folder."""
         for path in source.root.rglob("*"):
             rel=path.relative_to(source.root)
             if rel==source.marker.relative_to(source.root) or rel.parts[:2]==("_studio","checkpoints"): continue
@@ -437,10 +469,11 @@ class Manager:
             c.execute("UPDATE project_meta SET project_id=?,revision=revision+1,updated_at=?",(new_id,now()))
             c.commit()
         info={**source.info,"project_id":new_id,"name":name,"created_at":now(),"copied_from":source.id}
-        marker=destination/(name+".mvproj");atomic_json(marker,info)
-        ctx=self.open(marker)
-        ctx.save()
-        return ctx
+        marker=destination/(name+".mvproj")
+        lock=acquire_lock(destination/"_studio"/"project.lock")
+        if not lock: raise ValueError("コピー先をロックできません / Cannot lock project copy")
+        with lock:
+            Project(destination,marker,info,lock).save()
 
     @contextmanager
     def operation(self):

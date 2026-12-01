@@ -15,7 +15,7 @@ def source(scene):
         pick="upscaled" if mode=="upscale" else mode
         prefix="/upscaled/" if mode=="upscale" else "/videos/"
         group=scene.get("upscales",[]) if mode=="upscale" else [v for v in scene.get("clips",[]) if v.get("mode")==mode]
-        completed=[item for item in group if item["status"]=="done"
+        completed=[item for item in group if item["status"]=="done" and not item.get("missing_file")
                    and not (item.get("stale") and (item.get("external") or item.get("imported_source")))]
         video=next((item for item in completed if item["job"]==scene.get(pick)),None)
         if video is None:video=next(iter(completed),None)

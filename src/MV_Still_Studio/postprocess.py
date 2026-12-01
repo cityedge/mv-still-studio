@@ -197,10 +197,9 @@ def enqueue(s,c,pid,entries):
             if spec["input"]["frames"]!=parent["b"]-parent["a"]:
                 raise ValueError("元動画の尺が一致しません / Source frame count differs")
         snap={**spec,**engine,"source_sha256":upscale.digest(path),"audio_mode":"none" if asset else "keep"}
-        # Repeated clicks reuse an identical queued/completed result.
-        existing=c.execute("SELECT 1 FROM post_jobs WHERE pid=? AND source=? AND snap=? AND status IN ('queued','running','done')",
-                           (pid,source,json.dumps(snap))).fetchone()
-        if existing:
+        existing=c.execute("SELECT job,status FROM post_jobs WHERE pid=? AND source=? AND snap=? AND status IN ('queued','running','done')",
+                           (pid,source,json.dumps(snap)))
+        if any(r['status']!='done' or (s.DATA/'upscaled'/(r['job']+'.mp4')).is_file() for r in existing):
             continue
         c.execute("INSERT INTO post_jobs(pid,cut,job,source,status,snap,created) VALUES(?,?,?,?,'queued',?,?)",
                   (pid,cut["id"],uuid.uuid4().hex,source,json.dumps(snap),time.time_ns()))
@@ -213,10 +212,9 @@ def render(s,row):
     snap=json.loads(row["snap"])
     def report(detail):
         diagnostics.record("event","upscale_progress",detail=detail)
-        with s.db() as c:
-            c.execute("UPDATE post_jobs SET detail=? WHERE job=?",(detail,row["job"]))
+        s.update_job("post_jobs", row["job"], detail=detail)
     def cancelled():
-        with s.db() as c:
+        with s.db(read_only=True) as c:
             return bool(c.execute("SELECT cancel_requested FROM post_jobs WHERE job=?",(row["job"],)).fetchone()[0])
     source=file_source(row["source"]) if row["kind"]=="file" else s.DATA/"videos"/(row["source"]+".mp4")
     if project_store.MANAGER and snap["model"]!=kandinsky_sr.MODEL:
@@ -247,9 +245,8 @@ def render(s,row):
         result=upscale.execute(source,output,snap,report,cancelled)
     diagnostics.record("event","upscale_result",settings=snap,result=result)
     output.with_suffix(".json").write_text(json.dumps({"source":snap.get("source_path",str(source)),"settings":snap,"result":result},ensure_ascii=False,indent=2),encoding="utf-8")
-    with s.db() as c:
-        c.execute("UPDATE post_jobs SET status='done',result=?,elapsed_ms=?,detail='' WHERE job=?",
-                  (json.dumps(result),round((time.monotonic()-started)*1000),row["job"]))
+    s.update_job("post_jobs", row["job"], status="done", result=json.dumps(result),
+                 elapsed_ms=round((time.monotonic()-started)*1000), detail="")
 
 
 def pick(c,pid,body,root=None):
@@ -290,13 +287,14 @@ def decorate(c,pid,cuts,root):
             continue
         parent=source_snapshot(c,pid,row)
         snap=json.loads(row["snap"])
+        missing_file=row["status"]=="done" and not (root/"upscaled"/(row["job"]+".mp4")).is_file()
         cut["upscales"].append({"job":row["job"],"source":row["source"],"status":row["status"],"created_us":(row["created"] or 0)//1000,
             "started_at":row["started_at"] if "started_at" in row.keys() else None,
             "imported_source":bool(parent and parent.get("external")),
             "source_available":bool(parent and any(x['job']==row['source'] and x['status']=='done' for x in cut['clips'])
                                     and external_media.candidate_path(root,"videos",row['source']+".mp4",parent).is_file()),
             "detail":row["detail"],"elapsed_ms":row["elapsed_ms"],"size":snap["size"],"model":snap.get("model",upscale.MODEL),
-            "stale":not parent or timing_changed(parent,snap,cut['f'],cfg,audio) or (row['status']=='done' and not (root/'upscaled'/(row['job']+'.mp4')).is_file())})
+            "missing_file":missing_file,"stale":missing_file or not parent or timing_changed(parent,snap,cut['f'],cfg,audio)})
     for cut in cuts:
         record=c.execute('SELECT * FROM cuts WHERE pid=? AND id=?',(pid,cut['id'])).fetchone()
         source=source_candidate(c,pid,record,root)

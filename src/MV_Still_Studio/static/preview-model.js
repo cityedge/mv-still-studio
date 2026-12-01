@@ -41,7 +41,7 @@ function previewSource(scene) {
   const still=!scene.t2v&&orderedStills(scene).find(x=>x.image);
   const image=still?"/img/"+still.image:"";
   for(const mode of ["upscale","final","draft","rough"]) {
-    const items=(mode==="upscale"?scene.upscales||[]:(scene.clips||[]).filter(x=>x.mode===mode)).filter(x=>x.status==="done"&&!(x.stale&&(x.external||x.imported_source)));
+    const items=(mode==="upscale"?scene.upscales||[]:(scene.clips||[]).filter(x=>x.mode===mode)).filter(x=>x.status==="done"&&!x.missing_file&&!(x.stale&&(x.external||x.imported_source)));
     const chosen=scene[mode==="upscale"?"upscaled":mode];
     const video=items.find(x=>x.job===chosen)||items[0];
     if(video)return {kind:"video",url:(mode==="upscale"?"/upscaled/":"/videos/")+video.job+".mp4",

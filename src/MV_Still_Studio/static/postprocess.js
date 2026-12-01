@@ -83,11 +83,14 @@ function upscaleDialog(entries=null) {
 function upscaleDetails(s,x) {
   const p=openDlg(s.id+" · "+tr("超解像と元動画","Upscaled and original"));
   if(x.status==="done") {
-      p.append(el("h3","",tr("超解像","Upscaled")));mediaPlayer(p,upscaleSrc(x.job));
+      if(x.missing_file) p.append(el("p","warn",tr("超解像MP4が見つかりません。","The upscaled MP4 is missing.")));
+      else {p.append(el("h3","",tr("超解像","Upscaled")));mediaPlayer(p,upscaleSrc(x.job));}
       if(x.source_available!==false){p.append(el("h3","",tr("元動画","Original")));mediaPlayer(p,videoSrc(x.source),false);}
-      else p.append(el("p","info",tr("元動画は削除済みです。超解像版と生成元の記録は残っています。","The source clip was removed. The upscale and its generation record are retained.")));
-      const a=el("a","","MP4 ↓");a.href=upscaleSrc(x.job,true);p.append(a);
-      actions(p,lastFrameButton(s,{mode:"upscale",job:x.job}));
+      else p.append(el("p","info",tr("元動画のファイルが見つかりません。","The source video file is missing.")));
+      if(!x.missing_file) {
+        const a=el("a","","MP4 ↓");a.href=upscaleSrc(x.job,true);p.append(a);
+        actions(p,lastFrameButton(s,{mode:"upscale",job:x.job}));
+      }
   } else if(x.status==="running"||x.status==="queued") videoDetailProgress(p,s,x,"upscales");
   else p.append(el("p","info",x.detail||t(x.status)));
   actions(p,btn(diagnosticName(),()=>diagnosticsDialog(x.job)),candidateDeleteButton("upscale",x));
@@ -98,7 +101,8 @@ function upscaleCard(s,x,strip,simple=false) {
   // Look up current progress when opening a card retained across polling updates.
   const inspect=()=>upscaleDetails(s,state.cuts.find(c=>c.id===s.id)?.upscales.find(c=>c.job===x.job)||x);
   if(x.status==="done") {
-    box.append(videoCandidatePreview(simple,upscaleSrc(x.job),tr("超解像を再生・比較","Play and compare upscale"),inspect));
+    if(x.missing_file) box.append(btn(tr("詳細","Details"),inspect));
+    else box.append(videoCandidatePreview(simple,upscaleSrc(x.job),tr("超解像を再生・比較","Play and compare upscale"),inspect));
     const pick=choiceButton(chosen,async()=>{await V("post-pick",{job:x.job,clear:chosen});await refresh();toast(t(chosen?"unchosen":"restored"));});
     pick.disabled=x.stale&&!chosen;box.append(pick);
   } else if (x.status==="running"||x.status==="queued") {
@@ -108,7 +112,8 @@ function upscaleCard(s,x,strip,simple=false) {
   if(x.status!=="done")box.append(btn(tr("詳細","Details"),inspect));
   if(x.model) box.append(el("small","",x.model));
   if(x.elapsed_ms!=null) box.append(el("small","",(x.elapsed_ms/1000).toFixed(1)+tr("秒"," s")));
-  if(x.stale) box.append(el("small","warn",tr("元動画・ファイル・タイミングを確認","Check source, file and timing")));
+  if(x.missing_file) box.append(el("small","warn",tr("超解像MP4が見つかりません","Upscaled MP4 missing")));
+  else if(x.stale) box.append(el("small","warn",tr("元動画・ファイル・タイミングを確認","Check source, file and timing")));
   strip.append(compactCandidate(box,x.job,simple?inspect:null));
 }
 

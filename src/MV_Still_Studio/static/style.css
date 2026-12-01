@@ -259,6 +259,14 @@ dialog:has(.diagnostic-table){width:min(1100px,94vw)}.diagnostic-controls{displa
 .board-display input { margin: 0; }
 .board-display #vtools { flex-wrap: nowrap; margin: 0; }
 .tile.simple-card { width: 216px; cursor: pointer; }
+.still-card .cardmeta { padding-block: 3px; }
+.cardmeta .still-info { display: block; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.still-actions { display: flex; flex-wrap: wrap; gap: 2px; }
+.cardmeta .still-actions .seed-split { margin: 0; }
+.cardmeta .still-actions button { padding: 2px 4px; line-height: 13px; }
+.still-card.simple-card .cardfoot { flex-wrap: nowrap; gap: 2px; }
+.still-card.simple-card .cardfoot button { flex: none; padding-inline: 4px; margin-inline: 0; }
+.still-card.simple-card .cardfoot span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .simple-card:hover { border-color: var(--soft); }
 .simple-card.chosen:hover { border-color: var(--mint); }
 .simple-card .candidate-open { color: var(--text); }

@@ -117,7 +117,7 @@ def process(source, work, settings, spec, report, cancelled):
     report("作品サイズ・音声で保存 / Encoding delivery video")
     vf = (f"settb={fps.denominator}/{fps.numerator},setpts=N,scale={cw}:{ch}:flags=lanczos:out_color_matrix=bt709:"
           f"out_range=tv,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")
-    audio_args,codec = upscale_stream.audio_options(source,audio_mode)
-    upscale_stream.run(["ffmpeg","-y","-i",native,"-i",source,"-map","0:v:0","-vf",vf,"-r",spec["fps"],
+    audio_input,audio_args,codec = upscale_stream.audio_options(source,audio_mode)
+    upscale_stream.run(["ffmpeg","-y","-i",native,*audio_input,"-map","0:v:0","-vf",vf,"-r",spec["fps"],
                         *media.delivery_args(fps,size=(w,h)),*audio_args,"-movflags","+faststart",target],work,"delivery",cancelled)
     return target, {"prompt_id":ticket,"models":models,"scale":spec["scale"],"audio_codec":codec,"audio_mode":audio_mode}

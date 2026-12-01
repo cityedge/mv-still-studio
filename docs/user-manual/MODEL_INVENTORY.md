@@ -2,9 +2,19 @@
 
 このMarkdownを生成AIに添付して、次のように依頼できます。
 
-> この資料を見て、私の環境でMV Still Studioを使えるようにガイドしてください。最初に、使いたい機能、ComfyUIの導入方式と起動中のURL、モデルの共有先、GPUとVRAMを聞いてください。私が提示する「導入環境」の結果やフォルダーの一覧と照合し、選んだ機能に足りないファイルだけ、取得元・正確なファイル名・私のPCでの保存先を表にしてください。
+> この資料を見て、私の環境でMV Still Studioを使えるようにガイドしてください。最初に、希望する構成（最小構成・標準・任意で足すもの）、ComfyUIの導入方式と起動中のURL、モデルの共有先、GPUとVRAMを聞いてください。私が提示する「導入環境」の結果やフォルダーの一覧と照合し、選んだ機能に足りないファイルだけ、取得元・正確なファイル名・私のPCでの保存先を表にしてください。
 
-対象はWindows版MV Still Studio 1.8.0の標準ワークフロー（2026-12-01照合）。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。
+対象はWindows版MV Still Studio 1.9.0の標準ワークフロー（2026-12-01照合）。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。
+
+## 導入する構成を選ぶ
+
+| 構成 | 対象 |
+| --- | --- |
+| 最小構成 | 別配布の制作スキル `plan-music-video.zip`、Studio用PythonとPillow、FFmpeg／ffprobe、同じPCのComfyUI、Qwen Image 2.1 INT8の3本、LTX 2.5 INT8の5本、VideoHelperSuiteとStudio用LTXノード。第2パスの仕上げまで含む |
+| 標準 | 最小構成にMSR、顔補修、Demucs、Real-ESRGANとKandinsky高速版の両方を追加。最小構成の重みを共用 |
+| 任意 | LTX 2.3、初代Qwen Image Lightning、Anima、HiDream、QwenのGGUF構成、詳細な生成診断 |
+
+スキルはChatGPTまたはCodexに追加します。以下の配置先は、各モデルやツールを実行する環境を基準にしてください。[初めてのPCの環境構築](00-installation.md)
 
 ## 使いたい機能から選ぶ
 
@@ -103,7 +113,7 @@ LTXのバージョンごとに次の重みを揃えます。同じ版のI2VとT2
 
 **Safetensorsを使う場合**は、拡散モデルだけを差し替えます。例は `models/diffusion_models/ltx-2.3-22b-distilled-1.1_transformer_only_fp8_scaled.safetensors`。設定ワークフローでSafetensors構成とそのファイルを選びます。この場合もテキスト側で `DualCLIPLoaderGGUF` を使うため、Studioの2.3構成にはGGUFノードパックが必要です。[Kijaiの分割Transformer](https://huggingface.co/Kijai/LTX2.3_comfy/tree/main/diffusion_models)
 
-### LTX 2.5の動画の人物参照 MSR（任意）
+### LTX 2.5の動画の人物参照 MSR（標準）
 
 LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を追加します。人物参照を有効にしたシーンと、MSR付きで保存した1パスを仕上げる場合に使います。人物の顔写真1枚は作品で用意し、Studioでシーンに指定します。[LiconStudioのMSR V2重み](https://huggingface.co/LiconStudio/LTX-2.5-Multiple-Subject-Reference/tree/main)
 
@@ -111,7 +121,7 @@ LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を�
 | --- | --- |
 | MSR V2 LoRA | `models/loras/LTX-2.5-Licon-MSR-V2.safetensors` |
 
-### 完成動画の顔補修（任意）
+### 完成動画の顔補修（標準）
 
 | 用途 | 配置先・導入方法 |
 | --- | --- |
@@ -137,7 +147,7 @@ LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を�
 | LTX 2.5のMSR | `custom_nodes/ComfyUI-LTX2.5-MSR/` | [LiconStudioのMSRノード](https://github.com/liconstudio/ComfyUI-LTX2.5-MSR) · `ComfyUILTX25MSRICLoRALoader`、`ComfyUILTX25MSRMultiReferenceGuide` |
 | 完成動画の顔補修 | `custom_nodes/mv_studio_face_fix/`、`custom_nodes/ComfyUI-LTXVideo/`、VideoHelperSuite | 同梱の `MVStudioFacePrepare`・`MVStudioFaceComposite`、[ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo) の `LTXVLoopingSampler`、VHSの動画入出力 |
 
-## Kandinsky Video SR 高速版（任意）
+## Kandinsky Video SR 高速版（標準）
 
 動画用の2ステップINT8 ConvRotモデルを使用します。Studioの「導入環境」で既定に指定したComfyUIへ導入します。確認に使用した構成はWindows、RTX 5060 Ti 16 GB、ComfyUI側Python 3.12、PyTorch 2.14.0+cu130、triton-windows 3.8.0.post29です。
 
@@ -164,7 +174,7 @@ LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を�
 
 ## Studio側の超解像・ツール
 
-### Demucsの歌唱ガイド（任意）
+### Demucsの歌唱ガイド（標準）
 
 配置先は配布版Studioの `Start.cmd` があるフォルダーを基準にしています。
 
@@ -182,7 +192,7 @@ Windows 64-bit Python 3.10～3.12を使用します。StudioのPythonがこの�
 | 機能 | 必要なもの | 配置先・導入方法 |
 | --- | --- | --- |
 | 動画生成・音源処理・MP4書き出し | `ffmpeg.exe` と `ffprobe.exe` | Studioを起動するWindowsのPATH上。ローカルLTX生成では同じPCのComfyUIからも使えるようにする。[FFmpeg配布案内](https://ffmpeg.org/download.html) |
-| 動画の超解像（任意） | `realesrgan-ncnn-vulkan.exe` と下表の重み | 配布ルートにある `Install_RealESRGAN.cmd` で導入。既定のインストール先は**Studio配布ルート**から `src/MV_Still_Studio/tools/realesrgan-ncnn-vulkan/`。[Real-ESRGANのWindows版](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0) |
+| Real-ESRGANでの動画超解像（標準） | `realesrgan-ncnn-vulkan.exe` と下表の重み | 配布ルートにある `Install_RealESRGAN.cmd` で導入。既定のインストール先は**Studio配布ルート**から `src/MV_Still_Studio/tools/realesrgan-ncnn-vulkan/`。[Real-ESRGANのWindows版](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0) |
 | 生成診断の詳細観測（任意） | `websocket-client` | `Install_Diagnostics.cmd` でStudioのPython環境に追加 |
 
 以下の配置先だけは **Real-ESRGANの実行ファイルがあるフォルダー** を起点に読みます。別の場所に導入済みなら、Studioでその実行ファイルを指定できます。

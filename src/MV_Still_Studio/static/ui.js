@@ -11,6 +11,7 @@ let en = localStorage.getItem("studio:lang") === "en",
   pid = localStorage.getItem("studio:last") || "";
 let marked = new Set(),
   version = 0,
+  pendingRefresh = 0,
   lastState = "",
   verified = false,
   noticeTimer,
@@ -257,7 +258,16 @@ async function refresh(force = false) {
   if(typeof studioLifecycle!=="undefined" && studioLifecycle!=="running") return;
   if(typeof projectBusy!=="undefined" && projectBusy && !force) return;
   const seq = ++version;
-  const s = await request("/api/state?pid=" + encodeURIComponent(pid));
+  pendingRefresh = seq;
+  let s;
+  try {
+    s = await request("/api/state?pid=" + encodeURIComponent(pid));
+  } catch (error) {
+    if (seq === version) throw error;
+    return;
+  } finally {
+    if (pendingRefresh === seq) pendingRefresh = 0;
+  }
   if (seq !== version) return;
   if (s.pid && !s.projects.some(p => p.id === s.pid)) {
     pid = "";
@@ -272,6 +282,9 @@ async function refresh(force = false) {
   localStorage.setItem("studio:last", pid);
   lastState = snapshot;
   draw();
+}
+function pollState() {
+  if (!pendingRefresh) return perform(() => refresh());
 }
 function clock(ms) {
   const sec = ms / 1000;
@@ -465,9 +478,26 @@ function choiceButton(chosen, action, style = "pick") {
   b.setAttribute("aria-pressed", String(chosen));
   return b;
 }
+function stillGenerationInfo(tk) {
+  const source = tk.external_path || tk.bundle_path;
+  const importedOnly = tk.status === "imported" && !tk.profile && tk.ref_count == null && tk.elapsed_ms == null;
+  if (importedOnly) return source ? [source.split(/[\\/]/).pop()] : [];
+  const model = tk.profile ? profileName(tk.profile) : tr("モデル未記録", "Model not recorded");
+  const size = tk.width && tk.height ? tk.width + "×" + tk.height : "";
+  const refs = tk.ref_count == null ? tr("参照未記録", "Refs not recorded")
+    : tk.ref_count === 0 ? tr("参照なし", "No refs") : tr("参照 " + tk.ref_count + "枚", "Refs: " + tk.ref_count);
+  let time = "";
+  if (tk.elapsed_ms != null) {
+    const seconds = (tk.elapsed_ms / 1000).toFixed(1);
+    time = tr("生成 " + seconds + "秒", "Generated in " + seconds + " s");
+  } else if (tk.image) time = tr("時間未記録", "Time not recorded");
+  const modelLine = [model, tk.variant === "gguf" ? "GGUF" : "", size].filter(Boolean).join(" · ");
+  return [modelLine, [refs, time].filter(Boolean).join(" · ")];
+}
+
 function tile(s, tk, simple=false) {
   const selected = s.chosen === tk.job,
-    box = el("div", "tile " + (selected ? "chosen " : "") + tk.status);
+    box = el("div", "tile still-card " + (selected ? "chosen " : "") + tk.status);
   const open=()=>inspect(s,tk);
   if (tk.image) {
     box.append(candidatePreview(simple,t("fullsize"),open,()=>{
@@ -502,10 +532,20 @@ function tile(s, tk, simple=false) {
   const foot = el("div", "cardfoot");
   const cap = el("span", "", takeNo(s, tk) + (tk.status === "imported" ? " · " + t("source") : tk.seed !== null ? " · …" + String(tk.seed).slice(-5) : ""));
   if (tk.seed !== null) cap.title = "Seed " + tk.seed;
+  if (simple && tk.image) foot.append(box.querySelector(".candidate-open"));
   foot.append(cap);
   if (tk.image) foot.append(choiceButton(selected, () => pick(s, tk)));
   box.append(foot);
-  if(tk.image) box.append(...draftButtons(s,tk));
+  for (const text of stillGenerationInfo(tk)) {
+    const info = el("small", "still-info", text);
+    info.title = text;
+    box.append(info);
+  }
+  if (tk.image) {
+    const actions = el("div", "still-actions");
+    actions.append(...draftButtons(s,tk));
+    box.append(actions);
+  }
   return compactCandidate(box,tk.job,simple?open:null);
 }
 async function pick(s, tk) {
@@ -558,8 +598,13 @@ async function inspect(s, tk) {
     p.append(el("p","info",tr("元動画 ","Source clip ")+f.cut+" · "+(f.mode==="imported"?tr("取り込み","Imported"):modeName(f.mode))+" · …"+f.job.slice(-8)+" · "+(f.end-f.start)+tr(" コマ目"," / final scene frame")+" · "+f.fps+" fps"));
     actions(p,btn(tr("保存先を開く","Show in folder"),()=>act("projects/reveal",{relative:snap.external.path})));
   }
+  if (snap.f || tk.profile || tk.elapsed_ms != null) {
+    p.append(el("strong", "grouphead", t("details")), el("p", "meta", stillGenerationInfo(tk).join("\n")));
+    const cfg = snap.config || {}, values = cfg.workflow_settings?.values || {};
+    const modelFile = values["1.unet_name"] || values["1.ckpt_name"] || cfg.unet_name || cfg.ckpt_name;
+    if (modelFile) p.append(el("p", "meta", modelFile));
+  }
   if (snap.f) {
-    p.append(el("strong", "grouphead", t("details")), el("p", "meta", profileName(snap.config?.profile || snap.f.image_profile || "")));
     for (const [label, value] of [[t("prompt"), snap.f.image_prompt], [t("editPrompt"), snap.f.image_edit_prompt], [t("assets"), (snap.names || []).join(" · ")]]) {
       if (value) p.append(el("strong", "grouphead", label), el("p", "meta", value));
     }
@@ -906,13 +951,11 @@ $("export").onclick = () => perform(async () => {
   if (state.cuts.some(s => !s.chosen && !s.t2v) && !confirm(t("partial"))) return;
   const result=await act("projects/export-stills");savedFile(result.path);
 });
-window.addEventListener("focus", () => perform(() => refresh()));
+window.addEventListener("focus", pollState);
 $("dialog").addEventListener("close",stopDialogMedia);
 $("dialog").addEventListener("cancel",stopDialogMedia);
 if(typeof setupProjects==="function") setupProjects();
 if(typeof setupStudioExit==="function") setupStudioExit();
 perform(() => refresh(true));
 setInterval(() => document.querySelectorAll(".elapsed").forEach(updateElapsed), 1000);
-setInterval(() => {
-  perform(() => refresh());
-}, 1800);
+setInterval(pollState, 1800);

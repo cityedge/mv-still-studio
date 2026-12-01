@@ -164,7 +164,9 @@ function drawProjectHome() {
     const card=btn('',()=>openProjectPath(r.path),'project-card');
     card.dataset.key=r.key;card.title=r.path;
     const body=el('div','project-card-body');body.append(el('strong','',r.name));
-    body.append(el('span','info',r.scenes+tr(' シーン · ',' scenes · ')+duration(r.seconds)));
+    const details=r.available===false ? tr('作品情報を一時的に読み取れません','Project details temporarily unavailable')
+                                      : r.scenes+tr(' シーン · ',' scenes · ')+duration(r.seconds);
+    body.append(el('span','info',details));
     const folder=el('span','project-path',r.path.replace(/[/\\][^/\\]+$/,''));body.append(folder);
     card.append(picture(r.cover),body);grid.append(card);
   }

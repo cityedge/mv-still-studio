@@ -42,7 +42,8 @@ def init(c,root):
         c.execute(sql)
     c.execute("""INSERT OR IGNORE INTO gpu_state VALUES(1,'{"pending":[],"blocked":false}')""")
     columns = {r[1] for r in c.execute("PRAGMA table_info(cuts)")}
-    for name,typ in (("archived","INTEGER DEFAULT 0"),("draft_pick","TEXT"),("final_pick","TEXT"),("rough_pick","TEXT"),("t2v","INTEGER NOT NULL DEFAULT 0")):
+    for name,typ in (("archived","INTEGER DEFAULT 0"),("draft_pick","TEXT"),("final_pick","TEXT"),("rough_pick","TEXT"),
+                     ("t2v","INTEGER NOT NULL DEFAULT 0"),("input_mode_set","INTEGER NOT NULL DEFAULT 0")):
         if name not in columns:
             c.execute("ALTER TABLE cuts ADD COLUMN "+name+" "+typ)
     if "created" not in {r[1] for r in c.execute("PRAGMA table_info(takes)")}:
@@ -461,14 +462,13 @@ def render(s,row,server=None):
         return face_repair.render(s,row,server or project_store.runtime_config(snap["config"],"video")["url"])
     video_spec(snap, row["cut"])
     if row["mode"]=="final":
-        with s.db() as c:
+        with s.db(read_only=True) as c:
             parent=c.execute("SELECT status FROM clips WHERE pid=? AND job=?",(row["pid"],row["parent"])).fetchone()
         if not parent or parent[0]!="done":
             raise ValueError("元の1パス生成が完了していません / The source pass-1 generation did not complete")
     started=time.monotonic()
     def report(msg):
-        with s.db() as c:
-            c.execute("UPDATE clips SET detail=? WHERE job=?",(msg,row["job"]))
+        s.update_job("clips", row["job"], detail=msg)
     temp,cache,steps=ltx.execute(s.DATA,row["job"],row["mode"],row["parent"],snap,report,server)
     if cache and project_store.MANAGER:
         cache=project_store.current().paths.relative(cache)
@@ -477,9 +477,8 @@ def render(s,row,server=None):
     report("動画の寸法・尺を確認して保存 / Checking and saving video")
     verify_clip(temp, row["mode"], snap)
     os.replace(temp,s.DATA/"videos"/(row["job"]+".mp4"))
-    with s.db() as c:
-        c.execute("UPDATE clips SET status='done',cache=?,elapsed_ms=?,snap=?,detail='' WHERE job=?",
-                  (cache,round((time.monotonic()-started)*1000),json.dumps(snap,ensure_ascii=False),row["job"]))
+    s.update_job("clips", row["job"], status="done", cache=cache, elapsed_ms=round((time.monotonic()-started)*1000),
+                 snap=json.dumps(snap,ensure_ascii=False), detail="")
 
 
 def verify_clip(path, mode, snap):
@@ -645,8 +644,11 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None):
                         if key not in ("cut_id", "selected_image", "seed", "edit_seed")}
             snapshot.pop("external",None)  # ZIP stills own their extracted PNG.
             snapshot["source"] = name
-            c.execute("INSERT INTO takes(pid,cut,job,status,snapshot,image,seed,editseed) VALUES(?,?,?,'imported',?,?,?,?)",
-                      (pid,f["cut_id"],job,s.dump(snapshot),job+".png",choice.get("seed"),choice.get("edit_seed")))
+            elapsed = snapshot.pop("elapsed_ms", None)
+            if type(elapsed) is not int or not 0 <= elapsed < 2**63:
+                elapsed = None
+            c.execute("INSERT INTO takes(pid,cut,job,status,snapshot,image,seed,editseed,elapsed_ms) VALUES(?,?,?,'imported',?,?,?,?,?)",
+                      (pid,f["cut_id"],job,s.dump(snapshot),job+".png",choice.get("seed"),choice.get("edit_seed"),elapsed))
             c.execute("UPDATE cuts SET chosen=?,t2v=0 WHERE pid=? AND id=?",(job,pid,f["cut_id"]))
         if prefix+"mv.srt" in z.namelist():
             cues=timeline.parse(z.read(prefix+"mv.srt").decode("utf-8-sig"))

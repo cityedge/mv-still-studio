@@ -164,9 +164,9 @@ def process(source,work,exe,spec,tile,audio_mode,report,cancelled):
     check_cancel(cancelled)
     report("映像を無再圧縮で結合・音声を処理 / Joining video and muxing audio")
     tick=time.monotonic()
-    audio_args,codec=audio_options(source,audio_mode)
+    audio_input,audio_args,codec=audio_options(source,audio_mode)
     target=work/"result.mp4"
-    run([*prefix,"-i",encoded,"-i",source,"-map","0:v:0",
+    run([*prefix,"-i",encoded,*audio_input,"-map","0:v:0",
          "-c:v","copy",*audio_args,"-movflags","+faststart",target],work,"mux",cancelled)
     timings["mux"]=time.monotonic()-tick;timings["total"]=time.monotonic()-started
     return target,{"timings_seconds":timings,"audio_codec":codec,"audio_mode":audio_mode,
@@ -174,9 +174,27 @@ def process(source,work,exe,spec,tile,audio_mode,report,cancelled):
 
 
 def audio_options(source,audio_mode):
-    audio=json.loads(media.run("ffprobe",["-select_streams","a:0","-show_entries","stream=codec_name","-of","json",source]))["streams"]
-    codec="none" if audio_mode=="none" or not audio else ("copy" if audio[0]["codec_name"] in ("aac","mp3","alac") else "aac")
-    audio_args=["-an"] if codec=="none" else ["-map","1:a:0","-c:a",codec]
+    """Return the optional second FFmpeg input, mux options and selected audio codec."""
+    if audio_mode=="none":
+        return [],["-an"],"none"
+    probe=json.loads(media.run("ffprobe",["-show_entries","stream=codec_type,codec_name,start_time:format=start_time",
+                                         "-of","json",source]))
+    streams=probe["streams"]
+    audio=next((s for s in streams if s["codec_type"]=="audio"),None)
+    if not audio:
+        return [],["-an"],"none"
+    codec="copy" if audio["codec_name"] in ("aac","mp3","alac") else "aac"
+    audio_input=["-i",source]
+    audio_args=["-map","1:a:0","-c:a",codec]
     if codec=="aac":
         audio_args += ["-b:a","256k"]
-    return audio_args,codec
+    video=next(s for s in streams if s["codec_type"]=="video")
+    container_start=probe.get("format",{}).get("start_time")
+    if "start_time" in video and container_start is not None:
+        delay=float(video["start_time"])-float(container_start)
+        if delay>0:
+            # The new video starts at zero. Delay it at mux time while cancelling
+            # that same delay on the original audio, which FFmpeg already rebased.
+            audio_input=["-itsoffset",f"{-delay:.6f}",*audio_input]
+            audio_args+=["-output_ts_offset",f"{delay:.6f}"]
+    return audio_input,audio_args,codec

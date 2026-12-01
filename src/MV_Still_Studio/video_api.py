@@ -5,6 +5,7 @@ import re
 import shutil
 import sqlite3
 from contextlib import closing
+from functools import partial
 import tempfile
 import time
 import urllib.parse
@@ -263,7 +264,7 @@ def post(s,h,path,query,raw):
             enabled=body.get("enabled")
             if type(enabled) is not bool:
                 raise ValueError("Invalid T2V selection")
-            changed=c.execute("UPDATE cuts SET t2v=?,chosen=NULL WHERE pid=? AND id=? AND archived=0 AND t2v=? AND chosen IS ?",
+            changed=c.execute("UPDATE cuts SET t2v=?,input_mode_set=1,chosen=NULL WHERE pid=? AND id=? AND archived=0 AND t2v=? AND chosen IS ?",
                               (int(enabled),pid,body["cut"],int(not enabled),body.get("chosen"))).rowcount
             if not changed:
                 raise ValueError("シーンの選択が変わりました。再読み込みしてください / Scene selection changed. Refresh the board.")
@@ -400,19 +401,27 @@ def worker(s):
 
 
 def work_one(s):
-    with s.db() as c:
-        ctl=gpu.status(c)
+    # Revisit a busy project on the next sweep. Never replay a render just
+    # because its completion record could not be written on the first try.
+    try:
+        return s.flush_job_updates() and dispatch_one(s)
+    except sqlite3.OperationalError as exc:
+        if project_store.database_busy(exc):
+            return False
+        raise
+
+
+def dispatch_one(s):
+    with s.db(read_only=True, timeout=0.2) as c:
         entry=c.execute("""SELECT * FROM (
           SELECT 'image' AS family,job,created,n FROM takes WHERE status='queued'
           UNION ALL SELECT 'video',job,created,n FROM clips WHERE status='queued'
           UNION ALL SELECT 'post',job,created,n FROM post_jobs WHERE status='queued'
           ) ORDER BY created,n LIMIT 1""").fetchone()
-    if ctl.get("blocked") or (not entry and not ctl.get("pending")):
-        return False
-    table={"image":"takes","video":"clips","post":"post_jobs"}.get(entry["family"] if entry else "", "clips")
-    if entry:
-        with s.db() as c:
+        if entry:
+            table={"image":"takes","video":"clips","post":"post_jobs"}[entry["family"]]
             row=c.execute("SELECT * FROM "+table+" WHERE job=?",(entry["job"],)).fetchone()
+    if entry:
         snap=json.loads(row["snapshot"] if table=="takes" else row["snap"])
         family=entry["family"]
         if table=="post_jobs":
@@ -422,28 +431,40 @@ def work_one(s):
             url=project_store.runtime_config(snap["config"],key)["url"]
     else:
         family,url=None,None
-    try:
-        handoff=gpu.handoff(s.db,family,url,model_key=video_models.config_version(snap["config"]) if family=="video" else None)
-    except gpu.Busy as e:
-        with s.db() as c:
-            gpu.update(c,message=str(e))
-        return False
-    except Exception as e:
-        with s.db() as c:
-            gpu.update(c,blocked=True,message=str(e)[:2200])
-        return False
+    # GPU ownership is shared. Do not take a project write lock just to read
+    # or update that shared state, including when reporting a busy endpoint.
+    shared=project_store.MANAGER.app if project_store.MANAGER else project_store.current()
+    with project_store.bind(shared):
+        worker_db=partial(s.db, timeout=0.2)
+        with worker_db(read_only=True) as c:
+            ctl=gpu.status(c)
+        if ctl.get("blocked") or (not entry and not ctl.get("pending")):
+            return False
+        try:
+            handoff=gpu.handoff(worker_db,family,url,model_key=video_models.config_version(snap["config"]) if family=="video" else None)
+        except gpu.Busy as e:
+            with worker_db() as c:
+                gpu.update(c,message=str(e))
+            return False
+        except Exception as e:
+            if isinstance(e, sqlite3.OperationalError) and project_store.database_busy(e):
+                raise
+            with worker_db() as c:
+                gpu.update(c,blocked=True,message=str(e)[:2200])
+            return False
     if not entry:
         return False
     job=row["job"]
-    with s.db() as c:
+    with s.db(timeout=0.2) as c:
         if not c.execute("UPDATE "+table+" SET status='running',detail='prepare',started_at=CAST(strftime('%s','now') AS INTEGER) WHERE job=? AND status='queued'",(job,)).rowcount:
             return False
     with diagnostics.capture(s.DATA/"jobs",row,family,url,handoff):
         try:
             if table=="takes":
+                started = time.monotonic()
                 filename=s.render(row,url)
-                with s.db() as c:
-                    c.execute("UPDATE takes SET status='done',image=?,detail='' WHERE job=?",(filename,job))
+                elapsed = round((time.monotonic() - started) * 1000)
+                s.update_job(table, job, status="done", image=filename, detail="", elapsed_ms=elapsed)
             elif table=="post_jobs":
                 postprocess.render(s,row)
             else:
@@ -451,12 +472,10 @@ def work_one(s):
             diagnostics.record("outcome","done")
         except upscale_stream.Cancelled as e:
             diagnostics.record("outcome","cancelled",str(e))
-            with s.db() as c:
-                c.execute("UPDATE "+table+" SET status='cancelled',detail=? WHERE job=?",(str(e),job))
+            s.update_job(table, job, status="cancelled", detail=str(e))
         except Exception as e:
             diagnostics.record("outcome","failed",str(e))
-            with s.db() as c:
-                c.execute("UPDATE "+table+" SET status='failed',detail=? WHERE job=?",(str(e)[:3500],job))
+            s.update_job(table, job, status="failed", detail=str(e)[:3500])
     return True
 
 

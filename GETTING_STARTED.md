@@ -1,10 +1,10 @@
 # ZIPから最初の1シーンを作る
 
-対象は **MV Still Studio 1.8.0**（Windows 64ビット向けのプロトタイプ版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。[T2Vの操作](docs/user-manual/04-video.md) · [開発・検証環境](docs/user-manual/02-environment.md)
+対象は **MV Still Studio 1.9.0**（Windows 64ビット向けのプロトタイプ版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。[T2Vの操作](docs/user-manual/04-video.md) · [開発・検証環境](docs/user-manual/02-environment.md)
 
-同梱のカット表を使って朝の窓辺をQwen Image 2.1で描き、カーテンが揺れる4秒の動画をLTX 2.5で作ります。第1パスで動きを確認し、第2パスで768×384に仕上げ、音声付きの本番MP4を保存します。RTX 5060 Ti 16GBを基準にしています。
+これからPCを用意する方は、[環境構築　最小構成から標準構成まで](docs/user-manual/00-installation.md)から始めてください。この試運転では、同梱のカット表を使って朝の窓辺をQwen Image 2.1で描き、カーテンが揺れる4秒の動画をLTX 2.5で作ります。第1パスで動きを確認し、第2パスで768×384に仕上げ、音声付きの本番MP4を保存します。RTX 5060 Ti 16GBを基準にしています。
 
-自分の曲で始める場合は、Studio本体と同じリリースの **Assets → plan-music-video.zip** も入手してください。ChatGPT・Codexそれぞれの追加手順と、最初に曲を渡す依頼例があります。[自分の曲で最初のMVを作る](docs/user-manual/quick-guide.md)
+最小構成には制作スキルも含まれます。Studio本体と同じリリースの **Assets → plan-music-video.zip** も入手してください。ChatGPT・Codexそれぞれの追加手順と、最初に曲を渡す依頼例があります。[自分の曲で最初のMVを作る](docs/user-manual/quick-guide.md)
 
 ## 1. Studioを起動する
 
@@ -32,18 +32,7 @@ ffprobe -version
 
 ### モデル
 
-**最小構成は次の8ファイルすべて**です。開始画像用に3本、動画用に第2パスの仕上げモデルを含む5本を用意します。表のフォルダーは**実際に起動するComfyUIの** `models/` からの相対パスです。表の名前で各フォルダーの直下に置けば、Studioの標準設定を使えます。LTXは配布ページでログインと利用条件への同意を求められる場合があります。[Qwen Image 2.1 配布元](https://huggingface.co/Comfy-Org/Qwen-Image-2.1) · [LTX 2.5 配布元](https://huggingface.co/Lightricks/LTX-2.5) · [LTX公式のComfyUI構成](https://docs.ltx.io/open-source-model/integration-tools/comfy-ui)
-
-| 使う場面 | フォルダー | ダウンロードするファイル |
-| --- | --- | --- |
-| Qwen 2.1 開始画像 | `diffusion_models/` | [qwen_image_2.1_int8_convrot.safetensors](https://huggingface.co/Comfy-Org/Qwen-Image-2.1/blob/main/diffusion_models/qwen_image_2.1_int8_convrot.safetensors) |
-| 同上 | `text_encoders/` | [qwen3vl_8b_w4a8.safetensors](https://huggingface.co/Comfy-Org/Qwen-Image-2.1/blob/main/text_encoders/qwen3vl_8b_w4a8.safetensors) |
-| 同上 | `vae/` | [qwen_image_2.1_vae_bf16.safetensors](https://huggingface.co/Comfy-Org/Qwen-Image-2.1/blob/main/vae/qwen_image_2.1_vae_bf16.safetensors) |
-| LTX 2.5 動画・1パス | `diffusion_models/` | [ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors](https://huggingface.co/Lightricks/LTX-2.5/blob/main/diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors) |
-| 同上 | `text_encoders/` | [gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors](https://huggingface.co/Lightricks/LTX-2.5/blob/main/text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors) |
-| 同上 | `vae/` | [ltx-2.5-video-vae-conv-bf16.safetensors](https://huggingface.co/Lightricks/LTX-2.5/blob/main/vae/ltx-2.5-video-vae-conv-bf16.safetensors) |
-| 同上 | `vae/` | [ltx-2.5-audio-vae-bf16.safetensors](https://huggingface.co/Lightricks/LTX-2.5/blob/main/vae/ltx-2.5-audio-vae-bf16.safetensors) |
-| LTX 2.5 動画・第2パスの仕上げ（必須） | `latent_upscale_models/` | [ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors](https://huggingface.co/Lightricks/LTX-2.5/blob/main/latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors) |
+開始画像用のQwen Image 2.1を3本、動画用のLTX 2.5を5本用意します。ダウンロード先と配置フォルダーは[最小構成の8ファイル表](docs/user-manual/00-installation.md#5-開始画像用の3本と動画用の5本を置く)にあります。LTXの5本目は指定した本番サイズで第2パスを仕上げるために必要です。
 
 ### カスタムノード
 
@@ -68,7 +57,7 @@ ffprobe -version
 2. ホームで **「＋ 新規プロジェクト」**。作品名を入力し、ZIPの展開先とは別の、書き込み可能な空フォルダーを指定して作成します。
 3. **「素材 → プロンプトを読み込む」** から [quickstart/cuts.csv](quickstart/cuts.csv) を読み込みます。シーンボードに `C001` が1行出ます。
 4. **「素材 → 原曲・SRT・画像セット → MV用SRTファイルを選ぶ」** から [quickstart/mv.srt](quickstart/mv.srt) を選びます。対応確認が出たら `0:00–0:04` が `C001` に割り当たっていることを確認して適用します。同じ画面の **「原曲を選ぶ」** で `quickstart/test.wav` を登録します。
-5. カット表の横長指定により、開始画像は1024×576、動画は896×512になります。この試運転では **「生成設定 → 動画生成設定」** でLTX 2.5、本番サイズ768×384、24 fpsを選び、「保存」を押します。画像・動画のComfyUI URL欄は空欄で既定の接続先を使います。開始画像の寸法は「生成設定 → 画像生成設定」で変更できます。
+5. カット表の横長指定により、開始画像は1024×576、動画は896×512になります。この試運転では **「生成設定 → 動画生成設定」** でLTX 2.5を選び、画面比を **2:1** にしてから本番サイズ **768×384**、24 fpsを選び、「保存」を押します。画像・動画のComfyUI URL欄は空欄で既定の接続先を使います。開始画像の寸法は「生成設定 → 画像生成設定」で変更できます。
 
 **自分の曲で始める場合**は、別配布の `plan-music-video` スキルに音源・歌詞・元の歌詞SRTと曲の長さを渡し、「Qwen Image 2.1、LTX 2.5で制作。開始画像と仮の動画プロンプトを含めて」と伝えます。戻ってきたセットを展開し、上の3、4で **その作品の `cuts.csv` → 同じセットのMV用SRT → 実際の原曲** の順に登録します。画像参照を使うシーンは「素材 → 参照画像」で登録し、シーンの「画像の文・参照」で割り当てます。試運転のC001は参照なしで描けます。
 
@@ -82,40 +71,20 @@ ffprobe -version
 
 この試運転素材で確認した第2パスのクリップは768×384、24 fps、96フレーム（4.00秒）、音声はAACでした。
 
+[![4秒の試運転で採用した開始画像。候補の横に「この画像で1パス生成」がある](docs/user-manual/images/still-candidate.png)](docs/user-manual/images/still-candidate.png)
+
 ## 6. 本番MP4を保存する
 
 1. 「書き出し → 動画・WAVを書き出す」を開きます。「元の採用動画」と「無劣化結合（形式不一致なら停止）」を選び、「本番MP4を書き出す」を押します。
 2. 「本番MP4 · 完了」の「再生」で4秒の映像と確認音を確かめます。「保存先を開く」で作品内の `exports/final/` を開けます。途中の候補やプレビュー動画とは別に、ここに作品として渡せるMP4が保存されます。
 
-## 任意機能を足すとき
+[![試運転の本番書き出し画面。「本番MP4 · 完了」の行で再生と保存先を選べる](docs/user-manual/images/final-export.png)](docs/user-manual/images/final-export.png)
 
-顔補修とボーカル分離は個別に導入できます。通常のLTX動画生成はどちらも省略できます。下記のインストーラーは `Start.cmd` と同じフォルダーにあります。
+## 試運転が終わったら
 
-| 使いたい機能 | 追加するもの |
-| --- | --- |
-| 歌唱ガイドに分離ボーカルを使う | `Install_Demucs.cmd` を実行します。Studio専用のCPU環境とhtdemucsの重みを用意した後、「ツール → 原曲のボーカル分離」で曲全体を処理し、必要なシーンの「LTX → 歌唱ガイド音源」で選びます。 |
-| 完成動画の顔を補修する | `Install_Face_Repair.cmd` を実行し、動画生成用ComfyUIのフォルダーを指定します。単独ノードと検出器の導入後、同じComfyUIにQwen Image 2.1、LTX 2.5、OpenCV、VideoHelperSuite、ComfyUI-LTXVideoを用意して再起動します。[モデル配置一覧](docs/user-manual/MODEL_INVENTORY.md) |
-| LTX 2.5で動画の人物を参照 | `ComfyUI-LTX2.5-MSR` と `models/loras/LTX-2.5-Licon-MSR-V2.safetensors`。使用するシーンの人物参照を有効にして参照画像を設定します。[ノード](https://github.com/liconstudio/ComfyUI-LTX2.5-MSR) · [LoRA](https://huggingface.co/LiconStudio/LTX-2.5-Multiple-Subject-Reference) |
-| LTX 2.3を選ぶ | 2.3専用の本体、テキストエンコーダーとprojection、映像・音声VAE、仕上げ用latent upscaler。Studioの標準2.3構成はGGUFローダーを使います。正確な選択名はホームの2.3の行を開いて確認できます。[モデル](https://huggingface.co/Lightricks/LTX-2.3) · [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) |
-| 初代Qwen Imageで静止画を作る | 下表のFP8本体・テキストエンコーダー・VAE・Lightning 4-step V2.0 LoRAの4点。ComfyUI標準ノードでT2Iを実行します。 |
-| Qwenの拡散モデルだけをGGUFで使う | [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF)と、選んだ世代の拡散モデルを追加します。初代なら `qwen-image-Q4_K_M.gguf` などを選び、下表のテキストエンコーダー、VAE、LoRAを使います。2.1には2.1用の重みを選びます。[初代QwenのGGUF](https://huggingface.co/city96/Qwen-Image-gguf/tree/main) |
-| Anima・HiDream-O1で静止画を作る | Animaの標準構成はBase、Qwen3 0.6B、VAE、Ref Adapter v2と専用ノード。HiDream-O1 Fullは専用チェックポイントを使う試用構成です。必要ファイルは「導入環境」の各モデル行に表示されます。[Anima](https://huggingface.co/circlestone-labs/Anima) · [Anima参照ノード](https://github.com/ArcAnima/ComfyUI-Anima-Ref-Adapter) |
-| 完成クリップの超解像 | `Setup.cmd` の実行後、同じフォルダーの **`Install_RealESRGAN.cmd`** を開きます。Real-ESRGANのVulkan実行ツールと重みを使う、動画生成後の処理です。 |
-| Kandinsky高速版による超解像（任意） | 既定のComfyUIにComfyUI-KandinskySR、Triton、動画用モデル4個を導入します。Real-ESRGANとは個別に導入できます。[導入手順・配置先](docs/user-manual/MODEL_INVENTORY.md) |
-| 生成のノード・ステップ時間を見る | `Setup.cmd` を済ませ、同じフォルダーの **Install_Diagnostics.cmd** を実行します。Studio用Pythonに `websocket-client` が入ります。Studioを再起動し、「ツール → 生成診断」で「導入済み」を確認してから生成してください。過去の記録はそのままです。 |
+**標準構成**へ進むには、今作った4秒の動画でReal-ESRGANとKandinskyの超解像を試します。人物参照MSRと顔補修は顔が映るカット、Demucsは歌のある原曲で確かめます。[標準構成の導入と確認手順](docs/user-manual/00-installation.md#標準構成を仕上げる)
 
-顔補修のインストーラーが用意するのは単独ノードと検出器3ファイルです。動画用ComfyUIにQwenとLTXの計6モデルを配置し、OpenCVはそのComfyUIのPythonに導入します。導入環境の顔補修行を展開すると、同じサーバーで認識できたモデルと不足項目を確認できます。[顔補修用のファイル名と配置先](docs/user-manual/MODEL_INVENTORY.md#完成動画の顔補修任意)
-
-### 初代Qwen Image · Lightning 4-step V2.0 の標準構成
-
-「導入環境」で初代のFP8行が「利用可能な構成」と表示されたら、この構成で開始画像を生成できます。初期値は4ステップ、CFG 1、LoRA強度1です。[ComfyUIのQwen-Image導入例](https://docs.comfy.org/tutorials/image/qwen/qwen-image) · [Lightning LoRA配布元](https://huggingface.co/lightx2v/Qwen-Image-Lightning)
-
-| 配置先（ComfyUI内） | ファイル |
-| --- | --- |
-| `models/diffusion_models/` | `qwen_image_fp8_e4m3fn.safetensors` |
-| `models/text_encoders/` | `qwen_2.5_vl_7b_fp8_scaled.safetensors` |
-| `models/vae/` | `qwen_image_vae.safetensors` |
-| `models/loras/` | `Qwen-Image-Lightning-4steps-V2.0-bf16.safetensors` |
+**任意**のLTX 2.3、初代Qwen Image、Anima、HiDream、GGUF、生成診断を使う場合は、対象の行から取得元とファイルを確認します。[モデル・機能別の配置一覧](docs/user-manual/MODEL_INVENTORY.md)
 
 ## 途中で止まったとき
 
@@ -131,9 +100,11 @@ ffprobe -version
 
 ## English quick start
 
-Optional singing guide: run **Install_Demucs.cmd** beside **Start.cmd**, then choose **Tools → Separate song vocals (Demucs)**. Select **Isolated vocals** in the scene’s LTX settings and generate a new first pass. Playback and export use the original mix.
+The **minimum setup** includes the planner skill, Studio, FFmpeg/ffprobe, ComfyUI, Qwen Image 2.1, LTX 2.5 (both passes), VideoHelperSuite and the bundled LTX nodes. The **standard setup** adds MSR, face repair, Demucs and both upscalers (Real-ESRGAN and Kandinsky fast). Other generation models, GGUF alternatives and detailed diagnostics are **optional**. [Installation and model downloads](docs/user-manual/00-installation.md)
 
-For optional face repair, run **Install_Face_Repair.cmd** and select the ComfyUI folder used for video. The installer adds the standalone nodes and downloads the face detectors. That server needs OpenCV, Qwen Image 2.1, LTX 2.5, ComfyUI-LTXVideo and VideoHelperSuite. Restart ComfyUI and check **Face repair** in Studio. [Model inventory](docs/user-manual/MODEL_INVENTORY.md)
+For the Demucs singing guide, run **Install_Demucs.cmd** beside **Start.cmd**, then choose **Tools → Separate song vocals (Demucs)**. Select **Isolated vocals** in the scene’s LTX settings and generate a new first pass. Playback and export use the original mix.
+
+For face repair, run **Install_Face_Repair.cmd** and select the ComfyUI folder used for video. The installer adds the standalone nodes and downloads the face detectors. That server needs OpenCV, Qwen Image 2.1, LTX 2.5, ComfyUI-LTXVideo and VideoHelperSuite. Restart ComfyUI and check **Face repair** in Studio. [Model inventory](docs/user-manual/MODEL_INVENTORY.md)
 
 The four-second exercise below uses image-to-video. To try text-to-video instead, import the same cut sheet, MV SRT and audio, choose **T2V** on the scene, and describe the setting, subject, framing and motion in the video prompt. Queue pass 1 from the T2V card and finish that candidate as in step 5. T2V alone needs the LTX video components. In **Installed environment**, download the [model inventory for AI](docs/user-manual/MODEL_INVENTORY.md) for exact filenames and relative paths.
 
@@ -142,10 +113,10 @@ For your own MV, open the separately distributed `plan-music-video` skill in you
 For your own song, choose landscape, portrait or square with the planner. Importing the first cut sheet sets the still, video and upscale sizes. You can then change each independently. Stills have 27 presets and custom dimensions. Square upscales offer 1440×1440 and 960×960.
 
 1. Extract the entire ZIP on Windows. With 64-bit Python 3.10+ including Tcl/Tk installed, run **Setup.cmd**. At the LTX prompt, press **Enter** to install the bundled nodes and enter the ComfyUI folder containing `main.py` and `custom_nodes`. To defer, type **n** or **N** and press Enter. Once setup finishes, run **Start.cmd** from the extracted root. Use **EN** to switch the UI. Put both FFmpeg and ffprobe on PATH.
-2. Use one ComfyUI instance on the same PC. Install **all eight model files** from the table under `models/`, including the LTX latent spatial upscaler required to finish at the target resolution. Install **ComfyUI-VideoHelperSuite** through Manager. If you skipped the Studio nodes during setup, run **Install_LTX_Nodes.cmd** beside **Start.cmd**. Restart ComfyUI after installing the nodes and models. Check that Qwen Image 2.1, both LTX 2.5 passes, and FFmpeg/ffprobe are available on the Studio home screen.
+2. Use one ComfyUI instance on the same PC. Install **all eight model files** in the folders shown in the [model table](docs/user-manual/00-installation.md#5-開始画像用の3本と動画用の5本を置く), including the LTX latent spatial upscaler required to finish at the target resolution. Install **ComfyUI-VideoHelperSuite** through Manager. If you skipped the Studio nodes during setup, run **Install_LTX_Nodes.cmd** beside **Start.cmd**. Restart ComfyUI after installing the nodes and models. Check that Qwen Image 2.1, both LTX 2.5 passes, and FFmpeg/ffprobe are available on the Studio home screen.
 3. On the Studio home screen, the initial ComfyUI URL is `http://127.0.0.1:8188`. If yours differs, enter it under **ComfyUI servers to check**, click **Check available features**, then choose **Set as default server** next to your running ComfyUI. Create a new project in a separate folder. Run the FFmpeg command in section 4 from the ZIP root to make the four-second test audio. Import **quickstart/cuts.csv** via **Assets → Import prompts**, then **quickstart/mv.srt** and **quickstart/test.wav** via **Song, SRT & image bundle**.
-4. Both Qwen Image 2.1 and LTX use this PC's default when their URL fields are blank. Choose LTX 2.5 in video settings and set the production size to 768×384 at 24 fps. In **Stills**, select C001 and generate one candidate. Choose the still, click **Pass 1 from this still**, and check the motion in the 384×192 preview.
-5. On that candidate, click **Finish this pass 1**. Play the **Pass 2 final** clip, check the sound and the 768×384 picture, and choose it. The project keeps the candidates in `generated/clips/`. Real-ESRGAN is optional.
+4. Both Qwen Image 2.1 and LTX use this PC's default when their URL fields are blank. Choose LTX 2.5 in video settings and select the 2:1 aspect ratio, then set the production size to 768×384 at 24 fps. In **Stills**, select C001 and generate one candidate. Choose the still, click **Pass 1 from this still**, and check the motion in the 384×192 preview.
+5. On that candidate, click **Finish this pass 1**. Play the **Pass 2 final** clip, check the sound and the 768×384 picture, and choose it. The project keeps the candidates in `generated/clips/`.
 6. Open **Export → Export video / WAV**, select **Original adopted clips** and **Lossless join (stop on incompatibility)**, then click **Export final MP4**. When the result reads **Complete**, use **Play** or **Show in folder**. The finished music video is in `exports/final/`.
 
-For detailed timing of ComfyUI nodes and steps, run **Install_Diagnostics.cmd** next to **Start.cmd** after setup. Restart Studio, open **Tools → Generation diagnostics** to check the installation, then generate a clip. Basic records are available with the standard setup.
+For detailed timing of ComfyUI nodes and steps, run **Install_Diagnostics.cmd** next to **Start.cmd** after setup. Restart Studio, open **Tools → Generation diagnostics** to check the installation, then generate a clip. Basic records are available with the minimum setup.

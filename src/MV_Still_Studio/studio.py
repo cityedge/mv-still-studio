@@ -41,6 +41,9 @@ APP = Path(__file__).resolve().parent
 APP_VERSION = (APP / "VERSION").read_text(encoding="ascii").strip()
 DATA = APP / "_app_state"
 EVENT = threading.Event()
+# Only the serial generation worker writes these. Keep the newest fields for
+# each job if SQLite is busy, including its ticket or completed output.
+_pending_job_updates = {}
 CONFIG_IDS = {comfy.QWEN21: 1, comfy.ORIGINAL: 2, comfy.HIDREAM: 3, comfy.ANIMA: 4}
 METHODS = {"direct","with_reference","add_subject","replace_subject"}
 TWO = {"add_subject","replace_subject"}
@@ -60,11 +63,11 @@ def uid():
 
 
 @contextmanager
-def db():
+def db(*, read_only=False, timeout=25):
     ctx=project_store.current()
-    readonly=bool(ctx and ctx.readonly)
+    readonly=read_only or bool(ctx and ctx.readonly)
     path=DATA/"studio.sqlite"
-    c = sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=25) if readonly else sqlite3.connect(path,timeout=25)
+    c = sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=timeout) if readonly else sqlite3.connect(path,timeout=timeout)
     c.row_factory = sqlite3.Row
     try:
         # Serialize reads that may be followed by writes, avoiding lost partial imports.
@@ -78,6 +81,30 @@ def db():
         raise
     finally:
         c.close()
+
+
+def update_job(table, job, **fields):
+    pending = _pending_job_updates.setdefault(DATA / "studio.sqlite", {})
+    pending.setdefault((table, job), {}).update(fields)
+    flush_job_updates()
+
+
+def flush_job_updates():
+    path = DATA / "studio.sqlite"
+    pending = _pending_job_updates.get(path)
+    if not pending:
+        return True
+    try:
+        with db(timeout=0.2) as c:
+            for (table, job), fields in pending.items():
+                assignments = ", ".join(column + "=?" for column in fields)
+                c.execute(f"UPDATE {table} SET {assignments} WHERE job=?", (*fields.values(), job))
+    except sqlite3.OperationalError as exc:
+        if project_store.database_busy(exc):
+            return False
+        raise
+    del _pending_job_updates[path]
+    return True
 
 
 def init():
@@ -101,12 +128,31 @@ def init():
                 defaults = {key:fields.get(key, "") for key in ("image_prompt", "image_edit_prompt")}
                 c.execute("UPDATE cuts SET prompt_defaults=? WHERE pid=? AND id=?",
                           (dump(defaults), row["pid"], row["id"]))
-        if "started_at" not in {r["name"] for r in c.execute("PRAGMA table_info(takes)")}:
+        take_columns = {r["name"] for r in c.execute("PRAGMA table_info(takes)")}
+        if "started_at" not in take_columns:
             c.execute("ALTER TABLE takes ADD COLUMN started_at INTEGER")
+        if "elapsed_ms" not in take_columns:
+            c.execute("ALTER TABLE takes ADD COLUMN elapsed_ms INTEGER")
+            restore_still_times(c)
         motion.init(c,DATA)
         for profile, key in CONFIG_IDS.items():
             c.execute("INSERT OR IGNORE INTO settings VALUES(?,?)",(key,dump(comfy.default_config(profile))))
         c.execute("UPDATE takes SET status='failed',detail='停止前の実行 / Interrupted. Check ComfyUI history before retrying.' WHERE status='running'")
+
+
+def restore_still_times(c):
+    # Save As preserves the job ID and its diagnostics under the new project's folder.
+    for take in c.execute("SELECT cut,job FROM takes WHERE status='done'"):
+        job = take["job"]
+        if not re.fullmatch(r"[0-9a-f]{32}", job or ""):
+            continue
+        for run in diagnostic_api.summaries(DATA/"jobs", job):
+            if (run.get("job"), run.get("cut"), run.get("family"), run.get("status")) != (job, take["cut"], "image", "done"):
+                continue
+            elapsed = run.get("elapsed_ms")
+            if type(elapsed) is int and 0 <= elapsed < 2**63:
+                c.execute("UPDATE takes SET elapsed_ms=? WHERE job=?", (elapsed, job))
+                break
 
 
 def project(c,pid):
@@ -187,6 +233,11 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False):
         motion.import_canvas(c, pid, rows)
     nextord=c.execute("SELECT coalesce(max(ord),0)+1 FROM cuts WHERE pid=?",(pid,)).fetchone()[0]
     active_timeline={x["id"]:x for x in timeline.load(c,pid)[0]}
+    # A cue created from SRT has no input-mode decision yet. A later import
+    # must respect both previous cut sheets and a mode chosen on the board.
+    initial_cues = set()
+    if from_import and active_timeline and any(r.get("video_input_mode")=="t2v" for r in rows):
+        initial_cues = active_timeline.keys() - timeline.production_scene_ids(c,pid)
     for row in rows:
         cid=row["cut_id"]
         old=c.execute("SELECT * FROM cuts WHERE pid=? AND id=?",(pid,cid)).fetchone()
@@ -217,10 +268,13 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False):
             for key in defaults:
                 if key in row:
                     defaults[key] = row[key]
-        c.execute("""INSERT INTO cuts(pid,id,ord,fields,bindings,prompt_defaults,t2v) VALUES(?,?,?,?,?,?,?)
+        t2v = initial_t2v if not old or cid in initial_cues else bool(old["t2v"])
+        mode_set = not old or row.get("video_input_mode") in ("i2v","t2v") or timeline.has_production_prompt(f)
+        c.execute("""INSERT INTO cuts(pid,id,ord,fields,bindings,prompt_defaults,t2v,input_mode_set) VALUES(?,?,?,?,?,?,?,?)
                   ON CONFLICT(pid,id) DO UPDATE SET ord=excluded.ord,fields=excluded.fields,
-                  bindings=excluded.bindings,prompt_defaults=excluded.prompt_defaults""",
-                  (pid,cid,order,dump(f),bindings,dump(defaults),int(initial_t2v)))
+                  bindings=excluded.bindings,prompt_defaults=excluded.prompt_defaults,t2v=excluded.t2v,
+                  input_mode_set=MAX(cuts.input_mode_set,excluded.input_mode_set)""",
+                  (pid,cid,order,dump(f),bindings,dump(defaults),int(t2v),int(mode_set)))
         if from_import and "video_msr_reference" in row:
             name = row["video_msr_reference"]
             video_reference.validate_filename(name, cid)
@@ -304,7 +358,19 @@ def state(c,pid):
                      "prompt_defaults":json.loads(r["prompt_defaults"]),
                      "refs":bindings if bindings is not None else guess_bindings(f,refs),"takes":[]})
     by_id={s["id"]:s for s in cuts}
-    for r in c.execute("SELECT n,cut,job,status,seed,editseed,image,detail,started_at,json_extract(snapshot,'$.external.path') AS external_path FROM takes WHERE pid=? AND status!='deleted' ORDER BY n",(pid,)):
+    # A project locked by another Studio may be opened read-only before its schema is upgraded.
+    elapsed = "elapsed_ms" if any(r["name"] == "elapsed_ms" for r in c.execute("PRAGMA table_info(takes)")) else "NULL"
+    for r in c.execute(f"""SELECT n,cut,job,status,seed,editseed,image,detail,started_at,{elapsed} AS elapsed_ms,
+            json_extract(snapshot,'$.external.path') AS external_path, json_extract(snapshot,'$.source') AS bundle_path,
+            CASE WHEN json_type(snapshot,'$.config')='object'
+                 THEN COALESCE(json_extract(snapshot,'$.config.profile'), ?)
+                 ELSE NULLIF(json_extract(snapshot,'$.f.image_profile'),'generic-image') END AS profile,
+            json_extract(snapshot,'$.config.workflow_settings.variant') AS variant,
+            CASE WHEN json_type(snapshot,'$.names')='array' THEN json_array_length(snapshot,'$.names')
+                 WHEN json_type(snapshot,'$.blobs')='array' THEN json_array_length(snapshot,'$.blobs')
+                 WHEN json_extract(snapshot,'$.f.image_method')='direct' THEN 0 END AS ref_count,
+            json_extract(snapshot,'$.config.still_size[0]') AS width, json_extract(snapshot,'$.config.still_size[1]') AS height
+        FROM takes WHERE pid=? AND status!='deleted' ORDER BY n""",(comfy.QWEN21,pid)):
         by_id[r["cut"]]["takes"].append(dict(r))
     configs = {p:render_config(c,p) for p in CONFIG_IDS}
     video=motion.decorate(c,pid,cuts,DATA)
@@ -322,7 +388,7 @@ def state(c,pid):
             if not ctx.id:result['home']={'recent':project_home.cards(manager)}
             result["recent"]=manager.runtime.get("recent",[])
         result.update(projects=projects,
-                      project=ctx.details() if ctx.id else None,missing=ctx.missing(c) if ctx.id else [])
+                      project=ctx.details(c) if ctx.id else None,missing=ctx.missing(c) if ctx.id else [])
     return result
 
 
@@ -422,13 +488,11 @@ def render(row, server=None):
     def submit(nodes,phase):
         diagnostics.record("event","image_phase",phase=phase)
         def mark(ticket):
-            with db() as c:
-                c.execute("UPDATE takes SET ticket=?,detail=? WHERE job=?", (ticket,phase+".submitted",row["job"]))
+            update_job("takes", row["job"], ticket=ticket, detail=phase+".submitted")
         return comfy.generate(server,nodes,mark,lambda stage: progress(phase+"."+stage))
     def progress(stage):
         diagnostics.record("event","image_progress",stage=stage)
-        with db() as c:
-            c.execute("UPDATE takes SET detail=? WHERE job=?", (stage,row["job"]))
+        update_job("takes", row["job"], detail=stage)
     def upload(path):
         return comfy.upload(server,path,path.stem)
     input_paths=[DATA/"refs"/x for x in snap["blobs"]]
@@ -552,6 +616,8 @@ def export_project(c,pid):
             if not path.is_file():raise ValueError("採用画像がありません / Missing chosen still: "+cut["id"])
             files.append((path,out,bool(json.loads(tk["snapshot"]).get("external")))); f["selected_image"]=out
             snap=json.loads(tk["snapshot"])
+            if "elapsed_ms" in tk.keys() and tk["elapsed_ms"] is not None:
+                snap["elapsed_ms"] = tk["elapsed_ms"]
             if "f" in snap:
                 for k in (*IMAGE_FIELDS,"shot_ja"):f[k]=snap["f"].get(k,"")
             log.append({**snap,"cut_id":cut["id"],"selected_image":out,"seed":tk["seed"],"edit_seed":tk["editseed"]})
@@ -748,7 +814,7 @@ class Handler(BaseHTTPRequestHandler):
             if re.fullmatch(r"/img/[a-f0-9]{32}\.png",path):
                 original=self.media_path("images",Path(path).name)
                 return self.send_bytes(original.read_bytes(),mimetypes.guess_type(original.name)[0] or "image/png")
-            with db() as c:
+            with db(read_only=True) as c:
                 if path=="/api/state":res=state(c,project_store.current().id if project_store.MANAGER else q.get("pid",[""])[0])
                 elif path=="/api/take":
                     r=c.execute("SELECT snapshot,ticket FROM takes WHERE job=?",(q["job"][0],)).fetchone()

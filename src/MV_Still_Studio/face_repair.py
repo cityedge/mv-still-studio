@@ -202,8 +202,7 @@ def render(s,row,server):
     job = row["job"]
     started = time.monotonic()
     def report(text):
-        with s.db() as c:
-            c.execute("UPDATE clips SET detail=? WHERE job=?", (text,job))
+        s.update_job("clips", job, detail=text)
     repair = snap["face_repair"]
     if repair.get("method") != METHOD:
         raise ValueError("旧方式の予約です。元動画から補修を予約してください / Queue a new repair from the source clip")
@@ -261,6 +260,4 @@ def render(s,row,server):
         if media.inspect_clip(result) != (width, height, count) or project_store.digest(source) != repair["source_sha256"]:
             raise ValueError("補修中に素材または尺が変わりました / Source or timing changed during repair")
         os.replace(result, s.DATA / "videos" / (job + ".mp4"))
-    with s.db() as c:
-        c.execute("UPDATE clips SET status='done',detail='',elapsed_ms=? WHERE job=?",
-                  (round(1000 * (time.monotonic()-started)), job))
+    s.update_job("clips", job, status="done", detail="", elapsed_ms=round(1000 * (time.monotonic()-started)))
