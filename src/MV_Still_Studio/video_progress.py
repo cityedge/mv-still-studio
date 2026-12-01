@@ -1,0 +1,90 @@
+"""Report the current video operation; history remains authoritative for completion."""
+import json
+import time
+from urllib.parse import quote
+
+import comfy
+import diagnostics
+
+
+NODE_LABELS = {
+    "MVStudioFacePrepare": "顔を検出・追跡 / Tracking faces",
+    "UNETLoader": "生成モデルを読み込み / Loading generation model",
+    "UnetLoaderGGUF": "GGUF生成モデルを読み込み / Loading GGUF model",
+    "VAELoader": "VAEを読み込み / Loading VAE",
+    "CLIPLoader": "テキストエンコーダーを読み込み / Loading text encoder",
+    "TextEncodeQwenImage21": "Qwenで顔と補修指示を読み込み / Encoding faces and redraw prompt",
+    "LTXVLoopingSampler": "LTXで顔の動きを復元 / Reconstructing facial motion",
+    "MVStudioFaceComposite": "補修した顔を元動画に合成 / Compositing repaired faces",
+    "MVStudioNextLoadAV": "保存済み1パスを読み込み / Loading pass 1 checkpoint",
+    "MVStudioNextSaveAV": "1パスの再開データを保存 / Saving pass 1 checkpoint",
+    "LTXVLatentUpsampler": "仕上げ用に拡大 / Upsampling for pass 2",
+    "CLIPTextEncode": "動画プロンプトを読み込み / Encoding video prompt",
+    "VHS_LoadVideo": "元動画を読み込み / Loading source video",
+    "VHS_LoadAudio": "音源を読み込み / Loading audio",
+    "LTXVAudioVAEEncode": "音声ガイドを準備 / Encoding audio guide",
+    "VAEEncode": "映像をエンコード / Encoding visual input",
+    "VAEDecode": "画像を復元 / Decoding images",
+    "VHS_VideoCombine": "動画をエンコード / Encoding video",
+}
+
+SAMPLING = {"rough": "ラフを生成 / Sampling rough clip", "draft": "1パスを生成 / Sampling pass 1",
+            "final": "2パス目を生成 / Sampling pass 2"}
+
+
+def node_label(graph, mode, live):
+    node, value, maximum, cycle = live
+    kind = graph.get(str(node), {}).get("class_type", "")
+    if kind == "KSampler" and mode == "repair":
+        label = "Qwenで代表画像を描き直し / Redrawing face anchors with Qwen"
+        if cycle:
+            label = f"Qwenで代表画像{cycle}枚目を描き直し / Redrawing face anchor {cycle}"
+    elif kind == "SamplerCustomAdvanced":
+        label = SAMPLING[mode]
+    else:
+        label = NODE_LABELS.get(kind) or ("ComfyUI · " + kind if kind else "ComfyUIで実行中 / Running in ComfyUI")
+    if maximum > 0 and 0 <= value <= maximum and (maximum != 1 or value != 0):
+        return f"{label} · {value:g}/{maximum:g}"
+    return label
+
+
+def wait(server, ticket, graph, mode, report):
+    repair = mode == "repair"
+    deadline = time.monotonic() + (2 if repair else 12) * 3600
+    poll_nodes = True
+    previous = None
+    missing = 0
+    while time.monotonic() < deadline:
+        record = comfy.history(server, ticket)
+        if record:
+            return record
+        try:
+            stage = comfy.queue_stage(server, ticket)
+        except RuntimeError:
+            stage = "unknown"  # An unavailable queue probe does not invalidate a submitted job.
+        missing = missing + 1 if stage is None else 0
+        if not repair and missing > 20:
+            raise RuntimeError("ComfyUI job disappeared: " + ticket)
+        live = diagnostics.record("live_node", ticket)
+        if not live and poll_nodes and stage == "running":
+            try:
+                data = json.loads(comfy.request(server, "/mv-studio/live-progress/" + quote(ticket, safe=""), timeout=2))
+                if isinstance(data, dict) and isinstance(data.get("node"), str):
+                    value, maximum = data.get("value"), data.get("max")
+                    if isinstance(value, (int, float)) and isinstance(maximum, (int, float)):
+                        live = (data["node"], value, maximum, None)
+            except (RuntimeError, ValueError):
+                poll_nodes = False  # Older node packages do not provide the optional HTTP endpoint.
+        if live:
+            label = node_label(graph, mode, live)
+        elif stage == "waiting":
+            label = "ComfyUIで順番待ち / Queued in ComfyUI"
+        elif stage == "running":
+            label = "ComfyUIで顔補修中 / Running face repair in ComfyUI" if repair else "ComfyUIで動画を生成中 / Generating video in ComfyUI"
+        else:
+            label = "ComfyUIの結果を確認中 / Checking ComfyUI for the result"
+        if label != previous:
+            report(label)
+            previous = label
+        time.sleep(2)
+    raise RuntimeError("ComfyUI timeout: " + ticket)

@@ -8,6 +8,34 @@ function orderedStills(scene) {
 function orderedVideos(scene) {
   return [...(scene.upscales||[]).map(x=>({...x,kind:"upscale"})),...(scene.clips||[]).map(x=>({...x,kind:"video"}))];
 }
+// Project only the board strip. Timeline playback, exports and actions read the original scene.
+function visibleCandidates(scene,mode,sort,filter) {
+  let items;
+  if(mode==="video") {
+    items=orderedVideos(scene);
+    if(sort!=="standard") {
+      // Within each source the standard array is newest first, including legacy untimed entries.
+      if(sort==="oldest")items.reverse();
+      const direction=sort==="newest"?-1:1;
+      items.sort((a,b)=>direction*((a.created_us||0)-(b.created_us||0)));
+    }
+  } else if(sort==="standard") {
+    items=orderedStills(scene);
+  } else {
+    // Takes are returned in SQLite insertion order, also for imported and older stills.
+    items=[...(scene.takes||[])];
+    if(sort==="newest")items.reverse();
+  }
+  if(filter==="all")return items;
+  return items.filter(item=>{
+    const stage=item.kind==="upscale"?"upscale":item.mode;
+    if(filter==="adopted"||filter==="unadopted") {
+      const pick=mode==="image"?scene.chosen:stage==="upscale"?scene.upscaled:scene[stage];
+      return (pick===item.job)===(filter==="adopted");
+    }
+    return stage===filter;
+  });
+}
 function previewSource(scene) {
   if(scene.preview_source)return scene.preview_source;
   const still=!scene.t2v&&orderedStills(scene).find(x=>x.image);
@@ -46,4 +74,4 @@ function previewPlan(cuts,fps=24) {
   return {scenes,invalid};
 }
 function previewSceneAt(scenes,time) {return scenes.find(s=>s.start<=time&&time<s.end)||null;}
-if(typeof module!=="undefined") module.exports={orderedStills,orderedVideos,previewSource,previewPlan,previewSceneAt};
+if(typeof module!=="undefined") module.exports={orderedStills,orderedVideos,visibleCandidates,previewSource,previewPlan,previewSceneAt};

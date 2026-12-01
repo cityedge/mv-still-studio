@@ -13,7 +13,8 @@ function exportResult(item,compact=false) {
       if(item.path)row.append(el("small","export-path",item.path));
     }
   } else if(item.status==="done")row.append(el("small","warn",tr("保存ファイルが見つかりません","Output file is missing")));
-  if(item.detail&&(!compact||item.status==="failed"))row.append(el("small","export-detail "+(item.status==="failed"?"warn":"info"),item.detail));
+  if(item.detail&&(!compact||item.status!=="done"))row.append(el("small","export-detail "+(item.status==="failed"?"warn":"info"),
+    item.status==="running"?videoPhase(item.detail):item.detail));
   return row;
 }
 function attachExportHistory(panel,mode=null) {

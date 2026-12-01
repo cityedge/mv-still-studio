@@ -9,8 +9,6 @@ import sqlite3
 import threading
 import time
 import uuid
-import video_padding
-import scene_color
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -154,7 +152,7 @@ class Project:
     def busy(self):
         with self.connection() as c:
             return any(c.execute("SELECT 1 FROM "+table+" WHERE status IN ('queued','running') LIMIT 1").fetchone()
-                       for table in ("takes", "clips", "post_jobs", "exports"))
+                       for table in ("takes", "clips", "post_jobs", "exports", "vocal_stems"))
 
     def details(self):
         with self.connection() as c:
@@ -337,19 +335,20 @@ class Manager:
             lock = acquire_lock(paths.resolve("_studio/project.lock"))
             ctx = Project(marker.parent,marker,info,lock)
             if not ctx.readonly:
-                # ZIPs may omit empty runtime directories (notably the thumbnail cache).
-                for key in LAYOUT:
-                    if key!='studio.sqlite':(paths/key).mkdir(parents=True,exist_ok=True)
-                with ctx.connection(True) as c:
-                    video_padding.ensure_schema(c)
-                    scene_color.ensure_schema(c)
-                    import video_models
-                    video_models.ensure_schema(c)
-                    for table in ("takes","clips","post_jobs","exports"):
-                        c.execute("UPDATE "+table+" SET status='failed',detail='中断 / Interrupted' WHERE status='running'")
-                        c.execute("UPDATE "+table+" SET status='cancelled',detail='再開後に再予約 / Queue again after reopening' WHERE status='queued'")
-                    if c.total_changes: c.execute("UPDATE project_meta SET revision=revision+1,updated_at=?",(now(),))
-                    c.commit()
+                try:
+                    # ZIPs may omit empty runtime directories (notably the thumbnail cache).
+                    for key in LAYOUT:
+                        if key!='studio.sqlite':(paths/key).mkdir(parents=True,exist_ok=True)
+                    # Apply the same schema upgrades and interrupted-job recovery as at startup.
+                    with bind(ctx): self.initialize()
+                    with ctx.connection(True) as c:
+                        for table in ("takes","clips","post_jobs","exports"):
+                            c.execute("UPDATE "+table+" SET status='cancelled',detail='再開後に再予約 / Queue again after reopening' WHERE status='queued'")
+                        if c.total_changes: c.execute("UPDATE project_meta SET revision=revision+1,updated_at=?",(now(),))
+                        c.commit()
+                except BaseException:
+                    lock.close()
+                    raise
             self.opened[ctx.id]=ctx; self.active=ctx.id; self.remember(ctx)
             return ctx
 
@@ -431,7 +430,7 @@ class Manager:
         with source.connection() as c, closing(sqlite3.connect(dbpath)) as copy: c.backup(copy)
         new_id=uuid.uuid4().hex
         with closing(sqlite3.connect(dbpath)) as c:
-            for table in ("projects","cuts","refs","takes","motion_projects","timelines","clips","exports","post_jobs","post_config"):
+            for table in ("projects","cuts","refs","takes","motion_projects","timelines","clips","exports","post_jobs","post_config","vocal_stems"):
                 column="id" if table=="projects" else "pid"
                 c.execute("UPDATE "+table+" SET "+column+"=? WHERE "+column+"=?",(new_id,source.id))
             c.execute("UPDATE projects SET name=?",(name,))

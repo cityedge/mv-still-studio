@@ -85,6 +85,8 @@ def recover(s, pid, job):
     if row["status"] == "done":
         return {"state":"done"}
     snap = json.loads(row["snap"])
+    if snap.get("face_repair"):
+        raise ValueError("元クリップの「顔を補修」から再試行してください / Retry face repair from the source clip")
     mode = row["mode"]
     target = s.DATA/"videos"/(job+".mp4")
     work = s.DATA/"jobs"/job

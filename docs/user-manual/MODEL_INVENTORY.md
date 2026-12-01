@@ -4,7 +4,7 @@
 
 > この資料を見て、私の環境でMV Still Studioを使えるようにガイドしてください。最初に、使いたい機能、ComfyUIの導入方式と起動中のURL、モデルの共有先、GPUとVRAMを聞いてください。私が提示する「導入環境」の結果やフォルダーの一覧と照合し、選んだ機能に足りないファイルだけ、取得元・正確なファイル名・私のPCでの保存先を表にしてください。
 
-対象はWindows版MV Still Studio 1.6.0の標準ワークフロー（2026-11-27照合）。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。
+対象はWindows版MV Still Studio 1.7.0の標準ワークフロー（2026-12-01照合）。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。
 
 ## 使いたい機能から選ぶ
 
@@ -14,6 +14,8 @@
 | 静止画だけを作る | 下記の静止画モデルから1系統。人物参照・編集の対応範囲はモデル別 |
 | 外部で作った開始画像から動画を作る／T2Vで動画を作る | 使用するLTXの一式と動画共通のノード・ツール。静止画モデルの取得は任意 |
 | 動画の人物を参照写真に合わせる | LTX 2.5一式に「動画の人物参照 MSR」の1ファイルと1ノードパックを追加 |
+| 生成・取り込み済みの動画の顔を補修する | 動画の接続先にQwen Image 2.1、LTX 2.5（映像）、単独の顔補修ノード・OpenCV、ComfyUI-LTXVideo、VideoHelperSuite。Studio側にFFmpeg／ffprobe |
+| 歌唱シーン用に原曲のボーカルを分離する | Studio側の `Install_Demucs.cmd` でCPU版Demucsとhtdemucsを導入。分離済みWAVを含む作品ではそのまま使えます。 |
 | 完成クリップ・完成MVを超解像する | 「Studio側の超解像」とFFmpeg／ffprobe。ComfyUIは使わずに実行できる |
 | 外部で作った静止画・動画を取り込み、MVを書き出す | StudioとFFmpeg／ffprobe。生成モデルの取得は不要 |
 
@@ -109,6 +111,19 @@ LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を�
 | --- | --- |
 | MSR V2 LoRA | `models/loras/LTX-2.5-Licon-MSR-V2.safetensors` |
 
+### 完成動画の顔補修（任意）
+
+| 用途 | 配置先・導入方法 |
+| --- | --- |
+| 代表フレームを描き直す | 動画の接続先の `models/diffusion_models/qwen_image_2.1_int8_convrot.safetensors`、`models/text_encoders/qwen3vl_8b_w4a8.safetensors`、`models/vae/qwen_image_2.1_vae_bf16.safetensors` |
+| 動画に戻す | 同じ接続先の `models/diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors`、`models/text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors`、`models/vae/ltx-2.5-video-vae-conv-bf16.safetensors`（標準構成）。実行時は作品のLTX 2.5モデル設定を使います。 |
+| 顔の追跡と合成 | `Install_Face_Repair.cmd` を実行し、動画生成用ComfyUIを指定します。`custom_nodes/mv_studio_face_fix/` に単独ノード、ライセンスとワークフローが入ります。ComfyUIのPythonでOpenCV（`cv2`）が必要です。未導入の場合はそのPythonに `opencv-python` を導入します。 |
+| 検出器 | 初回セットアップで小型の検出器を取得し、SHA-256を照合します。`custom_nodes/mv_studio_face_fix/assets/` に `opencv_face_deploy.prototxt`、`opencv_face_res10_fp16.caffemodel`、`face_detection_yunet_2023mar.onnx` が入ります。 |
+
+静止画用と動画用でComfyUIを分けている場合も、動画用から上記6ファイルを読み込めるようにしてください。顔補修の参照画像はQwenが読み取るため、MSR LoRAの追加は不要です。Z-Image、Inpainting LoRA、VRGDGノード集も省略できます。
+
+対象のComfyUIを再起動し、「導入環境」の **Qwen Image 2.1 + LTX 2.5 · Face repair** を開くと、接続先ごとに公開されているノード・モデルを確認できます。検出器3ファイルはインストーラーが照合します。検出器の読み込みに失敗した場合は、同じComfyUIを指定してインストーラーを再実行してください。
+
 ## カスタムノード（ComfyUI側）
 
 ディレクトリ名は標準的な配置例です。Managerやパッケージ管理ツールで導入済みなら、右端のノード名が**使うComfyUI**で認識されているかを照合します。
@@ -120,8 +135,24 @@ LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を�
 | QwenのGGUF構成、LTX 2.3 | `custom_nodes/ComfyUI-GGUF/` | [city96のComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) · `UnetLoaderGGUF`、2.3では `DualCLIPLoaderGGUF` も使用 |
 | AnimaのStudioプロファイル | `custom_nodes/ComfyUI-Anima-Ref-Adapter/` | [ArcAnimaのRef Adapter](https://github.com/ArcAnima/ComfyUI-Anima-Ref-Adapter) · `AnimaRefAdapter` |
 | LTX 2.5のMSR | `custom_nodes/ComfyUI-LTX2.5-MSR/` | [LiconStudioのMSRノード](https://github.com/liconstudio/ComfyUI-LTX2.5-MSR) · `ComfyUILTX25MSRICLoRALoader`、`ComfyUILTX25MSRMultiReferenceGuide` |
+| 完成動画の顔補修 | `custom_nodes/mv_studio_face_fix/`、`custom_nodes/ComfyUI-LTXVideo/`、VideoHelperSuite | 同梱の `MVStudioFacePrepare`・`MVStudioFaceComposite`、[ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo) の `LTXVLoopingSampler`、VHSの動画入出力 |
 
 ## Studio側の超解像・ツール
+
+### Demucsの歌唱ガイド（任意）
+
+配置先は配布版Studioの `Start.cmd` があるフォルダーを基準にしています。
+
+| 用途 | 導入内容 | ファイル・配置先 |
+| --- | --- | --- |
+| セパレーター | Demucs 4.0.1、CPU版PyTorch／TorchAudio 2.7.1、SoundFile | `Install_Demucs.cmd` が専用の `.demucs/Scripts/python.exe` とライブラリを用意 |
+| ボーカル分離モデル | Hybrid Transformer Demucs（`htdemucs`） | `.demucs/model-cache/hub/checkpoints/955717e8-8726e21a.th`。インストーラーが取得 |
+| WAVの整形 | FFmpeg | Studioから起動できる `ffmpeg` |
+| 分離済みボーカル | 曲の先頭・長さを原曲に合わせた48 kHzステレオWAV | 作品内の `generated/stems/vocals-<SHA256>.wav` |
+
+Windows 64-bit Python 3.10～3.12を使用します。StudioのPythonがこの範囲外なら、`Install_Demucs.cmd "使用するPythonのフルパス"` と指定できます。インストール時はネット接続が必要です。ComfyUI側へのモデル・ノードの追加は不要です。[Demucs](https://github.com/adefossez/demucs) · [PyTorchの公式配布](https://pytorch.org/get-started/previous-versions/)
+
+### 音源処理・超解像・診断
 
 | 機能 | 必要なもの | 配置先・導入方法 |
 | --- | --- | --- |

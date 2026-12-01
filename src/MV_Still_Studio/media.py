@@ -96,21 +96,28 @@ def write_pcm_window(src, dest, first, last):
         dest.writeframesraw(bytes(missing * channels * width))
 
 
-def ltx_audio(master, work, first, last, fps, before, tail):
-    """Produce a natural playback WAV and audio conditioning on the LTX frame grid."""
+def ltx_window(first, last, before, tail):
     before = min(before, first)
     natural = before + last - first + tail
-    frames = 1 + 8 * ((natural - 1 + 7) // 8)
-    with wave.open(str(master), "rb") as src:
+    return before, 1 + 8 * ((natural - 1 + 7) // 8)
+
+
+def ltx_audio(master, work, first, last, fps, before, tail, *, guide=None, playback_only=False):
+    """Produce a natural playback WAV and audio conditioning on the LTX frame grid."""
+    before, frames = ltx_window(first,last,before,tail)
+    def sample(frame, rate):
+        return round(Fraction(frame * rate, fps))
+    with wave.open(str(master), "rb") as src, wave.open(str(work / "scene.wav"), "wb") as dest:
         rate = src.getframerate()
-        def sample(frame):
-            return round(Fraction(frame * rate, fps))
-        with wave.open(str(work / "scene.wav"), "wb") as dest:
-            write_pcm_window(src, dest, sample(first), sample(last))
+        write_pcm_window(src, dest, sample(first,rate), sample(last,rate))
+    if playback_only:
+        return before, frames
+    with wave.open(str(guide or master), "rb") as src:
+        rate = src.getframerate()
         with tempfile.TemporaryDirectory(dir=work) as tmp:
             window = Path(tmp) / "natural.wav"
             with wave.open(str(window), "wb") as dest:
-                write_pcm_window(src, dest, sample(first-before), sample(last+tail))
+                write_pcm_window(src, dest, sample(first-before,rate), sample(last+tail,rate))
             count = round(Fraction(frames * 44100, fps))
             run("ffmpeg", ["-y", "-i", window, "-af",
                            f"aresample=44100,apad=whole_len={count},atrim=end_sample={count}",
@@ -150,11 +157,16 @@ def video_info(path):
     return info
 
 
-def delivery_args(fps, crf=16):
+def delivery_args(fps, crf=16, size=None, *, reference_level=None):
     """A fixed H.264 delivery contract shared by upscaling and gap generation."""
     rate=Fraction(str(fps))
+    level=["-level:v",reference_level or "4.2"]
+    if size and not reference_level:
+        blocks=((size[0]+15)//16)*((size[1]+15)//16)
+        if blocks>8704 or blocks*rate>522240:
+            level=[]  # Let libx264 signal the level required by this larger output.
     return ["-c:v","libx264","-preset","medium","-crf",str(crf),"-pix_fmt","yuv420p",
-            "-profile:v","high","-level:v","4.2","-g",str(round(float(rate)*2)),
+            "-profile:v","high",*level,"-g",str(round(float(rate)*2)),
             "-keyint_min",str(round(float(rate)*2)),"-sc_threshold","0",
             "-x264-params","open-gop=0:force-cfr=1","-colorspace","bt709",
             "-color_primaries","bt709","-color_trc","bt709","-color_range","tv",
@@ -210,8 +222,9 @@ def color_encoding(plan, fps):
         options=re.search(rb"x264 - core [^\x00]*?options: ([^\x00]+)",first)
         params=dict(re.findall(r"(\w+)=([\w.:-]+)",options[1].decode("ascii","ignore"))) if options else {}
         crf=params.get("crf","19")
-        if info["pix_fmt"]=="yuv420p" and info["time_base"]==f"1/{fps*1000}" and info["level"]==42 and params.get("keyint")==str(fps*2):
-            return delivery_args(fps,crf), "1", info
+        if (info["pix_fmt"]=="yuv420p" and info["time_base"]==f"1/{fps*1000}" and info["level"]>=42
+                and params.get("keyint")==str(fps*2) and (info["level"]==42 or params.get("scenecut")=="0")):
+            return delivery_args(fps,crf,reference_level=f"{info['level']/10:.1f}"), "1", info
         args=["-c:v","libx264","-preset","medium","-crf",crf,"-pix_fmt",info["pix_fmt"],
               "-level:v",f"{info['level']/10:.1f}","-video_track_timescale",str(Fraction(info["time_base"]).denominator)]
         keys=("ref","bframes","b_pyramid","weightp","weightb","cabac","8x8dct","open_gop","keyint","keyint_min","scenecut")
@@ -224,10 +237,16 @@ def color_encoding(plan, fps):
         for field,option in (("color_range","-color_range"),("color_space","-colorspace"),("color_transfer","-color_trc"),("color_primaries","-color_primaries")):
             args.extend([option,info.get(field,"unknown")])
         return args, ("1" if info.get("sample_aspect_ratio")=="1:1" else "0"), info
-    return delivery_args(fps), "1", None
+    return delivery_args(fps,size=plan["size"]), "1", None
 
 
-def assemble(plan,output):
+def frame_color_tags(tags):
+    # libavfilter passes frame metadata to the encoder, including unspecified tags.
+    return "setparams="+":".join(key+"="+tags.get(field,"unknown") for key,field in
+        (("range","color_range"),("colorspace","color_space"),("color_trc","color_transfer"),("color_primaries","color_primaries")))
+
+
+def assemble(plan,output,report=None):
     w,h = plan["size"]
     fps = plan["fps"]
     copy_video=plan.get("encoding","convert")=="copy"
@@ -236,20 +255,19 @@ def assemble(plan,output):
     problems=[]
     copied=converted=colored=0
     has_color=any(opt.get("color") for opt in plan.get("segment_options",{}).values())
-    encoding,sar,output_info=(color_encoding(plan,fps) if copy_video and has_color else (delivery_args(fps),"1",None))
+    encoding,sar,output_info=(color_encoding(plan,fps) if copy_video and has_color else (delivery_args(fps,size=(w,h)),"1",None))
     tags=output_info or dict(color_range="tv",color_space="bt709",color_transfer="bt709",color_primaries="bt709")
     matrix=tags.get("color_space","bt709" if h>=720 or w>=1280 else "smpte170m")
     color_range=tags.get("color_range","tv")
-    # libavfilter passes frame metadata to the encoder. Set it explicitly even
-    # when the reference has unspecified tags (common for imported MP4s).
-    frame_tags="setparams="+":".join(key+"="+tags.get(field,"unknown") for key,field in
-        (("range","color_range"),("colorspace","color_space"),("color_trc","color_transfer"),("color_primaries","color_primaries")))
+    frame_tags=frame_color_tags(tags)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work=Path(tmp)
         segments=[]
         for i,(path,kind,frames) in enumerate(plan["segments"]):
             if frames<=0:
                 continue
+            if report:
+                report(f"区間を準備 / Preparing segment · {i+1}/{len(plan['segments'])}")
             target=work/(str(i)+".mp4")
             options=plan.get("segment_options",{}).get(str(i),{})
             color=scene_color.normalize(options.get("color",{}))
@@ -333,8 +351,12 @@ def assemble(plan,output):
         manifest=work/"list.txt"
         manifest.write_text("".join(segments),encoding="ascii")
         target=work/"out.mp4"
+        if report:
+            report("映像を結合・音声を処理 / Joining segments and muxing audio")
         run("ffmpeg",["-y","-f","concat","-safe",1,"-i",manifest,"-i",plan["audio"],"-map","0:v:0","-map","1:a:0",
                       "-c:v","copy","-c:a","aac","-b:a","256k","-movflags","+faststart",target])
+        if report:
+            report("書き出した動画の尺を確認 / Verifying exported video")
         if inspect_clip(target)[2]!=sum(x[2] for x in plan["segments"]):
             raise ValueError("書き出しのフレーム数が不一致 / Export frame count differs")
         os.replace(target,output)

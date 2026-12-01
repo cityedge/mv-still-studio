@@ -109,7 +109,7 @@ def process(source,work,exe,spec,tile,audio_mode,report,cancelled):
         encoded=work/"video.mp4"
         # One continuous encoder avoids B-frame decode-delay changes at tiny tails.
         encoder=start([*prefix,"-f","image2pipe","-framerate",fps,"-c:v","png","-i","pipe:0",
-                       "-an","-vf",vf,*media.delivery_args(fps),encoded],
+                       "-an","-vf",vf,*media.delivery_args(fps,size=(tw,th)),encoded],
                       stdin=subprocess.PIPE,stdout=encoder_log,stderr=encoder_log)
         while completed<total:
             tick=time.monotonic();count=min(batch_size,total-completed)

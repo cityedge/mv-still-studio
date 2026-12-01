@@ -1,6 +1,6 @@
 # ZIPから最初の1シーンを作る
 
-対象は **MV Still Studio 1.6.0**（Windows 64ビット向けのプロトタイプ版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。[T2Vの操作](docs/user-manual/04-video.md) · [開発・検証環境](docs/user-manual/02-environment.md)
+対象は **MV Still Studio 1.7.0**（Windows 64ビット向けのプロトタイプ版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。[T2Vの操作](docs/user-manual/04-video.md) · [開発・検証環境](docs/user-manual/02-environment.md)
 
 同梱のカット表を使って朝の窓辺をQwen Image 2.1で描き、カーテンが揺れる4秒の動画をLTX 2.5で作ります。第1パスで動きを確認し、第2パスで768×384に仕上げ、音声付きの本番MP4を保存します。RTX 5060 Ti 16GBを基準にしています。
 
@@ -89,8 +89,12 @@ ffprobe -version
 
 ## 任意機能を足すとき
 
+顔補修とボーカル分離は個別に導入できます。通常のLTX動画生成はどちらも省略できます。下記のインストーラーは `Start.cmd` と同じフォルダーにあります。
+
 | 使いたい機能 | 追加するもの |
 | --- | --- |
+| 歌唱ガイドに分離ボーカルを使う | `Install_Demucs.cmd` を実行します。Studio専用のCPU環境とhtdemucsの重みを用意した後、「ツール → 原曲のボーカル分離」で曲全体を処理し、必要なシーンの「LTX → 歌唱ガイド音源」で選びます。 |
+| 完成動画の顔を補修する | `Install_Face_Repair.cmd` を実行し、動画生成用ComfyUIのフォルダーを指定します。単独ノードと検出器の導入後、同じComfyUIにQwen Image 2.1、LTX 2.5、OpenCV、VideoHelperSuite、ComfyUI-LTXVideoを用意して再起動します。[モデル配置一覧](docs/user-manual/MODEL_INVENTORY.md) |
 | LTX 2.5で動画の人物を参照 | `ComfyUI-LTX2.5-MSR` と `models/loras/LTX-2.5-Licon-MSR-V2.safetensors`。使用するシーンの人物参照を有効にして参照画像を設定します。[ノード](https://github.com/liconstudio/ComfyUI-LTX2.5-MSR) · [LoRA](https://huggingface.co/LiconStudio/LTX-2.5-Multiple-Subject-Reference) |
 | LTX 2.3を選ぶ | 2.3専用の本体、テキストエンコーダーとprojection、映像・音声VAE、仕上げ用latent upscaler。Studioの標準2.3構成はGGUFローダーを使います。正確な選択名はホームの2.3の行を開いて確認できます。[モデル](https://huggingface.co/Lightricks/LTX-2.3) · [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) |
 | 初代Qwen Imageで静止画を作る | 下表のFP8本体・テキストエンコーダー・VAE・Lightning 4-step V2.0 LoRAの4点。ComfyUI標準ノードでT2Iを実行します。 |
@@ -98,6 +102,8 @@ ffprobe -version
 | Anima・HiDream-O1で静止画を作る | Animaの標準構成はBase、Qwen3 0.6B、VAE、Ref Adapter v2と専用ノード。HiDream-O1 Fullは専用チェックポイントを使う試用構成です。必要ファイルは「導入環境」の各モデル行に表示されます。[Anima](https://huggingface.co/circlestone-labs/Anima) · [Anima参照ノード](https://github.com/ArcAnima/ComfyUI-Anima-Ref-Adapter) |
 | 完成クリップの超解像 | `Setup.cmd` の実行後、同じフォルダーの **`Install_RealESRGAN.cmd`** を開きます。Real-ESRGANのVulkan実行ツールと重みを使う、動画生成後の処理です。 |
 | 生成のノード・ステップ時間を見る | `Setup.cmd` を済ませ、同じフォルダーの **Install_Diagnostics.cmd** を実行します。Studio用Pythonに `websocket-client` が入ります。Studioを再起動し、「ツール → 生成診断」で「導入済み」を確認してから生成してください。過去の記録はそのままです。 |
+
+顔補修のインストーラーが用意するのは単独ノードと検出器3ファイルです。動画用ComfyUIにQwenとLTXの計6モデルを配置し、OpenCVはそのComfyUIのPythonに導入します。導入環境の顔補修行を展開すると、同じサーバーで認識できたモデルと不足項目を確認できます。[顔補修用のファイル名と配置先](docs/user-manual/MODEL_INVENTORY.md#完成動画の顔補修任意)
 
 ### 初代Qwen Image · Lightning 4-step V2.0 の標準構成
 
@@ -123,6 +129,10 @@ ffprobe -version
 | VRAM不足 | まず1シーン・候補1つで試します。動画生成設定で小さい本番サイズを選べます。8～12GBで動く範囲はモデル、量子化、尺・解像度に依存します。 |
 
 ## English quick start
+
+Optional singing guide: run **Install_Demucs.cmd** beside **Start.cmd**, then choose **Tools → Separate song vocals (Demucs)**. Select **Isolated vocals** in the scene’s LTX settings and generate a new first pass. Playback and export use the original mix.
+
+For optional face repair, run **Install_Face_Repair.cmd** and select the ComfyUI folder used for video. The installer adds the standalone nodes and downloads the face detectors. That server needs OpenCV, Qwen Image 2.1, LTX 2.5, ComfyUI-LTXVideo and VideoHelperSuite. Restart ComfyUI and check **Face repair** in Studio. [Model inventory](docs/user-manual/MODEL_INVENTORY.md)
 
 The four-second exercise below uses image-to-video. To try text-to-video instead, import the same cut sheet, MV SRT and audio, choose **T2V** on the scene, and describe the setting, subject, framing and motion in the video prompt. Queue pass 1 from the T2V card and finish that candidate as in step 5. T2V alone needs the LTX video components. In **Installed environment**, download the [model inventory for AI](docs/user-manual/MODEL_INVENTORY.md) for exact filenames and relative paths.
 

@@ -38,6 +38,7 @@ function environmentFeature(row){
   }
   if(!checks.length)card.append(el("p","info",tr("確認するComfyUIの接続先を指定してください。", "Enter a ComfyUI URL to check.")));
   if(row.install)card.append(el("p","info",tr("導入：", "Install: ")+row.install));
+  if(row.setup_note)card.append(el("p","info",tr(...row.setup_note)));
   return card;
 }
 function openEnvironmentSettings(){

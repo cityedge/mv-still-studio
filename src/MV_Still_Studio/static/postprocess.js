@@ -10,8 +10,14 @@ function upscaleSizeField(panel,cfg,title) {
   const select=field(panel,title,"","select");
   select.setAttribute("aria-label",title);
   for(const size of cfg.sizes) select.append(option(size.join("x"),size.join(" × ")));
-  select.value=cfg.size.join("x");
+  select.append(option("2x",cfg.double_size
+    ? tr("作品サイズの2倍","2× project size")+" ("+cfg.double_size.join(" × ")+")"
+    : tr("入力動画の2倍","2× input size")));
+  select.value=cfg.size==="2x"?"2x":cfg.size.join("x");
   return select;
+}
+function upscaleSizeValue(select) {
+  return select.value==="2x"?"2x":select.value.split("x").map(Number);
 }
 function upscaleDialog(entries=null) {
   const cfg=state.video.postprocess;
@@ -28,7 +34,7 @@ function upscaleDialog(entries=null) {
     ? tr("導入済み。ComfyUIの追加ノードは不要です。","Installed. No ComfyUI custom nodes required.")
     : tr("Install_RealESRGAN.cmd を実行してください。別の導入先があれば上で指定できます。",
       "Run Install_RealESRGAN.cmd, or enter an existing installation above.")));
-  const save=async()=>V("post-settings",{size:size.value.split("x").map(Number),executable:exe.value,model:model.value});
+  const save=async()=>V("post-settings",{size:upscaleSizeValue(size),executable:exe.value,model:model.value});
   const queue=async items=>{
     await save();const result=await V("post-enqueue",{entries:items});
     changeView("video");await refresh(true);closeDlg();toast(result.count+tr("件の超解像を予約"," upscales queued"));
@@ -61,27 +67,28 @@ function upscaleDetails(s,x) {
       else p.append(el("p","info",tr("元動画は削除済みです。超解像版と生成元の記録は残っています。","The source clip was removed. The upscale and its generation record are retained.")));
       const a=el("a","","MP4 ↓");a.href=upscaleSrc(x.job,true);p.append(a);
       actions(p,lastFrameButton(s,{mode:"upscale",job:x.job}));
-  } else p.append(el("p","info",x.detail||t(({queued:"waiting",running:"running",failed:"failed",cancelled:"cancelled"})[x.status])));
+  } else if(x.status==="running"||x.status==="queued") videoDetailProgress(p,s,x,"upscales");
+  else p.append(el("p","info",x.detail||t(x.status)));
   actions(p,btn(diagnosticName(),()=>diagnosticsDialog(x.job)),candidateDeleteButton("upscale",x));
 }
-function upscaleCard(s,x,strip) {
+function upscaleCard(s,x,strip,simple=false) {
   const chosen=s.upscaled===x.job;
   const box=el("div","tile vcard"+(chosen?" chosen":""));
   // Look up current progress when opening a card retained across polling updates.
   const inspect=()=>upscaleDetails(s,state.cuts.find(c=>c.id===s.id)?.upscales.find(c=>c.job===x.job)||x);
   if(x.status==="done") {
-    const play=btn("",inspect,"thumb");
-    const v=el("video");v.src=upscaleSrc(x.job)+"#t=0.01";v.preload="metadata";v.muted=true;play.append(v);
-    play.title=tr("超解像を再生・比較","Play and compare upscale");box.append(play);
+    box.append(videoCandidatePreview(simple,upscaleSrc(x.job),tr("超解像を再生・比較","Play and compare upscale"),inspect));
     const pick=choiceButton(chosen,async()=>{await V("post-pick",{job:x.job,clear:chosen});await refresh();toast(t(chosen?"unchosen":"restored"));});
     pick.disabled=x.stale&&!chosen;box.append(pick);
-  } else box.append(el("p","upscale-progress "+(x.status==="failed"?"warn":"info"),x.detail||t(({queued:"waiting",running:"running",failed:"failed",cancelled:"cancelled"})[x.status])));
+  } else if (x.status==="running"||x.status==="queued") {
+    const pending=btn("",inspect,"pending video-pending");videoProgressContent(pending,x);box.append(pending);
+  } else box.append(el("p",x.status==="failed"?"warn":"info",x.detail||t(x.status)));
   box.append(el("small","",tr("超解像","Upscaled")+" · "+x.size.join("×")));
   if(x.status!=="done")box.append(btn(tr("詳細","Details"),inspect));
   if(x.model) box.append(el("small","",x.model));
   if(x.elapsed_ms!=null) box.append(el("small","",(x.elapsed_ms/1000).toFixed(1)+tr("秒"," s")));
   if(x.stale) box.append(el("small","warn",tr("元動画・ファイル・タイミングを確認","Check source, file and timing")));
-  strip.append(compactCandidate(box,x.job));
+  strip.append(compactCandidate(box,x.job,simple?inspect:null));
 }
 
 let fileUpscaleInput="";
@@ -92,12 +99,17 @@ async function fileUpscaleDialog() {
     "Process a finished MV or another video file. No project, SRT or ComfyUI required. The original file is preserved.")));
   const input=field(p,tr("入力動画の絶対パス","Input video absolute path"),fileUpscaleInput);
   input.setAttribute("aria-label",tr("入力動画の絶対パス","Input video absolute path"));
-  input.oninput=()=>{fileUpscaleInput=input.value;};
+  const inputDouble=tr("入力動画の2倍","2× input size");
+  input.oninput=()=>{fileUpscaleInput=input.value;size.querySelector('[value="2x"]').textContent=inputDouble;info.textContent="";};
   const info=el("p","info");p.append(info);
   async function inspect() {
     fileUpscaleInput=input.value;
+    size.querySelector('[value="2x"]').textContent=inputDouble;
     info.textContent=tr("動画を確認中…","Inspecting video…");
-    const result=await V("file-post-inspect",{path:input.value}),v=result.video;
+    const path=input.value;
+    const result=await V("file-post-inspect",{path}),v=result.video;
+    if(input.value!==path)return;
+    size.querySelector('[value="2x"]').textContent=inputDouble+" ("+(2*v.width)+" × "+(2*v.height)+")";
     const f=v.fps.split("/").map(Number),rate=f[0]/(f[1]||1);
     info.textContent=result.name+" · "+v.width+"×"+v.height+" · "+v.fps+" fps · "+(v.frames/rate).toFixed(2)+tr("秒"," s")+
       " · "+(result.audio.length?tr("音声 ","Audio ")+result.audio[0].codec_name:tr("音声なし","No audio"));
@@ -134,7 +146,10 @@ async function fileUpscaleDialog() {
       const block=el("div","file-upscale-job");block.dataset.job=job.job;block.dataset.status=job.status;
       block.append(el("strong","",job.name),el("p","info",job.model+" · "+job.size.join("×")+" · "+(job.audio_mode==="none"?tr("映像のみ","Video only"):tr("音声付き","With audio"))));
       const status={queued:tr("待機中","Queued"),running:tr("処理中","Processing"),done:tr("完了","Done"),failed:tr("失敗","Failed"),cancelled:tr("中止","Cancelled")};
-      block.append(el("p",job.status==="failed"?"warn":"info",job.detail||status[job.status]));
+      if (job.status==="running"||job.status==="queued") {
+        const progress=el("div","video-job-detail-inline");
+        videoProgressContent(progress,job);block.append(progress);
+      } else block.append(el("p",job.status==="failed"?"warn":"info",job.detail||status[job.status]));
       if(job.elapsed_ms!=null) block.append(el("small","",(job.elapsed_ms/1000).toFixed(1)+tr("秒"," s")));
       if(job.status==="done") {
         const play=btn(tr("再生","Play"),()=>{
@@ -153,7 +168,7 @@ async function fileUpscaleDialog() {
     }
   }
   actions(p,btn(tr("超解像を開始","Start upscaling"),async()=>{
-    await V("file-post-settings",{size:size.value.split("x").map(Number),model:model.value,audio_mode:audio.value,executable:exe.value});
+    await V("file-post-settings",{size:upscaleSizeValue(size),model:model.value,audio_mode:audio.value,executable:exe.value});
     fileUpscaleInput=input.value;
     await V("file-post-enqueue",{path:input.value});await update();toast(tr("超解像を予約しました","Upscaling queued"));
   },"primary"));

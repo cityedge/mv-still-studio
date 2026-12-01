@@ -23,7 +23,7 @@ def init(c,root):
     c.execute("CREATE TABLE IF NOT EXISTS post_config(pid TEXT PRIMARY KEY,size TEXT)")
     for table,columns in (
         ("post_config",(("model",f"TEXT DEFAULT '{upscale.MODEL}'"),("audio_mode","TEXT DEFAULT 'keep'"))),
-        ("post_jobs",(("kind","TEXT DEFAULT 'clip'"),("cancel_requested","INTEGER DEFAULT 0"),("source_name","TEXT DEFAULT ''"))),
+        ("post_jobs",(("kind","TEXT DEFAULT 'clip'"),("cancel_requested","INTEGER DEFAULT 0"),("source_name","TEXT DEFAULT ''"),("started_at","INTEGER"))),
     ):
         existing={r[1] for r in c.execute("PRAGMA table_info("+table+")")}
         for name,definition in columns:
@@ -48,6 +48,11 @@ def settings(c,pid):
     result={"executable":exe,"size":json.loads(row[0]) if row else list(upscale.OUTPUT_SIZES["landscape"][0]),
             "sizes":upscale.SIZES,"model":model,
             "audio_mode":row[2] if row else "keep", "models":[]}
+    if pid:
+        import motion
+        import ltx
+        result["double_size"] = [2*n for n in ltx.dimensions(motion.project(c,pid)[0])]
+        result["output_size"] = result["double_size"] if result["size"] == upscale.DOUBLE else result["size"]
     for key,profile in upscale.MODELS.items():
         item={"id":key,"label_ja":profile["label_ja"],"label_en":profile["label_en"]}
         try:
@@ -63,9 +68,11 @@ def settings(c,pid):
 
 
 def configure(c,pid,body):
-    size=[int(n) for n in body["size"]]
-    if tuple(size) not in upscale.SIZES:
-        raise ValueError("Unsupported output size")
+    size=body["size"]
+    if size != upscale.DOUBLE:
+        size = tuple(int(n) for n in size) if isinstance(size,(tuple,list)) else ()
+        if size not in upscale.SIZES:
+            raise ValueError("Unsupported output size")
     exe=str(body.get("executable","")).strip().strip('"')
     model=body.get("model",upscale.MODEL);audio_mode=body.get("audio_mode","keep")
     upscale.executable(exe,model)
@@ -158,10 +165,10 @@ def enqueue(s,c,pid,entries):
             w,h=media.display_size(info)
             fitted={**info,"width":w,"height":h,"side_data_list":[],"sample_aspect_ratio":"1:1",
                     "frames":timing["frames"],"cfr":True,"fps":str(cfg["fps"])}
-            spec=upscale.parameters(path,config["size"],cfg["fps"],config["model"],input_info=fitted)
+            spec=upscale.parameters(path,config["output_size"],cfg["fps"],config["model"],input_info=fitted)
             spec.update(timeline=timing,source_path=asset["path"])
         else:
-            spec=upscale.parameters(path,config["size"],cfg["fps"],config["model"])
+            spec=upscale.parameters(path,config["output_size"],cfg["fps"],config["model"])
             if spec["input"]["frames"]!=parent["b"]-parent["a"]:
                 raise ValueError("元動画の尺が一致しません / Source frame count differs")
         snap={**spec,"executable":str(exe),"source_sha256":upscale.digest(path),"audio_mode":"none" if asset else "keep"}
@@ -199,6 +206,7 @@ def render(s,row):
                    or any(float(s.get("rotation",0)) for s in info.get("side_data_list",[]))
                    or info.get("sample_aspect_ratio") not in (None,"0:1","1:1","N/A"))
     if needs_fit:
+        report("動画をシーンの尺に合わせる / Fitting video to scene duration")
         if upscale.digest(source)!=snap["source_sha256"]:
             raise ValueError("取り込み元が変更されました / Imported source changed")
         with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
@@ -257,7 +265,8 @@ def decorate(c,pid,cuts,root):
             continue
         parent=source_snapshot(c,pid,row)
         snap=json.loads(row["snap"])
-        cut["upscales"].append({"job":row["job"],"source":row["source"],"status":row["status"],
+        cut["upscales"].append({"job":row["job"],"source":row["source"],"status":row["status"],"created_us":(row["created"] or 0)//1000,
+            "started_at":row["started_at"] if "started_at" in row.keys() else None,
             "imported_source":bool(parent and parent.get("external")),
             "source_available":bool(parent and any(x['job']==row['source'] and x['status']=='done' for x in cut['clips'])
                                     and external_media.candidate_path(root,"videos",row['source']+".mp4",parent).is_file()),
@@ -324,6 +333,7 @@ def file_state(c):
         snap=json.loads(row["snap"])
         jobs.append({"job":row["job"],"name":row["source_name"],"path":row["source"],"status":row["status"],
                      "detail":row["detail"],"elapsed_ms":row["elapsed_ms"],"size":snap["size"],
+                     "started_at":row["started_at"] if "started_at" in row.keys() else None,
                      "model":snap.get("model",upscale.MODEL),"audio_mode":snap.get("audio_mode","keep"),
                      "cancel_requested":bool(row["cancel_requested"]),"result":json.loads(row["result"])})
     return {"config":settings(c,""),"jobs":jobs}

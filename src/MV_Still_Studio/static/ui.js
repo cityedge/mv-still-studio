@@ -16,6 +16,8 @@ let marked = new Set(),
   noticeTimer,
   importNew = false;
 const words = {
+  boardSort: ["ソート", "Sort"], sortStandard: ["標準", "Standard"], sortNewest: ["最新", "Newest"], sortOldest: ["最古", "Oldest"],
+  boardFilter: ["フィルター", "Filter"], boardSimple: ["簡易表示", "Compact view"],
   materialsMenu: ["素材", "Materials"],
   generationMenu: ["生成設定", "Generation"],
   exportMenu: ["書き出し", "Export"],
@@ -233,6 +235,12 @@ function field(p, label, value, kind = "input") {
   p.append(l);
   return n;
 }
+async function uploadProjectReference(project, file) {
+  const response = await fetch("/api/ref?" + new URLSearchParams({pid: project, name: file.name}), {
+    method: "POST", headers: {"X-Still-Studio": "1"}, body: file
+  });
+  if (!response.ok) throw Error((await response.json()).error || response.statusText);
+}
 function actions(p, ...buttons) {
   const n = el("div", "dialogactions");
   n.append(...buttons);
@@ -298,9 +306,11 @@ function restoreBoardPosition(saved) {
   else board.scrollTop=saved.top;
 }
 function sceneRowKey(s) {
-  // Frame-by-frame upscale progress changes text, not the row's media or controls.
-  const view={...s,upscales:(s.upscales||[]).map(x=>x.status==="running"?{...x,detail:""}:x)};
-  return JSON.stringify([en,videoView(s),marked.has(s.id),!!state.project?.readonly,state.video?.roughSize,view]);
+  // Live counters must not recreate sibling video thumbnails or reset their scroll position.
+  const structural=x=>x.status==="running"?{...x,detail:""}:x;
+  const view={...s,clips:(s.clips||[]).map(structural),upscales:(s.upscales||[]).map(structural)};
+  const mode=videoView(s);
+  return JSON.stringify([en,mode,boardDisplay.sort,boardDisplay.filter[mode],boardDisplay.simple,marked.has(s.id),!!state.project?.readonly,state.video?.roughSize,view]);
 }
 function reconcileRows(board,nodes) {
   // Keep unchanged rows attached: even reattaching the same <video> reloads it.
@@ -313,10 +323,10 @@ function updateSceneRows(projectChanged) {
   const nodes=state.cuts.map(s=>{
     const key=sceneRowKey(s);let row=existing.get(s.id);
     if(!row||row.boardKey!==key){row=sceneRow(s);row.boardKey=key;}
-    const progress=new Map((s.upscales||[]).map(x=>[x.job,x]));
-    for(const node of row.querySelectorAll('.upscale-progress')){
-      const job=progress.get(node.closest('.tile').dataset.job);
-      const label=job.detail||t(({queued:"waiting",running:"running",failed:"failed",cancelled:"cancelled"})[job.status]);
+    const progress=new Map([...(s.clips||[]),...(s.upscales||[])].map(x=>[x.job,x]));
+    for(const node of row.querySelectorAll('.video-progress-label')){
+      const job=progress.get(node.dataset.job);
+      const label=videoProgressLabel(job);
       if(node.textContent!==label)node.textContent=label;
     }
     return row;
@@ -364,6 +374,7 @@ function draw() {
   updatePreview();
   updateWorkflowGuide();
   updateExportViews();
+  refreshVideoDetail();
   if(typeof projectHeader==="function") projectHeader();
   restoreBoardPosition(boardPosition);
 }
@@ -375,7 +386,7 @@ function selection() {
   $("batch").disabled = !marked.size;
 }
 function sceneRow(s) {
-  const video = videoView(s) === "video";
+  const mode=videoView(s), video=mode==="video";
   const r = el("article", "row" + (video ? " video-row" : "") + (marked.has(s.id) ? " marked" : ""));
   r.dataset.cut=s.id;
   const rail = el("div", "rail"),
@@ -408,22 +419,28 @@ function sceneRow(s) {
   strip.tabIndex=0;strip.setAttribute("role","region");
   strip.setAttribute("aria-label",s.id+tr(" の候補（左右スクロール）"," candidates (scroll horizontally)"));
   const nav=el("span","candidate-nav");
-  nav.hidden=video?!orderedVideos(s).length:!s.takes.length;
+  const candidates=visibleCandidates(s,mode,boardDisplay.sort,boardDisplay.filter[mode]);
+  nav.hidden=!candidates.length;
   for(const [direction,label] of [[-1,"‹"],[1,"›"]]) {
     const b=btn(label,()=>{strip.scrollLeft+=direction*Math.max(100,strip.clientWidth*.8);});
     b.title=s.id+" · "+(direction<0?tr("候補を左へ送る","Scroll candidates left"):tr("候補を右へ送る","Scroll candidates right"));
     b.setAttribute("aria-label",b.title);nav.append(b);
   }
   meta.append(nav);
-  if(video){videoStrip(s,strip);r.append(strip);return r;}
-  if (s.t2v) {
+  if (!video && s.t2v) {
     const marker=el("div","t2v-placeholder");
     const run=btn(tr("この設定で1パス生成","Pass 1 from text"),()=>queueVideos("draft",[{id:s.id,restart:true}],true));
     run.disabled=!!state.project?.readonly;
     marker.append(el("strong","","T2V"),el("span","",tr("開始画像なし","No starting still")),run);
     strip.append(marker);
-  } else if (!s.takes.length) strip.append(el("div", "placeholder", t("none")));
-  orderedStills(s).forEach(take => strip.append(tile(s, take)));
+  }
+  if (!candidates.length) {
+    const hasCandidates=video?s.clips?.length||s.upscales?.length:s.takes.length;
+    if(hasCandidates)strip.append(el("div","placeholder",tr("条件に合う候補はありません","No matching candidates")));
+    else if(video||!s.t2v)strip.append(el("div","placeholder",video?tr("このシーンの試写候補はまだありません","No video candidates for this scene yet"):t("none")));
+  }
+  if(video)videoStrip(s,strip,candidates);
+  else candidates.forEach((take,index)=>strip.append(tile(s,take,boardDisplay.simple&&index>0)));
   r.append(strip);
   return r;
 }
@@ -448,18 +465,18 @@ function choiceButton(chosen, action, style = "pick") {
   b.setAttribute("aria-pressed", String(chosen));
   return b;
 }
-function tile(s, tk) {
+function tile(s, tk, simple=false) {
   const selected = s.chosen === tk.job,
     box = el("div", "tile " + (selected ? "chosen " : "") + tk.status);
+  const open=()=>inspect(s,tk);
   if (tk.image) {
-    const b = btn("", () => inspect(s, tk), "thumb");
-    b.title = t("fullsize");
-    const im = el("img");
-    im.src = mediaURL("/thumb/" + tk.image);
-    im.loading = "lazy";
-    im.alt = s.id + " " + takeNo(s, tk);
-    b.append(im);
-    box.append(b);
+    box.append(candidatePreview(simple,t("fullsize"),open,()=>{
+      const im=el("img");
+      im.src=mediaURL("/thumb/"+tk.image);
+      im.loading="lazy";
+      im.alt=s.id+" "+takeNo(s,tk);
+      return im;
+    }));
   } else {
     const status = {
       queued: "waiting",
@@ -467,7 +484,7 @@ function tile(s, tk) {
       failed: "failed",
       cancelled: "cancelled"
     }[tk.status] || tk.status;
-    const pending = btn(t(status), () => inspect(s, tk), "pending");
+    const pending = btn(t(status), open, "pending");
     if (tk.status === "running") {
       pending.replaceChildren(el("strong", "stage", progressText(tk.detail)));
       if (tk.started_at != null) {
@@ -489,7 +506,7 @@ function tile(s, tk) {
   if (tk.image) foot.append(choiceButton(selected, () => pick(s, tk)));
   box.append(foot);
   if(tk.image) box.append(...draftButtons(s,tk));
-  return compactCandidate(box,tk.job);
+  return compactCandidate(box,tk.job,simple?open:null);
 }
 async function pick(s, tk) {
   const clear = s.chosen === tk.job;
@@ -830,14 +847,7 @@ $("assets").onchange = () => perform(async () => {
   const files = [...$("assets").files];
   $("assets").value = "";
   for (const f of files) {
-    const r = await fetch("/api/ref?pid=" + pid + "&name=" + encodeURIComponent(f.name), {
-      method: "POST",
-      headers: {
-        "X-Still-Studio": "1"
-      },
-      body: f
-    });
-    if (!r.ok) throw Error((await r.json()).error);
+    await uploadProjectReference(pid, f);
   }
   await refresh(true);
   refsDialog();

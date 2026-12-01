@@ -660,6 +660,8 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/projects/cover':
                 import project_home
                 return self.send_bytes(project_home.cover(project_store.MANAGER,q.get('key',[''])[0]),'image/jpeg')
+            if path=="/face-repair.js":
+                return self.send_bytes((APP/"static/face-repair.js").read_bytes(),"application/javascript; charset=utf-8")
             if path=="/scene-vignette.png":
                 return self.send_bytes((APP/"static/scene-vignette.png").read_bytes(),"image/png")
             if path in ("/motion.js", "/workflows.js", "/postprocess.js", "/preview-model.js", "/preview.js", "/workflow-guide.js", "/workspace.js", "/projects.js", "/exports.js", "/preview-expanded.js", "/diagnostics.js", "/environment.js", "/scene-color.js"):
@@ -819,7 +821,7 @@ class Handler(BaseHTTPRequestHandler):
                 raw=self.rfile.read(length);body=json.loads(raw)
                 pid=body.get("pid",pid)
                 self.rfile=io.BytesIO(raw)
-            read_ops={"clip","post-info","file-post-state","file-post-inspect","ltx-models","gguf-models","cleanup-plan","msr-status"}
+            read_ops={"clip","post-info","file-post-state","file-post-inspect","ltx-models","gguf-models","cleanup-plan","msr-status","vocal-status"}
             write=u.path.rsplit("/",1)[-1] not in read_ops
             with manager.use(pid,write): return self.post_bound()
         except (KeyError,ValueError,OSError,sqlite3.Error,RuntimeError) as e: return self.answer({"error":str(e)},400)

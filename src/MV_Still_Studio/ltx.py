@@ -4,7 +4,6 @@ import json
 import math
 import re
 import hashlib
-import time
 import uuid
 from functools import lru_cache
 from pathlib import Path
@@ -14,9 +13,11 @@ import comfy
 import ltx_graph
 from ltx_graph import dimensions
 import media
+import vocal_stems
 import external_media
 import project_store
 import diagnostics
+import video_progress
 import ltx_msr
 import video_reference
 
@@ -315,6 +316,7 @@ def stage(full, mode, key, job, *, pass2_strength=None, pass2_seed=None):
 
 
 def execute(root, job, mode, parent, snap, progress, server=None):
+    progress("生成素材を準備 / Preparing generation inputs")
     diagnostics.record("event","video_prepare",mode=mode,parent=parent)
     cfg = {**snap["config"], "url":server} if server else project_store.runtime_config(snap["config"],"video")
     snap={**snap,"config":cfg}
@@ -330,8 +332,7 @@ def execute(root, job, mode, parent, snap, progress, server=None):
     if not snap.get("t2v"):
         still = external_media.material_path(root,snap["image_external"],"image") if snap.get("image_external") else root/"images"/snap["image"]
         image = comfy.upload(server, still, hashlib.sha256(still.read_bytes()).hexdigest())
-    before, frames = media.ltx_audio(root/"audio"/snap["audio"], work, snap["a"], snap["b"], cfg["fps"],
-                                     cfg["pre_frames"], cfg["tail_loss_frames"])
+    before, frames = media.ltx_window(snap["a"],snap["b"],cfg["pre_frames"],cfg["tail_loss_frames"])
     if full is None or legacy:
         if legacy:
             full = ltx_graph.convert_saved_draft(full, image, work, snap, before)
@@ -355,9 +356,19 @@ def execute(root, job, mode, parent, snap, progress, server=None):
     cache_path.parent.mkdir(parents=True,exist_ok=True)
     graph = stage(full,mode,str(cache_path.resolve()),job,pass2_strength=reference.get("msr_guide2_strength"),
                   pass2_seed=snap.get("pass2_seed"))
+    # A resumed pass consumes its saved A/V latents. If a saved graph also reads
+    # conditioning.wav, keep that exact guide or reconstruct it from its recorded stem.
+    needs_guide = "927" in graph and not (parent and (work/"conditioning.wav").is_file())
+    guide = vocal_stems.stem_path(root,snap["vocal_stem"]) if needs_guide and snap.get("vocal_stem") else None
+    if guide and not guide.is_file():
+        raise ValueError("生成時に指定した分離ボーカルがありません / Recorded vocal stem is missing")
+    progress("シーンの音声を準備 / Preparing scene audio")
+    media.ltx_audio(root/"audio"/snap["audio"],work,snap["a"],snap["b"],cfg["fps"],before,cfg["tail_loss_frames"],
+                    guide=guide,playback_only=not needs_guide)
     if "msr:loader" in graph:
         ltx_msr.require(comfy.api(server,"/object_info"), {"msr_lora_name":graph["msr:loader"]["inputs"]["lora_name"]})
     rough_steps = rough_schedule(graph) if mode=="rough" else None
+    progress("ノードとモデルを確認 / Checking nodes and models")
     check_graph(server, graph)
     submitted = root/"jobs"/job
     submitted.mkdir(parents=True, exist_ok=True)
@@ -369,19 +380,8 @@ def execute(root, job, mode, parent, snap, progress, server=None):
     ticket = comfy.api(server,"/prompt",{"prompt":graph,"client_id":job,"prompt_id":requested_id})["prompt_id"]
     if ticket != requested_id:  # Older ComfyUI versions allocate their own IDs.
         project_store.atomic_json(receipt, {"server":server, "prompt_id":ticket})
-    progress(ticket)
-    deadline = time.monotonic()+12*3600
-    missing = 0
-    while time.monotonic() < deadline:
-        rec = comfy.history(server,ticket)
-        if rec:
-            break
-        missing = 0 if comfy.queue_stage(server,ticket) else missing+1
-        if missing > 20:
-            raise RuntimeError("ComfyUI job disappeared: "+ticket)
-        time.sleep(2)
-    else:
-        raise RuntimeError("ComfyUI timeout: "+ticket)
+    progress("ComfyUIで受付済み / Submitted to ComfyUI")
+    rec = video_progress.wait(server, ticket, graph, mode, progress)
     output = history_video(rec,ticket)
     cache = ""
     if mode=="draft":
@@ -391,13 +391,14 @@ def execute(root, job, mode, parent, snap, progress, server=None):
         if Path(cache).resolve()!=cache_path.resolve():
             raise ValueError("潜在データの保存先がプロジェクトと一致しません / Unexpected checkpoint location")
     temp = root/"videos"/(job+".part")
+    progress("生成動画を受信 / Downloading generated video")
     diagnostics.record("event","video_download_start",prompt_id=ticket)
     temp.write_bytes(download_video(server,output))
     diagnostics.record("event","video_download_end",prompt_id=ticket)
     return temp, cache, rough_steps
 
 
-def history_video(rec, ticket):
+def history_video(rec, ticket, output_node="273"):
     status = rec.get("status",{})
     if status.get("status_str")=="error":
         for kind, detail in status.get("messages",[]):
@@ -406,7 +407,7 @@ def history_video(rec, ticket):
                                    +str(detail.get('exception_message','Generation failed'))[:2800])
         raise RuntimeError(str(status.get("messages",[]))[-3000:])
     out = rec.get("outputs",{})
-    files = [item for values in out.get("273",{}).values() if isinstance(values,list) for item in values
+    files = [item for values in out.get(output_node,{}).values() if isinstance(values,list) for item in values
              if isinstance(item,dict) and str(item.get("filename","")).lower().endswith(".mp4")]
     if not files:
         raise RuntimeError("No MP4 in ComfyUI history: "+ticket)

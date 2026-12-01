@@ -220,6 +220,10 @@ dialog:has(.diagnostic-table){width:min(1100px,94vw)}.diagnostic-controls{displa
 }
 .msr-reference-preview { display: block; max-width: 100%; width: 240px; max-height: 220px; object-fit: contain; background: #101214; margin: 12px 0; }
 .msr-reference-preview[hidden] { display: none; }
+.repair-reference { display: flex; align-items: center; gap: 12px; }
+.repair-reference > div { flex: 1; min-width: 0; }
+.repair-reference .msr-reference-preview { width: min(25%, 106px); height: 106px; margin: 0; }
+.repair-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px; }
 .msr-guide-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .still-dimensions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.still-dimensions .field{margin:4px 0}.still-dimensions input{min-width:0;width:100%}
 .brand small{margin-inline-start:2px;color:var(--soft);font-size:12px;font-weight:500;letter-spacing:normal;white-space:nowrap}
@@ -234,3 +238,32 @@ dialog:has(.diagnostic-table){width:min(1100px,94vw)}.diagnostic-controls{displa
   border-radius: 5px;
 }
 .t2v-placeholder strong { color: var(--accent, #ffc178); }
+
+.boardhead .titleline {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.boardhead .titleline > * { flex: none; }
+.boardhead #summary { order: 0; width: auto; white-space: nowrap; }
+.boardhead #exportStatus { flex-wrap: nowrap; max-width: none; }
+.board-display, .board-display label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.board-display { margin-left: auto; gap: 12px; }
+.board-display label { color: var(--soft); font-size: 12px; }
+.board-display select { padding: 3px 5px; font-size: 12px; }
+.board-display input { margin: 0; }
+.board-display #vtools { flex-wrap: nowrap; margin: 0; }
+.tile.simple-card { width: 216px; cursor: pointer; }
+.simple-card:hover { border-color: var(--soft); }
+.simple-card.chosen:hover { border-color: var(--mint); }
+.simple-card .candidate-open { color: var(--text); }
+.simple-card .pending { width: auto; height: auto; }
+.video-pending, .video-job-detail { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; }
+.video-pending { white-space:normal; overflow-wrap:anywhere; }
+.video-job-detail { align-items:flex-start; margin:10px 0; }
+.video-job-detail-inline { display:flex; align-items:baseline; gap:8px; }

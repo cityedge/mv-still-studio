@@ -21,6 +21,7 @@ OUTPUT_SIZES = {
     "square": ((1440,1440), (960,960)),
 }
 SIZES = tuple(size for group in OUTPUT_SIZES.values() for size in group)
+DOUBLE = "2x"
 CONTRACT = "mv-h264-bt709-v1"
 
 
@@ -50,9 +51,12 @@ def executable(value="", model=MODEL):
 def parameters(source, size, fps=None, model=MODEL, *, input_info=None):
     if model not in MODELS:
         raise ValueError("Unknown upscaling model")
-    if tuple(size) not in SIZES:
-        raise ValueError("超解像の出力サイズを確認してください / Unsupported upscale size")
     info=input_info if input_info is not None else media.video_info(source)
+    if size == DOUBLE:
+        size = [2 * info["width"], 2 * info["height"]]
+    if not (isinstance(size,(list,tuple)) and len(size)==2
+            and all(type(n) is int and n>0 and n%2==0 for n in size)):
+        raise ValueError("超解像の出力サイズを確認してください / Unsupported upscale size")
     fps=info["fps"] if fps is None else fps
     if not info["cfr"] or Fraction(info["fps"])!=Fraction(str(fps)) or not 1<=float(Fraction(str(fps)))<=60:
         raise ValueError("元動画とタイムラインのFPSが異なるか可変FPSです / Source must have the timeline's constant FPS")
@@ -85,6 +89,8 @@ def execute(source, output, settings, report=lambda message:None, cancelled=lamb
         target,result=upscale_stream.process(source,work,exe,spec,MODELS[model]["tile"],
             settings.get("audio_mode","keep"),report,cancelled)
         actual=media.video_info(target)
+        if [actual["width"],actual["height"]] != spec["size"]:
+            raise ValueError("超解像後の寸法が不一致 / Upscaled dimensions differ")
         if actual["frames"]!=spec["input"]["frames"] or not actual["cfr"] or Fraction(actual["fps"])!=Fraction(spec["fps"]):
             raise ValueError("超解像後の尺が不一致 / Upscaled timing differs")
         if digest(source)!=settings["source_sha256"]:

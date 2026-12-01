@@ -17,6 +17,7 @@ import ltx
 import ltx_msr
 import media
 import external_media
+import face_repair
 import postprocess
 import timeline
 import project_store
@@ -25,6 +26,7 @@ import video_padding
 import scene_color
 import video_models
 import video_reference
+import vocal_stems
 
 
 def init(c,root):
@@ -47,6 +49,8 @@ def init(c,root):
         c.execute("ALTER TABLE takes ADD COLUMN created INTEGER DEFAULT 0")
     if "elapsed_ms" not in {r[1] for r in c.execute("PRAGMA table_info(clips)")}:
         c.execute("ALTER TABLE clips ADD COLUMN elapsed_ms INTEGER")
+    if "started_at" not in {r[1] for r in c.execute("PRAGMA table_info(clips)")}:
+        c.execute("ALTER TABLE clips ADD COLUMN started_at INTEGER")
     c.execute("UPDATE clips SET status='failed',detail='停止前の実行 / Interrupted. Check ComfyUI history.' WHERE status='running'")
     c.execute("UPDATE exports SET status='failed',detail='中断 / Interrupted' WHERE status='running'")
     postprocess.init(c,root)
@@ -54,12 +58,13 @@ def init(c,root):
     scene_color.ensure_schema(c)
     video_models.ensure_schema(c)
     video_reference.ensure_schema(c)
+    vocal_stems.init(c)
 
 
 def project(c,pid):
     row=c.execute("SELECT * FROM motion_projects WHERE pid=?",(pid,)).fetchone()
     cfg,audio,name=(json.loads(row["config"]),row["audio"],row["name"]) if row else (dict(ltx.DEFAULTS),"","")
-    return video_models.normalize(project_store.runtime_config(cfg,"video")),audio,name
+    return video_models.normalize(project_store.runtime_config({**ltx.DEFAULTS, **cfg}, "video")),audio,name
 
 
 def store_project(c,pid,cfg,audio,name):
@@ -225,6 +230,7 @@ def generation_plan(c,pid,body,root):
     if not audio or not (root/"audio"/audio).is_file() or not timeline.load(c,pid)[0]:
         raise ValueError("原曲とMV用SRTを登録してください / Set the audio and timeline")
     total=round(media.duration(root/"audio"/audio)*cfg["fps"])
+    stem_state=vocal_stems.status(c,pid,audio,root)
     mode=body["mode"];entries=[];warnings=[];seen=set()
     for entry in body["entries"]:
         cid=entry["id"]
@@ -256,10 +262,11 @@ def generation_plan(c,pid,body,root):
             saved_seed=ltx.saved_pass2_seed(root/"jobs"/parent/"full.json")
             snap["pass2_seed"]=saved_seed if saved_seed is not None else ltx.project_pass2_seed(snap["config"]["options"])
             saved_cfg=snap["config"]
+            guide_changed=vocal_stems.guide_changed(snap,vocal_stems.selected(row),stem_state)
             scale_changed=(saved_cfg.get("render_scale",1)!=scene_cfg["render_scale"]
                            or ltx.dimensions(saved_cfg)!=ltx.dimensions(scene_cfg)
                            or ltx.pass1_dimensions(saved_cfg)!=ltx.pass1_dimensions(scene_cfg))
-            entries.append({"id":cid,"route":"draft","source":parent,"snap":snap,"current_reference":video_reference.effective(current_reference,scene_cfg),"current_padding":video_padding.values(scene_cfg),"scale_changed":scale_changed,"requested_model":requested_model,"current_t2v":text_input(row)})
+            entries.append({"id":cid,"route":"draft","source":parent,"snap":snap,"current_reference":video_reference.effective(current_reference,scene_cfg),"current_padding":video_padding.values(scene_cfg),"scale_changed":scale_changed,"guide_changed":guide_changed,"requested_model":requested_model,"current_t2v":text_input(row)})
             continue
         rough_id=(entry.get("rough") or (None if explicit else row["rough_pick"])) if mode in ("draft","final") else None
         still=entry.get("still") or row["chosen"];seed=None
@@ -283,6 +290,8 @@ def generation_plan(c,pid,body,root):
         snap={"config":scene_cfg,"audio":audio,"start":int(f["start_ms"]),"end":int(f["end_ms"]),"a":a,"b":b,
               "seed":seed,"prompt":f["video_prompt"],"t2v":t2v,"still":still,"image":image,**video_spec(f,cid)}
         video_reference.check(current_reference,scene_cfg,root,cid)
+        if vocal_stems.selected(row):
+            snap["vocal_stem"]=vocal_stems.require_stem(stem_state,cid)
         imported=still_snapshot.get("external")
         if imported: snap["image_external"]=imported["path"]
         snap["video_reference"]=video_reference.for_stage(current_reference,mode)
@@ -319,6 +328,7 @@ def generation_summary(plan):
     return {"mode":plan["mode"],"token":plan["token"],"warnings":[x["id"] for x in plan["warnings"]],
             "entries":[{"id":x["id"],"route":x["route"],"source":x["source"],"seed":x["snap"]["seed"],
                         "pass2_seed":x["snap"].get("pass2_seed"),
+                        "use_vocals":bool(x["snap"].get("vocal_stem")),"guide_changed":x.get("guide_changed",False),
                         "model":video_models.config_version(x['snap']['config']),"requested_model":x['requested_model'],
                         "model_changed":video_models.config_version(x['snap']['config'])!=x['requested_model'],
                         "scale":x["snap"]["config"].get("render_scale",1),
@@ -346,6 +356,7 @@ def confirm_generation(plan,body):
 
 def decorate(c,pid,cuts,root):
     cfg,audio,name=project(c,pid)
+    stem_state=vocal_stems.status(c,pid,audio,root)
     cues,path,rev,undo=timeline.load(c,pid)
     nums={x["id"]:x["num"] for x in cues}
     rows={r["id"]:r for r in c.execute("SELECT * FROM cuts WHERE pid=?",(pid,))}
@@ -366,16 +377,28 @@ def decorate(c,pid,cuts,root):
         s["saved_video_scale"]=video_models.saved_scale(r)
         s['video_reference']=video_reference.settings(r)
         s['t2v']=text_input(r)
+        s['use_vocals']=vocal_stems.selected(r)
     for r in c.execute("SELECT * FROM clips WHERE pid=? AND status!='deleted' ORDER BY n DESC",(pid,)):
         snap=json.loads(r["snap"])
         s=by_id[r["cut"]]
+        card={"job":r["job"],"mode":r["mode"],"status":r["status"],"created_us":(r["created"] or 0)//1000}
+        if r["status"] == "running":
+            card["started_at"] = r["started_at"] if "started_at" in r.keys() else None
+        if "face_repair" in snap:
+            repair = snap["face_repair"]
+            if repair.get("method") == face_repair.METHOD and "qwen_prompt" not in repair:
+                repair["qwen_prompt"] = face_repair.redraw_prompt(repair)
+            s["clips"].append({**card,"repair":repair,
+                               "parent":r["parent"],"model":"2.5","detail":r["detail"],"elapsed_ms":r["elapsed_ms"],
+                               "stale":stale(snap,s["f"],cfg,audio)})
+            continue
         if "external" in snap:
             asset=snap["external"]
-            s["clips"].append({"job":r["job"],"mode":"final","status":r["status"],"external":asset,
+            s["clips"].append({**card,"external":asset,
                                "size":[asset["width"],asset["height"]],"stale":not external_media.material_path(root,asset["path"],"video").is_file()})
             continue
         reference=video_reference.clip_reference(snap,r["mode"])
-        s["clips"].append({"job":r["job"],"mode":r["mode"],"parent":r["parent"],"status":r["status"],"detail":r["detail"],
+        s["clips"].append({**card,"parent":r["parent"],"detail":r["detail"],
                            "seed":snap["seed"],"source":snap["still"],"t2v":bool(snap.get("t2v")),"stale":stale(snap,s["f"],cfg,audio),
                            "source_rough":snap.get("source_rough",""),
                            "size":snap.get("render_size"),"steps":snap.get("steps"),"elapsed_ms":r["elapsed_ms"],
@@ -383,7 +406,8 @@ def decorate(c,pid,cuts,root):
                            "model":video_models.config_version(snap['config']),
                            "scale":snap["config"].get("render_scale",1),
                            "reference":reference,
-                           "changed":context_changed(snap,s["f"],configs[s['id']]) or reference!=video_reference.for_stage(references[s['id']],r['mode']),
+                           "use_vocals":bool(snap.get("vocal_stem")),
+                           "changed":vocal_stems.guide_changed(snap,s["use_vocals"],stem_state) or context_changed(snap,s["f"],configs[s['id']]) or reference!=video_reference.for_stage(references[s['id']],r['mode']),
                            "cached":bool(r["cache"] and project_store.asset_path(root,r["cache"]).is_file() and (root/"jobs"/r["job"]/"full.json").is_file())})
     exports=[dict(r) for r in c.execute("SELECT * FROM exports WHERE pid=? ORDER BY rowid DESC LIMIT 5",(pid,))]
     last_final=c.execute("SELECT * FROM exports WHERE pid=? AND mode='final' ORDER BY rowid DESC LIMIT 1",(pid,)).fetchone()
@@ -401,7 +425,7 @@ def decorate(c,pid,cuts,root):
         scene["preview_source"]=preview_selection.source(scene)
     pass1_sizes={scale:ltx.pass1_dimensions({**cfg,"render_scale":scale}) for scale in ltx.render_scales(cfg)}
     return {"cfg":cfg,"resolutionPresets":ltx.RESOLUTION_PRESETS,"pass1Sizes":pass1_sizes,"roughSize":ltx.rough_dimensions(cfg),"audio":name,"audioKey":audio,"revision":rev,"srtPath":path,"undo":undo,"exports":exports,"final_output":final_output,"gpu":gpu.status(c),
-            "postprocess":post}
+            "postprocess":post,"vocals":stem_state,"faceRepairPrompts":face_repair.prompt_defaults()}
 
 
 def enqueue(c,pid,body,root,checked_cfg=None,gguf_model=None,resolved_models=None):
@@ -432,6 +456,9 @@ def enqueue(c,pid,body,root,checked_cfg=None,gguf_model=None,resolved_models=Non
 
 def render(s,row,server=None):
     snap=json.loads(row["snap"])
+    if "face_repair" in snap:
+        import face_repair
+        return face_repair.render(s,row,server or project_store.runtime_config(snap["config"],"video")["url"])
     video_spec(snap, row["cut"])
     if row["mode"]=="final":
         with s.db() as c:
@@ -447,6 +474,7 @@ def render(s,row,server=None):
         cache=project_store.current().paths.relative(cache)
     if row["mode"]=="rough":
         snap["steps"]=steps
+    report("動画の寸法・尺を確認して保存 / Checking and saving video")
     verify_clip(temp, row["mode"], snap)
     os.replace(temp,s.DATA/"videos"/(row["job"]+".mp4"))
     with s.db() as c:
@@ -710,7 +738,7 @@ def plan_export(s,c,pid,mode,options=None):
         raise ValueError("本番採用が必要 / Choose current final clips: "+", ".join(missing))
     if head<total:
         segments.append(("","black",total-head))
-    size=postprocess.settings(c,pid)["size"] if use_upscaled else ltx.dimensions(cfg)
+    size=postprocess.settings(c,pid)["output_size"] if use_upscaled else ltx.dimensions(cfg)
     encoding="convert" if mode=="preview" else options.get("encoding","copy")
     if encoding not in ("copy","convert"):
         raise ValueError("Unknown export encoding")
@@ -733,9 +761,12 @@ def assemble(s,pid,mode,options=None):
         job=s.uid()
         c.execute("INSERT INTO exports VALUES(?,?,?,'running','')",(job,pid,mode))
     def work():
+        def report(message):
+            with s.db() as c:
+                c.execute("UPDATE exports SET detail=? WHERE job=? AND status='running'",(message,job))
         try:
             output=export_path(s.DATA,mode,job)
-            result=media.assemble(plan,output)
+            result=media.assemble(plan,output,report)
             output.with_suffix(".json").write_text(json.dumps({"plan":plan,"result":result},ensure_ascii=False,indent=2),encoding="utf-8")
             stat,detail="done",("映像無再圧縮 / Video stream copied" if result["encoding"]=="copy" else "映像を再エンコード / Video re-encoded")
             if result.get("colored_clips"):

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import comfy
 import diagnostics
+import face_repair
+import install_demucs
 import ltx
 import ltx_graph
 import ltx_msr
@@ -32,6 +34,10 @@ PACKAGES = {
 
 
 def node_package(kind):
+    if kind in ("MVStudioFacePrepare", "MVStudioFaceComposite"):
+        return "Studio · " + face_repair.INSTALL, ""
+    if kind == "LTXVLoopingSampler":
+        return "ComfyUI-LTXVideo", "https://github.com/Lightricks/ComfyUI-LTXVideo"
     if kind.startswith("MVStudioNext"):
         return "Studio · Install_LTX_Nodes.cmd", ""
     if kind.startswith("VHS_"):
@@ -90,6 +96,12 @@ def bundles():
             required.update(ltx.stage(graph, "final", "check", "check"))
             result.append({"id": "ltx25-msr", "group": "optional", "label": "LTX 2.5 · MSR",
                            "subtitle": ["人物参照（両パス）", "Character reference (both passes)"], "graph": required, "media": True})
+    result.append({"id":"face-repair","group":"optional","label":"Qwen Image 2.1 + LTX 2.5 · Face repair",
+                   "subtitle":["完成動画の顔を補修","Repair a face in a final clip"], "media":True,
+                   "install": face_repair.INSTALL,
+                   "setup_note": ["動画生成用のComfyUIにQwenとLTXのモデル、VideoHelperSuite、ComfyUI-LTXVideo、OpenCVを用意します。インストーラーが単独ノードと顔検出器を配置します。ComfyUIを再起動して再確認してください。検出器ファイルの照合はインストール時に行います。",
+                                  "Install the Qwen and LTX models, VideoHelperSuite, ComfyUI-LTXVideo and OpenCV on the video server. The installer places the standalone nodes and verifies the face detectors. Restart that ComfyUI server and check again."],
+                   "graph":face_repair.workflow(ltx.model_options({"ltx_version":"2.5"}))})
     result.append({"id": "ltx-trial-node", "group": "optional", "label": "Studio · ComfyUI",
                    "subtitle": ["設定用のお試し生成ノード", "Settings trial node"],
                    "graph": {"trial": {"class_type": "MVStudioNextTrialVideo", "inputs": {}}}})
@@ -163,6 +175,14 @@ def local_features(runtime):
                  "subtitle": ["生成診断の詳細観測", "Detailed generation diagnostics"],
                  "requirements": [{"kind": "tool", "name": "Python · websocket-client",
                                    "status": "present" if diagnostics.websocket_client_available() else "missing"}]})
+    rows.append({"id":"demucs","label":"Demucs · htdemucs","group":"optional","install":"Install_Demucs.cmd",
+                 "setup_note":["StudioのPCでインストーラーを実行します。初回はネット接続と64ビット版Python 3.10～3.12が必要です。分離後は、シーンの「LTX → 歌唱ガイド音源」で選べます。",
+                               "Run the installer on the Studio PC with internet access and 64-bit Python 3.10–3.12. After separating the song, select the vocals in the scene’s LTX singing guide settings."],
+                 "subtitle":["曲全体のボーカル分離（CPU）","Whole-song vocal separation (CPU)"],
+                 "requirements":[*ff,{"kind":"tool","name":"Demucs 4.0.1 · CPU",
+                                     "status":"present" if install_demucs.PYTHON.is_file() and install_demucs.READY.is_file() else "missing"},
+                                 {"kind":"model","name":install_demucs.WEIGHT.name,"folder":str(install_demucs.WEIGHT.parent),
+                                  "status":"present" if install_demucs.WEIGHT.is_file() else "missing"}]})
     for row in rows:
         row['status'] = 'available' if all(x['status'] == 'present' for x in row['requirements']) else 'needs_setup'
     return rows
@@ -184,7 +204,7 @@ def check(runtime, urls=None):
         local_requirements = copy.deepcopy(local[0]['requirements']) if bundle.get('media') else []
         if status == 'available' and any(x['status'] != 'present' for x in local_requirements):
             status = 'needs_setup'
-        features.append({k: v for k, v in bundle.items() if k in ('id', 'group', 'label', 'subtitle')} |
+        features.append({k: v for k, v in bundle.items() if k in ('id', 'group', 'label', 'subtitle', 'install', 'setup_note')} |
                         {"status": status, "servers": checks, "local_requirements": local_requirements})
     return {"checked_at": datetime.now(timezone.utc).isoformat(), "urls": urls,
             "servers": [{k: v for k, v in s.items() if k != 'info'} for s in servers],

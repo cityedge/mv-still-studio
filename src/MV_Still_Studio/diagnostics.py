@@ -268,6 +268,12 @@ class Recorder:
         self.save()
         return prompt
 
+    def live_node(self, ticket):
+        with self.lock:
+            for prompt in reversed(self.prompts):
+                if prompt.info.get("prompt_id") == ticket and prompt.live_ticket == ticket and prompt.live:
+                    return prompt.live
+
     @quiet
     def history(self, ticket, value):
         for prompt in self.prompts:
@@ -319,6 +325,8 @@ class Prompt:
         self.stop = threading.Event()
         self.finished = threading.Event()
         self.node, self.node_started, self.step = None, None, None
+        self.live = None
+        self.live_ticket = None
         self.sent = time.monotonic()
         self.info = {"index": index, "client_id": self.client, "graph_sha256": digest(self.graph), "nodes": [], "cached": []}
         (owner.path/(self.prefix+".api.json")).write_text(json.dumps(self.graph, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -355,6 +363,8 @@ class Prompt:
                 if not self.stop.is_set():
                     self.owner.warning("WebSocket observation interrupted: " + str(e)[:200])
             finally:
+                with self.owner.lock:
+                    self.live = None
                 if not self.stop.is_set() and not self.info.get("execution_finished"):
                     self.owner.warning("WebSocket ended before execution completion")
         self.thread = threading.Thread(target=receive, name="comfy-observer", daemon=True)
@@ -382,16 +392,26 @@ class Prompt:
             elif kind == "execution_cached":
                 self.info["cached"] = data.get("nodes", [])
             elif kind == "executing":
+                if data.get("node") != self.node or self.live_ticket != data.get("prompt_id"):
+                    self.live_ticket = data.get("prompt_id")
+                    self.live = (str(data["node"]), 0, 0, 1) if data.get("node") is not None else None
                 if data.get("node") != self.node:
                     self.end_node(now, complete=True)
                     self.node, self.node_started, self.step = data.get("node"), now, None
             elif kind == "progress":
                 value, maximum = data.get("value"), data.get("max")
+                node = data.get("node") or self.node
+                if node is not None and isinstance(value, (int, float)) and isinstance(maximum, (int, float)):
+                    old = self.live if self.live_ticket == data.get("prompt_id") else None
+                    self.live_ticket = data.get("prompt_id")
+                    cycle = old[3] + int(value < old[1] and old[1] == old[2]) if old and old[0] == str(node) else 1
+                    self.live = (str(node), value, maximum, cycle)
                 if self.step and isinstance(value, (int,float)) and value == self.step[0]+1 and maximum == self.step[2]:
                     self.owner.write("steps.jsonl", {"prompt_index": self.info["index"], "node": self.node,
                         "step": value, "max": maximum, "elapsed_step_ms": round((now-self.step[1])*1000)})
                 self.step = (value, now, maximum)
             elif kind in ("execution_success","execution_error","execution_interrupted"):
+                self.live = None
                 self.end_node(now, complete=kind == "execution_success")
                 self.info["execution_finished"] = kind
                 self.finished.set()

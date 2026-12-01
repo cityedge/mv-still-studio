@@ -14,6 +14,12 @@ The LTX template carries forward some of Builder's audio/video conditioning, sam
 
 The enclosed VRGameDevGirl Community and Commercial License v1.0 documents the terms of the referenced Builder revision. Section 1 defines the covered code and documentation. Section 4 expressly leaves independent implementations and uncopyrightable ideas outside its restrictions. [Upstream license](https://github.com/vrgamegirl19/comfyui-vrgamedevgirl/blob/12adc26554a17976d9233473816ebe42e5bed892/LICENSE)
 
+## MV Studio Face Fix
+
+`src/MV_Still_Studio/comfy_nodes/mv_studio_face_fix/` は VRGDG_CustomNodePack の顔追跡・切り出し・合成を抽出し、独立したノード登録、メモリ内での画像の受け渡し、検出器の個別セットアップを加えたものです。Apache License 2.0 原文と変更の説明を、配布ZIPとインストール先に含めます。[元のFace Fix](https://github.com/vrgamegirl19/VRGDG_CustomNodePack/tree/b00d2f64268a9aba6ec39d1fc4efce302df3b3c8/optional_nodes/face_fix) · [同梱ライセンス](src/MV_Still_Studio/comfy_nodes/mv_studio_face_fix/LICENSE)
+
 ## Separately installed components / 別途導入するもの
 
 The source tree includes Studio's own ComfyUI integration nodes and an optional downloader for Real-ESRGAN. Users obtain ComfyUI, third-party nodes, model weights, FFmpeg and the Real-ESRGAN executable separately. Each retains its own terms.
+
+ボーカル分離を導入すると、専用のPython環境にDemucs、CPU版PyTorch／TorchAudioとhtdemucsの学習済み重みを取得します。顔補修ではComfyUI側でOpenCV、セットアップ時に取得する顔検出器、Qwen Image 2.1、LTX 2.5、ComfyUI-LTXVideoとVideoHelperSuiteを使用します。[Demucs](https://github.com/adefossez/demucs) · [ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo)

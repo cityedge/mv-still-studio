@@ -15,6 +15,7 @@ import gpu
 import ltx
 import media
 import motion
+import vocal_stems
 import postprocess
 import upscale_stream
 import timeline
@@ -131,6 +132,15 @@ def post(s,h,path,query,raw):
     body=json.loads(raw)
     pid=body.get("pid","")
     op=path.rsplit("/",1)[-1]
+    if op=="vocal-separate":
+        return vocal_stems.start(s,pid,body.get("audio"))
+    if op=="vocal-status":
+        with s.db() as c:
+            _,audio,_=motion.project(c,s.project(c,pid))
+            return vocal_stems.status(c,pid,audio,s.DATA)
+    if op == "face-repair":
+        import face_repair
+        return face_repair.operation(s,pid,body)
     if op=="recover-clip":
         import clip_recovery
         return clip_recovery.recover(s,pid,body["job"])
@@ -264,6 +274,15 @@ def post(s,h,path,query,raw):
         elif op=="scene-model":
             video_models.save_scene(c,pid,body['cut'],body['model'],body.get('original'),
                                     scale=body.get("scale"),original_scale=body.get("original_scale"),cfg=cfg)
+            if "use_vocals" in body:
+                enabled,original=body["use_vocals"],body.get("original_vocals")
+                if type(enabled) is not bool or type(original) is not bool or audio!=body.get("audio"):
+                    raise ValueError("音源設定を開き直してください / Reopen the scene audio settings")
+                if enabled:
+                    vocal_stems.require_stem(vocal_stems.status(c,pid,audio,s.DATA),body["cut"])
+                if not c.execute("UPDATE cuts SET use_vocals=? WHERE pid=? AND id=? AND archived=0 AND use_vocals=?",
+                                 (int(enabled),pid,body["cut"],int(original))).rowcount:
+                    raise ValueError("音源設定が変更されました / Scene guide audio changed")
         elif op=="scene-reference":
             video_reference.save(c,pid,body['cut'],body['reference'],body.get('original'))
         elif op=="settings":
@@ -344,7 +363,7 @@ def post(s,h,path,query,raw):
             if not row:
                 raise ValueError("Unknown clip")
             snap=json.loads(row["snap"])
-            if row["mode"]=="final" and "external" not in snap and "pass2_seed" not in snap:
+            if row["mode"]=="final" and "external" not in snap and "face_repair" not in snap and "pass2_seed" not in snap:
                 # Older finals have no explicit pass-2 seed in their snapshot.
                 for job,filename in ((body["job"],"prompt.api.json"),(row["parent"],"full.json")):
                     if not job:
@@ -412,8 +431,7 @@ def work_one(s):
         return False
     job=row["job"]
     with s.db() as c:
-        extra=",started_at=CAST(strftime('%s','now') AS INTEGER)" if table=="takes" else ""
-        if not c.execute("UPDATE "+table+" SET status='running',detail='prepare'"+extra+" WHERE job=? AND status='queued'",(job,)).rowcount:
+        if not c.execute("UPDATE "+table+" SET status='running',detail='prepare',started_at=CAST(strftime('%s','now') AS INTEGER) WHERE job=? AND status='queued'",(job,)).rowcount:
             return False
     with diagnostics.capture(s.DATA/"jobs",row,family,url,handoff):
         try:

@@ -19,6 +19,7 @@ import project_store
 import upscale
 import video_models
 import video_reference
+import vocal_stems
 import workflow_settings
 
 IMAGE_LABELS = {comfy.QWEN21: "Qwen Image 2.1", comfy.ORIGINAL: "Qwen Image",
@@ -43,7 +44,8 @@ def video_graph(config, reference, t2v=False):
 def collect(studio, c, pid, root, runtime):
     rows = {}
     cuts = list(c.execute('SELECT * FROM cuts WHERE pid=? AND archived=0 ORDER BY ord', (pid,)))
-    cfg, _, _ = motion.project(c, pid)
+    cfg, audio, _ = motion.project(c, pid)
+    stem_state = vocal_stems.status(c, pid, audio, root)
     current = {}
 
     def add(group, label, graph, url, scene, **extra):
@@ -91,6 +93,10 @@ def collect(studio, c, pid, root, runtime):
             config = video_models.scene_config(cfg, cut)
             reference = video_reference.snapshot(c, pid, cut)
             label = video_label(config, reference) + (' · T2V' if t2v else '')
+            if vocal_stems.selected(cut):
+                label += ' · Demucs'
+                if not stem_state['stem']:
+                    issues.append('現在の原曲に対応する分離WAVがありません / No isolated vocal track for this song')
             if reference.get('enabled') and video_models.config_version(config) != '2.5':
                 issues.append('MSRはLTX 2.5専用です / MSR requires LTX 2.5')
             full = video_graph(config, reference, t2v)
@@ -112,6 +118,8 @@ def collect(studio, c, pid, root, runtime):
         try:
             snap = json.loads(clip['snap'])
             label = video_label(snap['config'], snap.get('video_reference', {})) + (' · T2V' if snap.get('t2v') else '')
+            if snap.get('vocal_stem'):
+                label += ' · Demucs'
             if not clip['cache'] or not project_store.asset_path(root, clip['cache']).is_file():
                 issues.append('保存済みlatentがありません。1パスの作り直しが必要です / Saved latent missing; regenerate pass 1')
             if not source.is_file():
@@ -125,7 +133,8 @@ def collect(studio, c, pid, root, runtime):
         now = current.get(scene, {})
         original_ref = video_reference.for_stage(video_reference.effective(snap.get('video_reference', {}), snap.get('config', {})), 'draft')
         changed = bool(now and (now['signature'] != signature(graph) or
-                       now['reference'] != original_ref))
+                       now['reference'] != original_ref or
+                       vocal_stems.guide_changed(snap, vocal_stems.selected(by_scene[scene]), stem_state)))
         origin = {'scene': scene, 'job': clip['job'], 'number': clip['n'],
                   'selected': by_scene[scene]['draft_pick'] == clip['job'], 'changed': changed,
                   'current': now.get('label', ''), 'reference': original_ref.get('name', '') if original_ref.get('enabled') else ''}
