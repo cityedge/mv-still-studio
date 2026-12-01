@@ -164,14 +164,19 @@ def process(source,work,exe,spec,tile,audio_mode,report,cancelled):
     check_cancel(cancelled)
     report("映像を無再圧縮で結合・音声を処理 / Joining video and muxing audio")
     tick=time.monotonic()
-    audio=json.loads(media.run("ffprobe",["-select_streams","a:0","-show_entries","stream=codec_name","-of","json",source]))["streams"]
-    codec="none" if audio_mode=="none" or not audio else ("copy" if audio[0]["codec_name"] in ("aac","mp3","alac") else "aac")
-    audio_args=["-an"] if codec=="none" else ["-map","1:a:0","-c:a",codec]
-    if codec=="aac":
-        audio_args += ["-b:a","256k"]
+    audio_args,codec=audio_options(source,audio_mode)
     target=work/"result.mp4"
     run([*prefix,"-i",encoded,"-i",source,"-map","0:v:0",
          "-c:v","copy",*audio_args,"-movflags","+faststart",target],work,"mux",cancelled)
     timings["mux"]=time.monotonic()-tick;timings["total"]=time.monotonic()-started
     return target,{"timings_seconds":timings,"audio_codec":codec,"audio_mode":audio_mode,
                    "batch_frames":batch_size,"chunks":batches,"join_encoding":"copy"}
+
+
+def audio_options(source,audio_mode):
+    audio=json.loads(media.run("ffprobe",["-select_streams","a:0","-show_entries","stream=codec_name","-of","json",source]))["streams"]
+    codec="none" if audio_mode=="none" or not audio else ("copy" if audio[0]["codec_name"] in ("aac","mp3","alac") else "aac")
+    audio_args=["-an"] if codec=="none" else ["-map","1:a:0","-c:a",codec]
+    if codec=="aac":
+        audio_args += ["-b:a","256k"]
+    return audio_args,codec

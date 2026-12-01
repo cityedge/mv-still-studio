@@ -1,4 +1,4 @@
-# MV Still Studio 1.7.0
+# MV Still Studio 1.8.0
 
 曲・歌詞・字幕からシーンごとに開始画像と動画を作り、1本のMVに仕上げるローカルアプリです。このソースにはStudioのブラウザ画面、Pythonサーバー、設定用ワークフロー、Studio用ComfyUIノードが含まれます。制作スキルとサンプル作品は別配布です。
 
@@ -9,16 +9,15 @@
 https://github.com/user-attachments/assets/20ffd2d1-3634-433b-b8f7-c92e9c2195b9
 
 1. [「星屑のダイアリー」サンプルZIP（55.4 MB）](https://github.com/cityedge/mv-still-studio/releases/download/v1.1.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) をダウンロードし、好きな場所にフォルダーごと展開します。
-2. Studioを起動します。初めての方は[Studio本体ZIP](https://github.com/cityedge/mv-still-studio/releases/download/v1.7.0/MV-Still-Studio-1.7.0-source.zip)も展開し、`Setup.cmd`、`Start.cmd` の順に開きます。再生だけなら、セットアップ中のLTXノード導入は `N` でスキップできます。
+2. Studioを起動します。初めての方は[Studio本体ZIP](https://github.com/cityedge/mv-still-studio/releases/download/v1.8.0/MV-Still-Studio-1.8.0-source.zip)も展開し、`Setup.cmd`、`Start.cmd` の順に開きます。再生だけなら、セットアップ中のLTXノード導入は `N` でスキップできます。
 3. Studioのホームで **「プロジェクトを開く」** を選び、展開先の `hoshikuzu-diary-sample/星屑のダイアリー.mvproj` を開きます。
 4. タイムラインの **▶ 再生** を押すと、曲に合わせて全編を試写できます。シーンごとの「静止画」「動画」を切り替えると、開始画像と完成クリップも見比べられます。
 
-## 1.7.0の新機能
+## 1.8.0の新機能
 
-- **完成クリップの顔を補修する**　動画の2パス候補や取り込み動画を開き、「顔を補修」を選びます。Qwen Image 2.1で代表フレームを描き直し、LTX 2.5で動きをつないだ新しい候補を元動画と比較できます。参照画像、描き直しの指示、強度を調整できます。[顔補修の操作](docs/user-manual/04-video.md)
-- **歌唱シーンだけ分離ボーカルで生成する**　Demucsで曲全体を一度分離し、シーンの「LTX → 歌唱ガイド音源」で選びます。タイムラインと本番MP4には原曲を使います。[任意機能の導入](GETTING_STARTED.md#任意機能を足すとき)
-- **作品サイズの2倍で超解像する**　全シーンの仕上がり寸法をそろえられます。単体動画の超解像では、入力動画の幅・高さを基準に2倍にできます。[超解像と書き出し](docs/user-manual/05-upscale-and-export.md)
-- **候補を見比べ、生成の進み具合を追う**　静止画・動画のシーンボードで並べ替え、絞り込み、簡易表示を選べます。動画カードには現在の処理と経過時間が表示され、顔補修の追跡・描き直し・合成も確認できます。[シーンボードの使い方](docs/user-manual/03-stills-and-preview.md)
+- **動画向けの超解像を選ぶ**　Real-ESRGANに加えて、Kandinsky Video SR高速版を選べます。シーン・単体動画の両方に対応し、2倍・2.25倍・4倍や目標サイズを指定できます。制作テストでは全クリップの超解像から無劣化結合まで完了し、ほぼフルHDの全曲MVを書き出せました。[超解像と書き出し](docs/user-manual/05-upscale-and-export.md) · [任意モデルとTritonの導入](docs/user-manual/MODEL_INVENTORY.md)
+- **シーン単位で色温度を整える**　シーンの「カラー」で電灯色のカットを寒色側へ、青みの強いカットを暖色側へ調整できます。設定はタイムラインとMP4書き出しに反映されます。[動画制作のFAQ](docs/user-manual/FAQ.md)
+- **長い歌詞を複数のショットで見せる**　更新した制作スキルは、8秒を超える歌詞区間をMV用には均等分割し、JIZURAでは歌詞を続けて一度表示します。前奏・間奏・後奏の字幕には、カットの演出に合わせた言葉を入れます。[制作の始め方](docs/user-manual/01-getting-started.md)
 
 ## 自分の曲でMVを作る
 
@@ -26,15 +25,17 @@ LTX 2.3／2.5では、開始画像から動かすI2Vと、文章から場面を�
 
 Windows 64ビット向けのプロトタイプ版です。開発基準はWindows 11 Home、RTX 5060 Ti 16 GBです。VRAM 8〜12 GBでのローカル生成は未検証です。外部で用意した動画を取り込んで結合する場合は、StudioとFFmpeg／ffprobeで制作できます。[開発機の詳細と用途別の必要環境](docs/user-manual/02-environment.md)
 
-**自分の曲で始める方へ**　[1.7.0の制作スキルZIP](https://github.com/cityedge/mv-still-studio/releases/download/v1.7.0/plan-music-video.zip) を入手してください。まずChatGPTまたはCodexに「MV制作プランナー」を追加し、歌詞・歌詞SRT・正確な曲尺を渡します。4秒の試運転には本体ZIPだけで使えるカット表が入っています。[スキルの追加手順と最初の依頼例](docs/user-manual/quick-guide.md)
+**自分の曲で始める方へ**　[1.8.0の制作スキルZIP](https://github.com/cityedge/mv-still-studio/releases/download/v1.8.0/plan-music-video.zip) を入手してください。まずChatGPTまたはCodexに「MV制作プランナー」を追加し、歌詞・歌詞SRT・正確な曲尺を渡します。4秒の試運転には本体ZIPだけで使えるカット表が入っています。[スキルの追加手順と最初の依頼例](docs/user-manual/quick-guide.md)
 
 ## ZIPから起動する
 
-本体はリリースの **Assets → MV-Still-Studio-1.7.0-source.zip** です。Windows用の64ビット版Python 3.10以上を用意し、ZIPをすべて展開します。最初に **Setup.cmd**、続いて **Start.cmd** を開いてください。Studioがブラウザの `http://127.0.0.1:8196` に開きます。2回目からはStart.cmdだけで起動できます。
+本体はリリースの **Assets → MV-Still-Studio-1.8.0-source.zip** です。Windows用の64ビット版Python 3.10以上を用意し、ZIPをすべて展開します。最初に **Setup.cmd**、続いて **Start.cmd** を開いてください。Studioがブラウザの `http://127.0.0.1:8196` に開きます。2回目からはStart.cmdだけで起動できます。
 
-1.0.0〜1.6.0から更新する場合は、旧Studioを終了し、新しいZIPを別フォルダーに展開してセットアップします。「プロジェクトを開く」から既存作品の `.mvproj` を選んでください。モデルは同じComfyUIのものを引き続き使えます。
+1.0.0〜1.7.0から更新する場合は、旧Studioを終了し、新しいZIPを別フォルダーに展開してセットアップします。「プロジェクトを開く」から既存作品の `.mvproj` を選んでください。モデルは同じComfyUIのものを引き続き使えます。
 
-`Setup.cmd` の途中で、LTX動画生成用のStudioノードをインストールするか聞かれます。**Enterで導入**に進み、使うComfyUIのフォルダーを指定します。導入後はそのComfyUIを再起動してください。後回しにする場合は **n または N を入力してEnter**。後から同じフォルダーの **Install_LTX_Nodes.cmd** で導入できます。完成動画の超解像を使う方は、**Install_RealESRGAN.cmd** も実行します。
+`Setup.cmd` の途中で、LTX動画生成用のStudioノードをインストールするか聞かれます。**Enterで導入**に進み、使うComfyUIのフォルダーを指定します。導入後はそのComfyUIを再起動してください。後回しにする場合は **n または N を入力してEnter**。後から同じフォルダーの **Install_LTX_Nodes.cmd** で導入できます。
+
+完成動画の超解像は任意です。Real-ESRGANは **Install_RealESRGAN.cmd** で導入します。Kandinsky Video SR高速版は既定のComfyUIに導入すると、2倍・2.25倍・4倍を選べます。[導入手順・モデルの配置先](docs/user-manual/MODEL_INVENTORY.md)
 
 ## マニュアル
 
@@ -45,6 +46,7 @@ Windows 64ビット向けのプロトタイプ版です。開発基準はWindows
 | 使いたいモデルの導入を生成AIに相談する | [モデル・機能別の配置一覧（Markdown）](docs/user-manual/MODEL_INVENTORY.md)。このファイルを添付し、自分のComfyUIでの配置先を確認する |
 | 歌唱ガイドのボーカル分離や、生成後の顔補修を使う | [任意機能の導入](GETTING_STARTED.md#任意機能を足すとき)。動画生成用ComfyUIに入れる顔補修の単独ノードと必要モデルを確認する |
 | 制作中に個別の操作を調べる | [詳細ユーザーマニュアル・全6章](docs/user-manual/index.html)。採用、外部取り込み、スキルとの往復、再生成・復旧、超解像と結合 |
+| 動画生成の困りごとから操作や任意機能を探す | [FAQ　動画制作のコツ](docs/user-manual/FAQ.md)。冒頭の顔崩れ、歌唱ガイド、顔補修、色調整、背景のぼけを保つ超解像など |
 
 ZIPを展開したら、`docs/user-manual/index.html` をダブルクリックするとブラウザで読めます。Studioを起動する前でも開けます。GitHub上で読む場合は[Markdown版の目次](docs/user-manual/README.md)を使ってください。
 
@@ -60,7 +62,7 @@ LTX動画テンプレートにはVRGameDevGirl AI Video Builderのノード接�
 
 **Try a finished music video first.** [Watch *Hoshikuzu Diary* with sound (32 seconds)](#まず完成したmvを試す). To explore its five scenes in Studio, extract the [sample ZIP (55.4 MB)](https://github.com/cityedge/mv-still-studio/releases/download/v1.1.0/Hoshikuzu_Diary_MV_Studio_Sample.zip), choose **Open project**, and select `hoshikuzu-diary-sample/星屑のダイアリー.mvproj`. Playback works without ComfyUI or any generation models.
 
-In **1.7.0**, repair a finished or imported clip with Qwen Image 2.1 and LTX 2.5, use Demucs vocals to guide selected singing shots, or upscale to twice the project dimensions. Both scene boards offer sorting, filters and compact previews. Video cards show the current stage and elapsed time. [Release notes](CHANGELOG.md)
+In **1.8.0**, choose the optional Kandinsky Video SR fast upscaler for clips or standalone videos, and adjust color temperature per scene. The updated planner splits long lyrics into shots of up to eight seconds while keeping each lyric continuous in JIZURA. Instrumental captions follow the planned shots. [Release notes](CHANGELOG.md)
 
 For your own song, download **plan-music-video.zip** from **Assets** on the same GitHub release. In ChatGPT, upload the ZIP via **Plugins → Skills → Create → Upload from your computer**, then select the planner with **@**. In Codex, extract the included folder into your workspace’s `.agents/skills/` and start your request with `$plan-music-video`. The planner ships with its own copy of the MIT License. [First project and handoff](GETTING_STARTED.md#english-quick-start)
 

@@ -3,37 +3,58 @@ const upscaleSrc = (job,download=false) => mediaURL("/upscaled/"+job+".mp4"+(dow
 function upscaleModelField(p,cfg) {
   const label=el("label","field",tr("超解像モデル","Upscaling model")),select=el("select");
   select.setAttribute("aria-label",tr("超解像モデル","Upscaling model"));
-  for(const item of cfg.models) select.append(option(item.id,(en?item.label_en:item.label_ja)+" · "+item.id+(item.ready?"":tr("（未導入）"," (not installed)"))));
+  for(const item of cfg.models) select.append(option(item.id,(en?item.label_en:item.label_ja)+" · "+item.id+(item.ready===false?tr("（未導入）"," (not installed)"):"")));
   select.value=cfg.model;label.append(select);p.append(label);return select;
 }
-function upscaleSizeField(panel,cfg,title) {
+function upscaleSizeField(panel,cfg,title,model) {
   const select=field(panel,title,"","select");
   select.setAttribute("aria-label",title);
   for(const size of cfg.sizes) select.append(option(size.join("x"),size.join(" × ")));
-  select.append(option("2x",cfg.double_size
-    ? tr("作品サイズの2倍","2× project size")+" ("+cfg.double_size.join(" × ")+")"
-    : tr("入力動画の2倍","2× input size")));
-  select.value=cfg.size==="2x"?"2x":cfg.size.join("x");
+  function factors(){
+    const selected=select.value;
+    select.querySelectorAll("[data-factor]").forEach(o=>o.remove());
+    for(const n of (model.value==="kandinsky-vsr-fast"?[2,2.25,4]:[2])){
+      const key=n+"x",dims=cfg.factor_sizes?.[key]||cfg.inputDims?.map(v=>Math.max(2,2*Math.round(v*n/2)));
+      const name=cfg.double_size?tr("作品サイズの"+n+"倍",n+"× project size"):tr("入力動画の"+n+"倍",n+"× input size");
+      const o=option(key,name+(dims?" ("+dims.join(" × ")+")":""));o.dataset.factor=key;select.append(o);
+    }
+    select.value=selected;
+    if(select.selectedIndex<0)select.value="2x";
+  }
+  factors();model.addEventListener("change",factors);
+  select.refreshFactors=factors;
+  select.value=typeof cfg.size==="string"?cfg.size:cfg.size.join("x");
   return select;
 }
 function upscaleSizeValue(select) {
-  return select.value==="2x"?"2x":select.value.split("x").map(Number);
+  return select.value.endsWith("x")?select.value:select.value.split("x").map(Number);
+}
+function upscaleRuntime(panel,cfg,model) {
+  const exe=field(panel,tr("Real-ESRGAN実行ファイル（空欄で標準）","Real-ESRGAN executable (blank for default)"),cfg.executable);
+  const info=el("p","info"),guide=el("a","",tr("モデル配置・導入ガイド","Model placement and installation guide"));
+  guide.href="/MODEL_INVENTORY.md";guide.download="MODEL_INVENTORY.md";panel.append(info,guide);
+  function update(){
+    const remote=model.value==="kandinsky-vsr-fast";
+    exe.parentElement.style.display=remote?"none":"";
+    guide.hidden=!remote;
+    info.textContent=remote?tr("Kandinsky高速版は既定のComfyUIで処理します。導入環境でノード・モデル・Tritonを確認できます。接続先 ",
+      "Kandinsky runs on the default ComfyUI server. Check nodes, weights and Triton in Environment. Server ")+cfg.server:
+      (cfg.models.find(x=>x.id===model.value)?.ready?tr("Real-ESRGAN 導入済み","Real-ESRGAN installed"):
+        tr("Install_RealESRGAN.cmd を実行するか、実行ファイルを指定してください。","Run Install_RealESRGAN.cmd or enter the executable path."));
+  }
+  model.addEventListener("change",update);update();return exe;
 }
 function upscaleDialog(entries=null) {
   const cfg=state.video.postprocess;
   const p=openDlg(tr("動画の超解像","Video upscaling"));
-  p.append(el("p","info",tr("2パス・取り込み動画をReal-ESRGANで超解像します。各シーンの採用済み完成動画を優先し、未採用なら最新の完成候補を使います。",
-    "Upscale pass-2 or imported clips with Real-ESRGAN. Each scene uses its adopted final clip or its latest completed candidate.")));
+  p.append(el("p","info",tr("2パス・取り込み動画を超解像します。各シーンの採用済み完成動画を優先し、未採用なら最新の完成候補を使います。",
+    "Upscale pass-2 or imported clips. Each scene uses its adopted final clip or its latest completed candidate.")));
   const model=upscaleModelField(p,cfg);
   p.append(el("p","info","H.264 · "+state.video.cfg.fps+" fps"));
-  const size=upscaleSizeField(p,cfg,tr("MVの出力サイズ","MV output size"));
+  const size=upscaleSizeField(p,cfg,tr("MVの出力サイズ","MV output size"),model);
   p.append(el("p","info",tr("構図と尺を保ち、必要な余白は黒帯にします。取り込み動画はタイムラインの尺・FPSに合わせます。",
     "Preserves composition and duration, adding black bars where needed. Imported clips follow the timeline duration and FPS.")));
-  const exe=field(p,tr("Real-ESRGAN実行ファイル（空欄で標準の導入先）","Real-ESRGAN executable (blank for the installed default)"),cfg.executable);
-  p.append(el("p",cfg.ready?"info":"warn",cfg.ready
-    ? tr("導入済み。ComfyUIの追加ノードは不要です。","Installed. No ComfyUI custom nodes required.")
-    : tr("Install_RealESRGAN.cmd を実行してください。別の導入先があれば上で指定できます。",
-      "Run Install_RealESRGAN.cmd, or enter an existing installation above.")));
+  const exe=upscaleRuntime(p,cfg,model);
   const save=async()=>V("post-settings",{size:upscaleSizeValue(size),executable:exe.value,model:model.value});
   const queue=async items=>{
     await save();const result=await V("post-enqueue",{entries:items});
@@ -95,21 +116,20 @@ let fileUpscaleInput="";
 async function fileUpscaleDialog() {
   const initial=await V("file-post-state"),cfg=initial.config;
   const p=openDlg(tr("単体動画の超解像","Upscale a video file"));
-  p.append(el("p","info",tr("完成済みMVなどの動画ファイルを処理します。プロジェクト・SRT・ComfyUIは不要です。元ファイルは変更しません。",
-    "Process a finished MV or another video file. No project, SRT or ComfyUI required. The original file is preserved.")));
+  p.append(el("p","info",tr("完成済みMVなどの動画ファイルを処理します。プロジェクト・SRTは不要です。元ファイルは保持します。",
+    "Process a finished MV or another video file without a project or SRT. The original file is preserved.")));
   const input=field(p,tr("入力動画の絶対パス","Input video absolute path"),fileUpscaleInput);
   input.setAttribute("aria-label",tr("入力動画の絶対パス","Input video absolute path"));
-  const inputDouble=tr("入力動画の2倍","2× input size");
-  input.oninput=()=>{fileUpscaleInput=input.value;size.querySelector('[value="2x"]').textContent=inputDouble;info.textContent="";};
+  input.oninput=()=>{fileUpscaleInput=input.value;cfg.inputDims=null;size.refreshFactors();info.textContent="";};
   const info=el("p","info");p.append(info);
   async function inspect() {
     fileUpscaleInput=input.value;
-    size.querySelector('[value="2x"]').textContent=inputDouble;
+    cfg.inputDims=null;size.refreshFactors();
     info.textContent=tr("動画を確認中…","Inspecting video…");
     const path=input.value;
     const result=await V("file-post-inspect",{path}),v=result.video;
     if(input.value!==path)return;
-    size.querySelector('[value="2x"]').textContent=inputDouble+" ("+(2*v.width)+" × "+(2*v.height)+")";
+    cfg.inputDims=[v.width,v.height];size.refreshFactors();
     const f=v.fps.split("/").map(Number),rate=f[0]/(f[1]||1);
     info.textContent=result.name+" · "+v.width+"×"+v.height+" · "+v.fps+" fps · "+(v.frames/rate).toFixed(2)+tr("秒"," s")+
       " · "+(result.audio.length?tr("音声 ","Audio ")+result.audio[0].codec_name:tr("音声なし","No audio"));
@@ -122,7 +142,7 @@ async function fileUpscaleDialog() {
   p.append(el("p","info",tr("ファイル選択はStudioにコピー保存します。大きなMVは絶対パスを指定するとコピーを省けます。",
     "Choosing a file copies it into Studio. An absolute path avoids this copy for large MVs.")));
   const model=upscaleModelField(p,cfg);
-  const size=upscaleSizeField(p,cfg,tr("出力サイズ","Output size"));
+  const size=upscaleSizeField(p,cfg,tr("出力サイズ","Output size"),model);
   const audioLabel=el("label","field",tr("音声","Audio")),audio=el("select");
   audio.setAttribute("aria-label",tr("音声","Audio"));
   audio.append(option("keep",tr("音声付き（先頭トラックを保持）","Include audio (first track)")),option("none",tr("映像のみ","Video only")));
@@ -130,9 +150,7 @@ async function fileUpscaleDialog() {
   p.append(el("p","info",tr("元のFPS・尺・構図を保ち、必要な余白は黒帯にします。AAC・MP3・ALAC音声は無再圧縮で保持し、その他はAACに変換します。SDR・固定FPSの動画に対応します。",
     "Preserves FPS, duration and composition, adding black bars if needed. AAC, MP3 and ALAC audio is copied; other audio is converted to AAC. Supports SDR, constant-FPS video.")));
   const advanced=el("details"),summary=el("summary","",tr("実行環境","Runtime"));advanced.append(summary);p.append(advanced);
-  const exe=field(advanced,tr("Real-ESRGAN実行ファイル（空欄で標準）","Real-ESRGAN executable (blank for default)"),cfg.executable);
-  advanced.append(el("p","info",tr("未導入のモデルがある場合は Install_RealESRGAN.cmd を再実行してください。",
-    "Run Install_RealESRGAN.cmd again if a model is missing.")));
+  const exe=upscaleRuntime(advanced,cfg,model);
   const history=el("div","file-upscale-history");
   async function update() {
     const data=await V("file-post-state");

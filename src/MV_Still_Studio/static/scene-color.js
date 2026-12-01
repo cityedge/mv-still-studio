@@ -1,6 +1,7 @@
 "use strict";
 const sceneColorControls=[
   ["mono","モノクロ","Monochrome",0,100],["sepia","セピア","Sepia",0,100],
+  ["temperature","色温度（← 寒色 ／ 暖色 →）","Temperature (← Cool / Warm →)",-100,100],
   ["hue","色合い","Hue",-180,180],["brightness","明るさ","Brightness",-100,100],
   ["contrast","コントラスト","Contrast",-100,100],["soft","ソフトフォーカス","Soft focus",0,100],
   ["vignette","ビネット","Vignette",0,100]
@@ -74,6 +75,19 @@ class SceneColorView {
       picture=this.matte;
     }
     if(c.soft)picture=this.soften(picture,picture===src?iw:w,picture===src?ih:h,w,h,c.soft/100);
+    if(c.temperature){
+      // Canvas multiply can only attenuate. Normalize the RGB gains to their
+      // peak, then restore that gain before applying the other color filters.
+      const shift=.003*c.temperature, peak=1+Math.abs(shift);
+      this.balanced??=document.createElement("canvas");
+      if(this.balanced.width!==w||this.balanced.height!==h){this.balanced.width=w;this.balanced.height=h;}
+      const balance=this.balanced.getContext("2d");
+      balance.drawImage(picture,0,0,w,h);
+      balance.save();balance.globalCompositeOperation="multiply";
+      const channels=[1+shift,1,1-shift].map(gain=>Math.round(255*gain/peak));
+      balance.fillStyle="rgb("+channels.join(",")+")";balance.fillRect(0,0,w,h);balance.restore();
+      picture=this.balanced;filters.unshift("brightness("+peak+")");
+    }
     ctx.save();ctx.globalCompositeOperation="copy";ctx.filter=filters.join(" ")||"none";ctx.drawImage(picture,0,0,w,h);ctx.restore();
     if(c.vignette){
       if(!vignetteMask){vignetteMask=new Image();vignetteMask.src="/scene-vignette.png";}

@@ -8,6 +8,10 @@ import diagnostics
 
 
 NODE_LABELS = {
+    "KandinskyVideoSRLoader": "Kandinskyのモデルを読み込み / Loading Kandinsky models",
+    "KandinskyVideoSRUpscale": "Kandinskyで超解像中 / Upscaling with Kandinsky",
+    "LoadVideo": "元動画を読み込み / Loading source video",
+    "SaveVideo": "処理済み動画を保存 / Saving processed video",
     "MVStudioFacePrepare": "顔を検出・追跡 / Tracking faces",
     "UNETLoader": "生成モデルを読み込み / Loading generation model",
     "UnetLoaderGGUF": "GGUF生成モデルを読み込み / Loading GGUF model",
@@ -48,13 +52,15 @@ def node_label(graph, mode, live):
     return label
 
 
-def wait(server, ticket, graph, mode, report):
+def wait(server, ticket, graph, mode, report, *, check_cancel=None):
     repair = mode == "repair"
     deadline = time.monotonic() + (2 if repair else 12) * 3600
     poll_nodes = True
     previous = None
     missing = 0
     while time.monotonic() < deadline:
+        if check_cancel:
+            check_cancel()
         record = comfy.history(server, ticket)
         if record:
             return record
@@ -80,7 +86,10 @@ def wait(server, ticket, graph, mode, report):
         elif stage == "waiting":
             label = "ComfyUIで順番待ち / Queued in ComfyUI"
         elif stage == "running":
-            label = "ComfyUIで顔補修中 / Running face repair in ComfyUI" if repair else "ComfyUIで動画を生成中 / Generating video in ComfyUI"
+            if mode == "upscale":
+                label = NODE_LABELS["KandinskyVideoSRUpscale"]
+            else:
+                label = "ComfyUIで顔補修中 / Running face repair in ComfyUI" if repair else "ComfyUIで動画を生成中 / Generating video in ComfyUI"
         else:
             label = "ComfyUIの結果を確認中 / Checking ComfyUI for the result"
         if label != previous:

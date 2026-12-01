@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 
 import upscale
+import kandinsky_sr
 import external_media
 import media
 import tempfile
@@ -47,19 +48,29 @@ def settings(c,pid):
     model=row[1] if row else upscale.MODEL
     result={"executable":exe,"size":json.loads(row[0]) if row else list(upscale.OUTPUT_SIZES["landscape"][0]),
             "sizes":upscale.SIZES,"model":model,
-            "audio_mode":row[2] if row else "keep", "models":[]}
+            "audio_mode":row[2] if row else "keep", "models":[],
+            "server":project_store.endpoint_settings(project_store.MANAGER.runtime if project_store.MANAGER else {})["default"]}
     if pid:
         import motion
         import ltx
-        result["double_size"] = [2*n for n in ltx.dimensions(motion.project(c,pid)[0])]
-        result["output_size"] = result["double_size"] if result["size"] == upscale.DOUBLE else result["size"]
+        dims = ltx.dimensions(motion.project(c,pid)[0])
+        result["factor_sizes"] = {key:upscale.scaled_size(dims,key) for key in upscale.FACTORS}
+        result["double_size"] = result["factor_sizes"][upscale.DOUBLE]
+        result["output_size"] = result["factor_sizes"][result["size"]] if isinstance(result["size"],str) else result["size"]
     for key,profile in upscale.MODELS.items():
         item={"id":key,"label_ja":profile["label_ja"],"label_en":profile["label_en"]}
+        if key==kandinsky_sr.MODEL:
+            item["ready"]=None  # A state refresh never probes remote servers.
+            result["models"].append(item)
+            continue
         try:
             upscale.executable(exe,key);item["ready"]=True
         except ValueError:
             item["ready"]=False
         result["models"].append(item)
+    if model==kandinsky_sr.MODEL:
+        result["ready"]=None
+        return result
     try:
         result.update(ready=True,resolved_executable=str(upscale.executable(exe,model)))
     except ValueError as exc:
@@ -69,20 +80,26 @@ def settings(c,pid):
 
 def configure(c,pid,body):
     size=body["size"]
-    if size != upscale.DOUBLE:
+    model=body.get("model",upscale.MODEL)
+    if isinstance(size,str) and size in upscale.FACTORS:
+        if size!=upscale.DOUBLE and model!=kandinsky_sr.MODEL:
+            raise ValueError("この倍率にはKandinskyが必要です / Select Kandinsky for this scale")
+    else:
         size = tuple(int(n) for n in size) if isinstance(size,(tuple,list)) else ()
         if size not in upscale.SIZES:
             raise ValueError("Unsupported output size")
     exe=str(body.get("executable","")).strip().strip('"')
-    model=body.get("model",upscale.MODEL);audio_mode=body.get("audio_mode","keep")
-    upscale.executable(exe,model)
+    audio_mode=body.get("audio_mode","keep")
+    if model!=kandinsky_sr.MODEL:
+        upscale.executable(exe,model)
     if audio_mode not in ("keep","none"):
         raise ValueError("Unknown audio mode")
-    if project_store.MANAGER:
+    if model!=kandinsky_sr.MODEL and project_store.MANAGER:
         with project_store.MANAGER.guard:
             project_store.MANAGER.runtime["upscale_executable"]=exe
             project_store.MANAGER.persist_runtime()
-    else: c.execute("UPDATE post_runtime SET executable=? WHERE id=1",(exe,))
+    elif model!=kandinsky_sr.MODEL:
+        c.execute("UPDATE post_runtime SET executable=? WHERE id=1",(exe,))
     c.execute("INSERT OR REPLACE INTO post_config(pid,size,model,audio_mode) VALUES(?,?,?,?)",(pid,json.dumps(size),model,audio_mode))
 
 
@@ -136,12 +153,20 @@ def valid_result(c,pid,row,root=None):
     return root is None or (root/'upscaled'/(row['job']+'.mp4')).is_file()
 
 
+def engine_settings(config):
+    if config["model"] == kandinsky_sr.MODEL:
+        kandinsky_sr.installed_models(config["server"])
+        return {"server": config["server"]}
+    return {"executable":str(upscale.executable(config["executable"],config["model"]))}
+
+
 def enqueue(s,c,pid,entries):
     # Model-specific generation is deliberately absent. This adapter only resolves
     # final candidate priority and validity, then freezes a file, hash and delivery spec.
     import motion
     config=settings(c,pid)
-    exe=upscale.executable(config["executable"],config["model"])
+    engine=engine_settings(config)
+    scale=upscale.FACTORS.get(config["size"]) if isinstance(config["size"],str) else None
     cfg,audio,_=motion.project(c,pid)
     if not isinstance(entries,list) or not entries:
         raise ValueError("2パス動画のあるシーンを選択してください / Select scenes with final clips")
@@ -165,13 +190,13 @@ def enqueue(s,c,pid,entries):
             w,h=media.display_size(info)
             fitted={**info,"width":w,"height":h,"side_data_list":[],"sample_aspect_ratio":"1:1",
                     "frames":timing["frames"],"cfr":True,"fps":str(cfg["fps"])}
-            spec=upscale.parameters(path,config["output_size"],cfg["fps"],config["model"],input_info=fitted)
+            spec=upscale.parameters(path,config["output_size"],cfg["fps"],config["model"],input_info=fitted,native_scale=scale)
             spec.update(timeline=timing,source_path=asset["path"])
         else:
-            spec=upscale.parameters(path,config["output_size"],cfg["fps"],config["model"])
+            spec=upscale.parameters(path,config["output_size"],cfg["fps"],config["model"],native_scale=scale)
             if spec["input"]["frames"]!=parent["b"]-parent["a"]:
                 raise ValueError("元動画の尺が一致しません / Source frame count differs")
-        snap={**spec,"executable":str(exe),"source_sha256":upscale.digest(path),"audio_mode":"none" if asset else "keep"}
+        snap={**spec,**engine,"source_sha256":upscale.digest(path),"audio_mode":"none" if asset else "keep"}
         # Repeated clicks reuse an identical queued/completed result.
         existing=c.execute("SELECT 1 FROM post_jobs WHERE pid=? AND source=? AND snap=? AND status IN ('queued','running','done')",
                            (pid,source,json.dumps(snap))).fetchone()
@@ -194,7 +219,7 @@ def render(s,row):
         with s.db() as c:
             return bool(c.execute("SELECT cancel_requested FROM post_jobs WHERE job=?",(row["job"],)).fetchone()[0])
     source=file_source(row["source"]) if row["kind"]=="file" else s.DATA/"videos"/(row["source"]+".mp4")
-    if project_store.MANAGER:
+    if project_store.MANAGER and snap["model"]!=kandinsky_sr.MODEL:
         snap["executable"]=str(upscale.executable(project_store.MANAGER.runtime.get("upscale_executable",""),snap["model"]))
     output=s.DATA/"upscaled"/(row["job"]+".mp4")
     needs_fit=False
@@ -306,9 +331,9 @@ def enqueue_file(s,c,body):
     source=file_source(body["path"])
     source_name=source.name;ctx=project_store.current()
     config=settings(c,"")
-    exe=upscale.executable(config["executable"],config["model"])
+    engine=engine_settings(config)
     spec=upscale.parameters(source,config["size"],model=config["model"])
-    snap={**spec,"executable":str(exe),"source_sha256":upscale.digest(source),"audio_mode":config["audio_mode"]}
+    snap={**spec,**engine,"source_sha256":upscale.digest(source),"audio_mode":config["audio_mode"]}
     # A portable source copy has a different path; identify an already queued input by name and content/settings.
     key="source_name" if ctx and ctx.id else "source"
     duplicate=c.execute("SELECT job FROM post_jobs WHERE kind='file' AND "+key+"=? AND snap=? AND status IN ('queued','running')",

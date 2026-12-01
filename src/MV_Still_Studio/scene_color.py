@@ -3,7 +3,7 @@ import json
 import math
 from pathlib import Path
 
-LIMITS = {"mono": (0, 100), "sepia": (0, 100), "hue": (-180, 180),
+LIMITS = {"mono": (0, 100), "sepia": (0, 100), "hue": (-180, 180), "temperature": (-100, 100),
           "brightness": (-100, 100), "contrast": (-100, 100),
           "soft": (0, 100), "vignette": (0, 100)}
 MASK = Path(__file__).parent / "static" / "scene-vignette.png"
@@ -59,6 +59,9 @@ def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, 
         current = "soft"
 
     grading = []
+    if "temperature" in values:
+        shift = .003 * values["temperature"]
+        grading.append(mix_matrix([[1+shift,0,0], [0,1,0], [0,0,1-shift]]))
     if "mono" in values:
         grading.append(mix_matrix([[.2126,.7152,.0722]]*3, values["mono"]/100))
     if "sepia" in values:

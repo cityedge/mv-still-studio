@@ -4,7 +4,7 @@
 
 > この資料を見て、私の環境でMV Still Studioを使えるようにガイドしてください。最初に、使いたい機能、ComfyUIの導入方式と起動中のURL、モデルの共有先、GPUとVRAMを聞いてください。私が提示する「導入環境」の結果やフォルダーの一覧と照合し、選んだ機能に足りないファイルだけ、取得元・正確なファイル名・私のPCでの保存先を表にしてください。
 
-対象はWindows版MV Still Studio 1.7.0の標準ワークフロー（2026-12-01照合）。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。
+対象はWindows版MV Still Studio 1.8.0の標準ワークフロー（2026-12-01照合）。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。
 
 ## 使いたい機能から選ぶ
 
@@ -16,7 +16,7 @@
 | 動画の人物を参照写真に合わせる | LTX 2.5一式に「動画の人物参照 MSR」の1ファイルと1ノードパックを追加 |
 | 生成・取り込み済みの動画の顔を補修する | 動画の接続先にQwen Image 2.1、LTX 2.5（映像）、単独の顔補修ノード・OpenCV、ComfyUI-LTXVideo、VideoHelperSuite。Studio側にFFmpeg／ffprobe |
 | 歌唱シーン用に原曲のボーカルを分離する | Studio側の `Install_Demucs.cmd` でCPU版Demucsとhtdemucsを導入。分離済みWAVを含む作品ではそのまま使えます。 |
-| 完成クリップ・完成MVを超解像する | 「Studio側の超解像」とFFmpeg／ffprobe。ComfyUIは使わずに実行できる |
+| 完成クリップ・完成MVを超解像する | Real-ESRGANをStudio側、またはKandinsky高速版を既定のComfyUI側に導入。どちらもStudio側にFFmpeg／ffprobeが必要 |
 | 外部で作った静止画・動画を取り込み、MVを書き出す | StudioとFFmpeg／ffprobe。生成モデルの取得は不要 |
 
 **配置先の読み方**　表の `models/…` と `custom_nodes/…` は、生成に使うComfyUIのルートからの相対パスです。通常のソース版なら `main.py` のあるフォルダーが起点です。Desktop、portable、Stability Matrix、共有モデルフォルダーでは、対象インスタンスが使うモデルディレクトリを確認してください。たとえば `models/vae/` の行は、その環境がVAEとして登録しているフォルダーに対応します。すでに同じファイルが対象ローダーに表示されれば再取得を省けます。配布元の `split_files/` 等の階層をそのままコピーする必要はありません。
@@ -136,6 +136,31 @@ LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を�
 | AnimaのStudioプロファイル | `custom_nodes/ComfyUI-Anima-Ref-Adapter/` | [ArcAnimaのRef Adapter](https://github.com/ArcAnima/ComfyUI-Anima-Ref-Adapter) · `AnimaRefAdapter` |
 | LTX 2.5のMSR | `custom_nodes/ComfyUI-LTX2.5-MSR/` | [LiconStudioのMSRノード](https://github.com/liconstudio/ComfyUI-LTX2.5-MSR) · `ComfyUILTX25MSRICLoRALoader`、`ComfyUILTX25MSRMultiReferenceGuide` |
 | 完成動画の顔補修 | `custom_nodes/mv_studio_face_fix/`、`custom_nodes/ComfyUI-LTXVideo/`、VideoHelperSuite | 同梱の `MVStudioFacePrepare`・`MVStudioFaceComposite`、[ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo) の `LTXVLoopingSampler`、VHSの動画入出力 |
+
+## Kandinsky Video SR 高速版（任意）
+
+動画用の2ステップINT8 ConvRotモデルを使用します。Studioの「導入環境」で既定に指定したComfyUIへ導入します。確認に使用した構成はWindows、RTX 5060 Ti 16 GB、ComfyUI側Python 3.12、PyTorch 2.14.0+cu130、triton-windows 3.8.0.post29です。
+
+1. ComfyUI Managerで「Kandinsky SR」を導入するか、ComfyUIの `custom_nodes` で `git clone https://github.com/PedroMarinhoDev/ComfyUI-KandinskySR` を実行します。[ノード配布元](https://github.com/PedroMarinhoDev/ComfyUI-KandinskySR)
+2. 高速カーネルにはNVIDIA CUDA（SM80以上）とTritonが必要です。Windowsでは、ComfyUIを起動するPythonでTorchの版を確認し、対応するtriton-windowsを導入します。下記はテスト環境のPowerShell例です。ポータブル版では1行目を配布フォルダーの `python_embeded\python.exe` に置き換えてください。Torchの版が異なる場合は対応表に合わせてパッケージの版を選びます。[Triton for Windowsの対応表・導入手順](https://github.com/triton-lang/triton-windows)
+
+   ```powershell
+   $comfyPython = ".\venv\Scripts\python.exe"
+   & $comfyPython -c "import torch; print(torch.__version__, torch.version.cuda)"
+   & $comfyPython -m pip install "triton-windows==3.8.0.post29"
+   & $comfyPython -c "import torch, triton, triton.language; print(triton.__version__, torch.cuda.get_device_capability())"
+   ```
+
+3. 次の4ファイル（合計約9.85 GB）をモデル配布ページの同名フォルダーから取得します。パスの起点はComfyUIです。ローダーでx2とx4の両ファイルを指定し、処理時に選んだ倍率の重みを読み込みます。[動画モデル配布元](https://huggingface.co/PedroMarinhoDev/Kandinsky-SR-ComfyUI/tree/main)
+
+   | 役割 | 配置先 |
+   | --- | --- |
+   | 動画DiT、2ステップ INT8 | `models/diffusion_models/kandinsky-sr/kandinsky6_vsr_2.0_distilled2steps_int8_convrot.safetensors` |
+   | 動画KVAE | `models/vae/kandinsky-sr/kandinsky_kvae_3d_2.0_t4s16_bf16.safetensors` |
+   | 2倍・2.25倍用 | `models/latent_upscale_models/kandinsky-sr/kandinsky6_sr_latent_upscaler_x2_bf16.safetensors` |
+   | 4倍用 | `models/latent_upscale_models/kandinsky-sr/kandinsky6_sr_latent_upscaler_x4_bf16.safetensors` |
+
+4. ComfyUIを再起動してStudioの「導入環境 → 使える機能を確認」を押し、「任意の追加機能 → Kandinsky Video SR」を開きます。Tritonの自動確認を追加するには、Studio配布ルートの `Install_LTX_Nodes.cmd` で同じComfyUIのStudioノードを更新して再起動します。旧ノードの場合はTritonが「未確認」と表示され、上記コマンドで確認できます。短い動画を超解像すると実際のカーネル動作も確認できます。
 
 ## Studio側の超解像・ツール
 

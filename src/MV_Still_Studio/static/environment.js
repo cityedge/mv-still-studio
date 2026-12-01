@@ -28,7 +28,7 @@ function environmentFeature(row){
     status:row.local_requirements.every(x=>x.status==="present")?"available":"needs_setup",requirements:row.local_requirements});
   for(const check of checks){
     const section=el("div","environment-server");section.append(el("p","",check.url+" · "+environmentLabel(check.status)));
-    if(check.status==="unknown")section.append(el("p","info",tr("接続できないため、導入の有無を判定していません。", "Could not connect; installation status is unknown.")));
+    if(check.status==="unknown"&&!check.requirements.length)section.append(el("p","info",tr("接続できないため、導入の有無を判定していません。", "Could not connect; installation status is unknown.")));
     else{
       const missing=check.requirements.filter(x=>x.status!=="present"),present=check.requirements.filter(x=>x.status==="present");
       if(missing.length){section.append(el("p","info",tr("この構成を使うために必要：", "Needed for this configuration:")));environmentRequirements(section,missing);}

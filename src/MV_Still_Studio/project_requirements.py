@@ -17,6 +17,7 @@ import ltx_graph
 import motion
 import project_store
 import upscale
+import kandinsky_sr
 import video_models
 import video_reference
 import vocal_stems
@@ -146,6 +147,10 @@ def collect(studio, c, pid, root, runtime):
     local = {item['id']: item for item in env.local_features(runtime)}
     post_rows = []
     for key, purpose in ((model, 'upscale'), ('media', 'export')):
+        if key==kandinsky_sr.MODEL:
+            post_rows.append(dict(id=key,label="Kandinsky Video SR · INT8 / Triton",group="post",purpose=purpose,
+                                  scenes=[cut["id"] for cut in cuts],url=project_store.endpoint_settings(runtime)["default"]))
+            continue
         item = copy.deepcopy(local.get(key, {'id': key, 'label': key, 'requirements': [], 'status': 'unknown'}))
         item.update(group='post', purpose=purpose, scenes=[cut['id'] for cut in cuts])
         post_rows.append(item)
@@ -164,7 +169,15 @@ def report(snapshot, check_environment=False):
             servers = list(pool.map(env.inspect_server, urls))
     by_url = {s['url']: s for s in servers}
     for row in result['rows']:
-        if row['group'] == 'post': continue
+        if row['group'] == 'post':
+            if row['id']==kandinsky_sr.MODEL:
+                server=by_url.get(row['url'],{})
+                info=server.get("info")
+                runtime=kandinsky_sr.runtime_info(row["url"]) if kandinsky_sr.LOADER in (info or {}) else None
+                row["requirements"]=kandinsky_sr.requirements(info,runtime)+result["media_requirements"]
+                statuses={r["status"] for r in row["requirements"]}
+                row["status"]="needs_setup" if "missing" in statuses else "unknown" if "unknown" in statuses else "available"
+            continue
         server = by_url.get(row['url'], {})
         info = server.get('info') if server.get('connected') else None
         options = row.pop('options', None)

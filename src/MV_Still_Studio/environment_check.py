@@ -16,6 +16,7 @@ import ltx_graph
 import ltx_msr
 import project_store
 import upscale
+import kandinsky_sr
 
 MODEL_FOLDERS = {"unet_name": "diffusion_models", "clip_name": "text_encoders",
                  "clip_name1": "text_encoders", "clip_name2": "text_encoders",
@@ -105,10 +106,17 @@ def bundles():
     result.append({"id": "ltx-trial-node", "group": "optional", "label": "Studio · ComfyUI",
                    "subtitle": ["設定用のお試し生成ノード", "Settings trial node"],
                    "graph": {"trial": {"class_type": "MVStudioNextTrialVideo", "inputs": {}}}})
+    result.append({"id":kandinsky_sr.MODEL, "group":"optional", "label":"Kandinsky Video SR · INT8 / Triton",
+                   "subtitle":["高速版の動画超解像（2倍・2.25倍・4倍）","Fast video upscaling (2×, 2.25×, 4×)"],
+                   "graph":{}, "media":True,
+                   "setup_note":["既定の接続先にノード・動画用モデル4個・Tritonを導入します。配置と手順は「AIに渡すモデル配置一覧」。Tritonの自動確認には新版のStudio用LTXノードを使います。",
+                                 "Install the node pack, four video weights and Triton on the default server. See the model inventory for paths and instructions. Updated Studio LTX nodes enable automatic Triton detection."]})
     return result
 
 
 def graph_requirements(bundle, info):
+    if bundle.get("id")==kandinsky_sr.MODEL:
+        return kandinsky_sr.requirements(info,bundle.get("runtime"))
     checked = info is not None
     info = info or {}
     rows = {}
@@ -160,6 +168,8 @@ def local_features(runtime):
              "subtitle": ["音源処理・動画書き出し", "Audio processing / video export"], "requirements": ff}]
     exe = Path(runtime.get("upscale_executable") or upscale.DEFAULT_EXE)
     for model, spec in upscale.MODELS.items():
+        if model==kandinsky_sr.MODEL:
+            continue
         needs = copy.deepcopy(ff)
         needs.append({"kind": "tool", "name": str(exe), "status": "present" if exe.is_absolute() and exe.is_file() else "missing"})
         for scale in spec["scales"]:
@@ -197,8 +207,12 @@ def check(runtime, urls=None):
     for bundle in bundles():
         checks = []
         for server in servers:
-            requirements = graph_requirements(bundle, server['info']) if server['connected'] else []
+            runtime_info = (kandinsky_sr.runtime_info(server['url']) if bundle["id"]==kandinsky_sr.MODEL
+                            and kandinsky_sr.LOADER in server.get("info",{}) else None)
+            requirements = graph_requirements({**bundle,"runtime":runtime_info}, server['info']) if server['connected'] else []
             status = ('available' if all(x['status'] == 'present' for x in requirements) else 'needs_setup') if server['connected'] else 'unknown'
+            if bundle["id"]==kandinsky_sr.MODEL and requirements and not any(r["status"]=="missing" for r in requirements) and runtime_info is None:
+                status="unknown"
             checks.append({"url": server['url'], "status": status, "requirements": requirements})
         status = 'available' if any(x['status'] == 'available' for x in checks) else 'needs_setup' if any(x['status'] == 'needs_setup' for x in checks) else 'unknown'
         local_requirements = copy.deepcopy(local[0]['requirements']) if bundle.get('media') else []

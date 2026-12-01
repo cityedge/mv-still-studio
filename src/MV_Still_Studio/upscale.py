@@ -1,4 +1,4 @@
-"""File-to-file super-resolution. No generation-model or ComfyUI dependency."""
+"""Super-resolution engines sharing the Studio delivery contract."""
 import hashlib
 import math
 import os
@@ -8,11 +8,13 @@ from pathlib import Path
 
 import media
 import upscale_stream
+import kandinsky_sr
 
 MODEL = "realesr-animevideov3"
 MODELS = {
     MODEL: {"label_ja":"アニメ動画（軽量）", "label_en":"Anime video (fast)", "scales":[2,3,4], "tile":0},
     "realesrgan-x4plus": {"label_ja":"実写・一般（高負荷）", "label_en":"Live action / general (slower)", "scales":[4], "tile":256},
+    kandinsky_sr.MODEL: {"label_ja":"Kandinsky Video SR 高速版", "label_en":"Kandinsky Video SR (fast)", "scales":[2,2.25,4]},
 }
 DEFAULT_EXE = Path(__file__).parent / "tools/realesrgan-ncnn-vulkan/realesrgan-ncnn-vulkan.exe"
 OUTPUT_SIZES = {
@@ -22,6 +24,7 @@ OUTPUT_SIZES = {
 }
 SIZES = tuple(size for group in OUTPUT_SIZES.values() for size in group)
 DOUBLE = "2x"
+FACTORS = {"2x":2, "2.25x":2.25, "4x":4}
 CONTRACT = "mv-h264-bt709-v1"
 
 
@@ -34,7 +37,7 @@ def digest(path):
 
 
 def executable(value="", model=MODEL):
-    if model not in MODELS:
+    if model not in MODELS or model == kandinsky_sr.MODEL:
         raise ValueError("Unknown upscaling model")
     path=Path(value) if value else DEFAULT_EXE
     if not path.is_absolute() or not path.is_file():
@@ -48,12 +51,20 @@ def executable(value="", model=MODEL):
     return path
 
 
-def parameters(source, size, fps=None, model=MODEL, *, input_info=None):
+def scaled_size(dimensions, mode):
+    return [max(2, 2*int(n*FACTORS[mode]/2 + 0.5)) for n in dimensions]
+
+
+def parameters(source, size, fps=None, model=MODEL, *, input_info=None, native_scale=None):
     if model not in MODELS:
         raise ValueError("Unknown upscaling model")
     info=input_info if input_info is not None else media.video_info(source)
-    if size == DOUBLE:
-        size = [2 * info["width"], 2 * info["height"]]
+    if isinstance(size,str) and size in FACTORS:
+        if size != DOUBLE and model != kandinsky_sr.MODEL:
+            raise ValueError("この倍率にはKandinskyが必要です / Select Kandinsky for this scale")
+        if model == kandinsky_sr.MODEL:
+            native_scale=FACTORS[size]
+        size = scaled_size((info["width"],info["height"]),size)
     if not (isinstance(size,(list,tuple)) and len(size)==2
             and all(type(n) is int and n>0 and n%2==0 for n in size)):
         raise ValueError("超解像の出力サイズを確認してください / Unsupported upscale size")
@@ -70,7 +81,12 @@ def parameters(source, size, fps=None, model=MODEL, *, input_info=None):
     if ratio>4:
         raise ValueError("元動画が小さすぎます。出力サイズを下げるか、より大きい採用動画を使ってください / "
                          "Target exceeds 4x. Choose a smaller output or a larger source clip")
-    scale=next(n for n in MODELS[model]["scales"] if n>=max(2,math.ceil(ratio)))
+    if model == kandinsky_sr.MODEL:
+        scale=native_scale or min(MODELS[model]["scales"],key=lambda n: abs(n-ratio))
+        if scale not in MODELS[model]["scales"]:
+            raise ValueError("Unsupported Kandinsky scale")
+    else:
+        scale=next(n for n in MODELS[model]["scales"] if n>=max(2,math.ceil(ratio)))
     content=[max(2,round(n*ratio/2)*2) for n in (info["width"],info["height"])]
     return {"input":info,"size":list(size),"content_size":content,"fps":str(Fraction(str(fps))),
             "scale":scale,"model":model,"contract":CONTRACT}
@@ -79,15 +95,19 @@ def parameters(source, size, fps=None, model=MODEL, *, input_info=None):
 def execute(source, output, settings, report=lambda message:None, cancelled=lambda:False):
     """Decode -> AI -> one H.264 encode; all later concatenation can stream-copy."""
     model=settings.get("model",MODEL)
-    exe=executable(settings.get("executable",""),model)
-    spec=parameters(source,settings["size"],settings["fps"],model)
+    remote=model==kandinsky_sr.MODEL
+    exe=None if remote else executable(settings.get("executable",""),model)
+    spec=parameters(source,settings["size"],settings["fps"],model,native_scale=settings.get("scale"))
     if digest(source)!=settings["source_sha256"]:
         raise ValueError("元動画が変更されました。予約し直してください / Source changed; queue again")
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="upscale-",dir=output.parent) as tmp:
         work=Path(tmp)
-        target,result=upscale_stream.process(source,work,exe,spec,MODELS[model]["tile"],
-            settings.get("audio_mode","keep"),report,cancelled)
+        if remote:
+            target,result=kandinsky_sr.process(source,work,settings,spec,report,cancelled)
+        else:
+            target,result=upscale_stream.process(source,work,exe,spec,MODELS[model]["tile"],
+                settings.get("audio_mode","keep"),report,cancelled)
         actual=media.video_info(target)
         if [actual["width"],actual["height"]] != spec["size"]:
             raise ValueError("超解像後の寸法が不一致 / Upscaled dimensions differ")
@@ -97,5 +117,5 @@ def execute(source, output, settings, report=lambda message:None, cancelled=lamb
             raise ValueError("処理中に元動画が変更されました / Source changed during processing")
         upscale_stream.check_cancel(cancelled)
         os.replace(target,output)
-    return {**spec,**result,"output":actual,
-            "source_sha256":settings["source_sha256"],"executable_sha256":digest(exe)}
+    return {**spec,**result,"output":actual,"source_sha256":settings["source_sha256"],
+            **({"executable_sha256":digest(exe)} if exe else {})}

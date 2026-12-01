@@ -95,3 +95,24 @@ NODE_CLASS_MAPPINGS = {"MVStudioNextSaveAV": SavePair, "MVStudioNextLoadAV": Loa
 from .trial import TrialVideo
 NODE_CLASS_MAPPINGS["MVStudioNextTrialVideo"] = TrialVideo
 NODE_DISPLAY_NAME_MAPPINGS = {"MVStudioNextTrialVideo": "MV Studio · Trial video inputs / お試し入力"}
+
+# Read-only capability check in the Python process that will run the SR node.
+try:
+    from aiohttp import web
+    from server import PromptServer
+except ImportError:
+    pass
+else:
+    if getattr(PromptServer, "instance", None) is not None:
+        @PromptServer.instance.routes.get("/mv-studio/kandinsky-runtime")
+        async def kandinsky_runtime(request):
+            try:
+                import triton
+                import triton.language
+                import comfy.model_management
+                device = comfy.model_management.get_torch_device()
+                ready = device.type == "cuda" and torch.version.cuda is not None and torch.cuda.get_device_capability(device)[0] >= 8
+                detail = f"Triton {triton.__version__} · {device}"
+            except (ImportError, OSError, RuntimeError, AttributeError) as exc:
+                ready, detail = False, str(exc)
+            return web.json_response({"ready":ready, "detail":detail})

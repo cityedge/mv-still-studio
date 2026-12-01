@@ -100,15 +100,34 @@ def checked_models(server, template):
         raise ValueError("この接続先で使えないモデル / Models unavailable here:\n  " + "\n  ".join(missing))
     return resolved
 
-def upload(server, path, digest):
+def upload(server, path, digest, *, streaming=False):
     boundary = uuid.uuid4().hex
     folder = "mv_still_studio"
     filename = digest + path.suffix.lower()
     parts = [
         f'--{boundary}\r\nContent-Disposition: form-data; name="subfolder"\r\n\r\n{folder}\r\n'.encode(),
         f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{filename}"\r\nContent-Type: {mimetypes.guess_type(filename)[0] or "application/octet-stream"}\r\n\r\n'.encode(),
-        path.read_bytes(), f"\r\n--{boundary}--\r\n".encode()
     ]
+    end = f"\r\n--{boundary}--\r\n".encode()
+    if streaming:
+        head = b"".join(parts)
+        def chunks():
+            yield head
+            with path.open("rb") as src:
+                yield from iter(lambda: src.read(1024*1024), b"")
+            yield end
+        req = urllib.request.Request(server+"/upload/image",data=chunks(),headers={
+            "Content-Length": str(len(head)+path.stat().st_size+len(end)),
+            "Content-Type": "multipart/form-data; boundary="+boundary})
+        try:
+            with urllib.request.urlopen(req,timeout=120) as response:
+                result = json.load(response)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 413:
+                raise ValueError("ComfyUIのアップロード上限を超過 / File exceeds ComfyUI's --max-upload-size (MB)") from exc
+            raise
+        return "/".join(filter(None, [result.get("subfolder"), result["name"]]))
+    parts.extend([path.read_bytes(),end])
     result = json.loads(request(server, "/upload/image", b"".join(parts),
                                 "multipart/form-data; boundary=" + boundary))
     return "/".join(filter(None, [result.get("subfolder"), result["name"]]))

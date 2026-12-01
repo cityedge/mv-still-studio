@@ -1,6 +1,6 @@
 # 6. スキルとの往復、修正、復旧
 
-[目次](README.md) · [前：超解像と書き出し](05-upscale-and-export.md)
+[目次](README.md) · [前：超解像と書き出し](05-upscale-and-export.md) · [次：FAQ](FAQ.md)
 
 ## Studioを現在の制作状態の基準にする
 

@@ -22,4 +22,6 @@ The enclosed VRGameDevGirl Community and Commercial License v1.0 documents the t
 
 The source tree includes Studio's own ComfyUI integration nodes and an optional downloader for Real-ESRGAN. Users obtain ComfyUI, third-party nodes, model weights, FFmpeg and the Real-ESRGAN executable separately. Each retains its own terms.
 
+Kandinsky Video SR高速版を使用する場合は、ComfyUI側に追加ノード、モデル、Tritonを別途導入します。それぞれの配布元で利用条件を確認できます。[Kandinsky Video SR](https://github.com/kandinskylab/kandinsky-video-sr) · [ComfyUI-KandinskySR](https://github.com/PedroMarinhoDev/ComfyUI-KandinskySR) · [モデル](https://huggingface.co/PedroMarinhoDev/Kandinsky-SR-ComfyUI) · [Triton for Windows](https://github.com/triton-lang/triton-windows)
+
 ボーカル分離を導入すると、専用のPython環境にDemucs、CPU版PyTorch／TorchAudioとhtdemucsの学習済み重みを取得します。顔補修ではComfyUI側でOpenCV、セットアップ時に取得する顔検出器、Qwen Image 2.1、LTX 2.5、ComfyUI-LTXVideoとVideoHelperSuiteを使用します。[Demucs](https://github.com/adefossez/demucs) · [ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo)

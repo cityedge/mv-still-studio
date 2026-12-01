@@ -1,6 +1,6 @@
 # ZIPから最初の1シーンを作る
 
-対象は **MV Still Studio 1.7.0**（Windows 64ビット向けのプロトタイプ版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。[T2Vの操作](docs/user-manual/04-video.md) · [開発・検証環境](docs/user-manual/02-environment.md)
+対象は **MV Still Studio 1.8.0**（Windows 64ビット向けのプロトタイプ版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。[T2Vの操作](docs/user-manual/04-video.md) · [開発・検証環境](docs/user-manual/02-environment.md)
 
 同梱のカット表を使って朝の窓辺をQwen Image 2.1で描き、カーテンが揺れる4秒の動画をLTX 2.5で作ります。第1パスで動きを確認し、第2パスで768×384に仕上げ、音声付きの本番MP4を保存します。RTX 5060 Ti 16GBを基準にしています。
 
@@ -101,6 +101,7 @@ ffprobe -version
 | Qwenの拡散モデルだけをGGUFで使う | [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF)と、選んだ世代の拡散モデルを追加します。初代なら `qwen-image-Q4_K_M.gguf` などを選び、下表のテキストエンコーダー、VAE、LoRAを使います。2.1には2.1用の重みを選びます。[初代QwenのGGUF](https://huggingface.co/city96/Qwen-Image-gguf/tree/main) |
 | Anima・HiDream-O1で静止画を作る | Animaの標準構成はBase、Qwen3 0.6B、VAE、Ref Adapter v2と専用ノード。HiDream-O1 Fullは専用チェックポイントを使う試用構成です。必要ファイルは「導入環境」の各モデル行に表示されます。[Anima](https://huggingface.co/circlestone-labs/Anima) · [Anima参照ノード](https://github.com/ArcAnima/ComfyUI-Anima-Ref-Adapter) |
 | 完成クリップの超解像 | `Setup.cmd` の実行後、同じフォルダーの **`Install_RealESRGAN.cmd`** を開きます。Real-ESRGANのVulkan実行ツールと重みを使う、動画生成後の処理です。 |
+| Kandinsky高速版による超解像（任意） | 既定のComfyUIにComfyUI-KandinskySR、Triton、動画用モデル4個を導入します。Real-ESRGANとは個別に導入できます。[導入手順・配置先](docs/user-manual/MODEL_INVENTORY.md) |
 | 生成のノード・ステップ時間を見る | `Setup.cmd` を済ませ、同じフォルダーの **Install_Diagnostics.cmd** を実行します。Studio用Pythonに `websocket-client` が入ります。Studioを再起動し、「ツール → 生成診断」で「導入済み」を確認してから生成してください。過去の記録はそのままです。 |
 
 顔補修のインストーラーが用意するのは単独ノードと検出器3ファイルです。動画用ComfyUIにQwenとLTXの計6モデルを配置し、OpenCVはそのComfyUIのPythonに導入します。導入環境の顔補修行を展開すると、同じサーバーで認識できたモデルと不足項目を確認できます。[顔補修用のファイル名と配置先](docs/user-manual/MODEL_INVENTORY.md#完成動画の顔補修任意)

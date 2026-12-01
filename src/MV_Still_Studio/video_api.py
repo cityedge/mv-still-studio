@@ -414,7 +414,12 @@ def work_one(s):
         with s.db() as c:
             row=c.execute("SELECT * FROM "+table+" WHERE job=?",(entry["job"],)).fetchone()
         snap=json.loads(row["snapshot"] if table=="takes" else row["snap"])
-        family,url=entry["family"],None if table=="post_jobs" else project_store.runtime_config(snap["config"], "video" if table=="clips" else snap["config"].get("profile",comfy.QWEN21))["url"]
+        family=entry["family"]
+        if table=="post_jobs":
+            url=snap.get("server")
+        else:
+            key="video" if table=="clips" else snap["config"].get("profile",comfy.QWEN21)
+            url=project_store.runtime_config(snap["config"],key)["url"]
     else:
         family,url=None,None
     try:
