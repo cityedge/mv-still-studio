@@ -14,6 +14,7 @@ const flipHorizontalLabel=()=>tr("左右反転","Flip horizontally");
 class SceneColorView {
   constructor(stage){
     this.stage=stage;
+    this.revision=0;
     this.canvas=el("canvas","scene-color-layer");this.canvas.hidden=true;
     stage.append(this.canvas);
     this.frame=()=>{this.frameId=null;this.draw();this.schedule();};
@@ -101,7 +102,7 @@ class SceneColorView {
         vignetteMask.addEventListener("load",this.changed,{once:true});
       }
     }
-    canvas.hidden=false;
+    canvas.hidden=false;this.revision++;
   }
   soften(src,iw,ih,w,h,strength){
     const sigma=.012*Math.min(w,h),p=Math.ceil(4*sigma);

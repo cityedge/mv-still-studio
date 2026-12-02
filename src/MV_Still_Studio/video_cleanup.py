@@ -26,6 +26,8 @@ def owned_paths(root, job, mode):
     if mode not in PICKS:
         raise ValueError("Unknown candidate type")
     paths = [Path(folders.get("videos", "videos"))/(job+suffix) for suffix in (".mp4", ".part")]
+    paths += [Path(folders.get("videos","videos"))/"handles"/(job+"-"+side+suffix)
+              for side in ("before","after") for suffix in (".mp4",".part")]
     paths += [Path(folders.get("jobs", "jobs"))/job/name for name in ("scene.wav", "conditioning.wav")]
     if mode == "draft":
         paths.append(Path(folders.get("latents", "latents"))/(job+".safetensors"))

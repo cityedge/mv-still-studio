@@ -4,7 +4,7 @@
 
 > この資料を見て、私の環境でMV Still Studioを使えるようにガイドしてください。最初に、希望する構成（最小構成・標準・任意で足すもの）、ComfyUIの導入方式と起動中のURL、モデルの共有先、GPUとVRAMを聞いてください。私が提示する「導入環境」の結果やフォルダーの一覧と照合し、選んだ機能に足りないファイルだけ、取得元・正確なファイル名・私のPCでの保存先を表にしてください。
 
-対象はWindows版MV Still Studio 1.9.1の標準ワークフロー（2026-12-01照合）。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。
+対象はWindows版MV Still Studio 2.0.0の標準ワークフロー。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。
 
 ## 導入する構成を選ぶ
 
@@ -63,9 +63,9 @@ StudioではT2I専用。標準はFP8本体に4-step V2.0のLoRAを適用する4�
 | Qwen Image 2.1 | `models/diffusion_models/qwen_image_2.1-Q4_K.gguf` | [leejetの2.1 GGUF](https://huggingface.co/leejet/Qwen-Image-2.1-GGUF/blob/main/qwen_image_2.1-Q4_K.gguf) |
 | 初代Qwen Image | `models/diffusion_models/qwen-image-Q4_K_M.gguf` | [city96の初代GGUF](https://huggingface.co/city96/Qwen-Image-gguf/blob/main/qwen-image-Q4_K_M.gguf) |
 
-### Anima Base v1.0 と Ref Adapter v2
+### Anima Base v1.0・参照アダプター・画風LoRA
 
-アニメ系のT2Iと人物参照画像1枚からの場面生成に対応します。StudioのAnimaプロファイルはT2Iだけを使う場合も、事前確認でRef Adapterの重みとカスタムノード `ComfyUI-Anima-Ref-Adapter` を確認します。[Animaの分割配布](https://huggingface.co/circlestone-labs/Anima/tree/main/split_files) · [ElectronGirlのアダプター重み](https://huggingface.co/ElectronGirl/anima-ref-adapter/tree/main)
+直接生成はモデル本体・テキストエンコーダー・VAEを使います。人物参照は1枚で、選んだ方式の重みと対応する `ComfyUI-Anima-Ref-Adapter` が必要です。参照なしのシーンではモデル側に画風LoRAを1本適用できます。[Animaの分割配布](https://huggingface.co/circlestone-labs/Anima/tree/main/split_files) · [ElectronGirlのRef-Adapter重み](https://huggingface.co/ElectronGirl/anima-ref-adapter/tree/main)
 
 | 役割 | ComfyUIルートからの配置先 |
 | --- | --- |
@@ -73,6 +73,8 @@ StudioではT2I専用。標準はFP8本体に4-step V2.0のLoRAを適用する4�
 | Qwen3 0.6Bテキストエンコーダー | `models/text_encoders/qwen_3_06b_base.safetensors` |
 | VAE（初代Qwenと共用可） | `models/vae/qwen_image_vae.safetensors` |
 | 人物参照アダプター v2・rank 64 | `models/loras/anima_ref_adapter_v2_r64.safetensors` |
+| 人物参照 [SnapRef v2aの重み](https://huggingface.co/0ppxnhximxr/snapref-v2a) | `models/loras/snapref_v2a.safetensors` |
+| 直接生成用の画風LoRA（任意） | `models/loras/` 配下。Studioで使用するファイルを選び、配布元指定のトリガーと強度を登録 |
 
 ### HiDream-O1 Image Full　FP8
 
@@ -143,7 +145,7 @@ LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を�
 | LTX動画共通・音声入力とMP4出力 | `custom_nodes/ComfyUI-VideoHelperSuite/` | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) · `VHS_LoadAudio`、`VHS_VideoCombine` |
 | LTX動画共通・1パス保存／再開と試運転 | `custom_nodes/mv_studio_next/` | Studio同梱。配布ルートの `Setup.cmd` または `Install_LTX_Nodes.cmd` で導入。目印は `MVStudioNextSaveAV`、`MVStudioNextLoadAV`、`MVStudioNextTrialVideo` |
 | QwenのGGUF構成、LTX 2.3 | `custom_nodes/ComfyUI-GGUF/` | [city96のComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) · `UnetLoaderGGUF`、2.3では `DualCLIPLoaderGGUF` も使用 |
-| AnimaのStudioプロファイル | `custom_nodes/ComfyUI-Anima-Ref-Adapter/` | [ArcAnimaのRef Adapter](https://github.com/ArcAnima/ComfyUI-Anima-Ref-Adapter) · `AnimaRefAdapter` |
+| Animaの人物参照（Ref-Adapter / SnapRef） | `custom_nodes/ComfyUI-Anima-Ref-Adapter/` | [ArcAnimaのRef Adapter](https://github.com/ArcAnima/ComfyUI-Anima-Ref-Adapter) · `AnimaRefAdapter` |
 | LTX 2.5のMSR | `custom_nodes/ComfyUI-LTX2.5-MSR/` | [LiconStudioのMSRノード](https://github.com/liconstudio/ComfyUI-LTX2.5-MSR) · `ComfyUILTX25MSRICLoRALoader`、`ComfyUILTX25MSRMultiReferenceGuide` |
 | 完成動画の顔補修 | `custom_nodes/mv_studio_face_fix/`、`custom_nodes/ComfyUI-LTXVideo/`、VideoHelperSuite | 同梱の `MVStudioFacePrepare`・`MVStudioFaceComposite`、[ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo) の `LTXVLoopingSampler`、VHSの動画入出力 |
 

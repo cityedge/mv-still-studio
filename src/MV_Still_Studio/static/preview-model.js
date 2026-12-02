@@ -45,7 +45,7 @@ function previewSource(scene) {
     const chosen=scene[mode==="upscale"?"upscaled":mode];
     const video=items.find(x=>x.job===chosen)||items[0];
     if(video)return {kind:"video",url:(mode==="upscale"?"/upscaled/":"/videos/")+video.job+".mp4",
-      job:video.job,mode,...(video.external?{external:video.external}:{}),stale:!!video.stale,fallback:image};
+      job:video.job,mode,...(video.handles?{handles:video.handles}:{}),...(video.external?{external:video.external}:{}),...(video.timing_fit?{timing_fit:video.timing_fit}:{}),stale:!!video.stale,fallback:image};
   }
   return {kind:image?"image":"empty",url:image,job:still?.job||""};
 }
@@ -67,11 +67,31 @@ function previewPlan(cuts,fps=24) {
       thumbnail="/thumb/"+folder+"/"+source.job+".jpg";
     }
     scenes.push({id:s.id,num:s.num||Number(s.f.order)||scenes.length+1,start,end,label:s.f.lyric||s.f.section||s.f.shot_ja||s.id,
-      thumbnail,source,color:s.color||{}});
+      thumbnail,source,color:s.color||{},boundary:s.boundary||null});
   }
   scenes.sort((a,b)=>a.start-b.start);
   for(let i=1;i<scenes.length;i++) if(scenes[i].start<scenes[i-1].end) invalid.push(scenes[i].id);
   return {scenes,invalid};
 }
 function previewSceneAt(scenes,time) {return scenes.find(s=>s.start<=time&&time<s.end)||null;}
+function previewClipTime(source,local,duration){
+  const fit=source.timing_fit,handles=source.handles||{};
+  if(fit)local+=(fit.target[0]-fit.origin[0])/fit.fps;
+  duration=source.external?.duration??(fit?(fit.origin[1]-fit.origin[0])/fit.fps:duration);
+  if(Math.abs(local)<1e-9)local=0;
+  if(Math.abs(local-duration)<1e-9)local=duration;
+  let url=source.url;
+  if(local<0&&handles.before){
+    url="/clip-handles/"+source.job+"/before.mp4";
+    duration=handles.before/handles.fps;local+=duration;
+  }else if(local>=duration&&handles.after){
+    url="/clip-handles/"+source.job+"/after.mp4";
+    local-=duration;duration=handles.after/handles.fps;
+  }
+  if(local>=0&&source.external?.fit==="loop"&&duration>0)local%=duration;
+  return {url,time:Math.max(0,Math.min(local,duration-.0001)),hold:local<0?"head":local>=duration?"tail":""};
+}
+function previewSample(scene,songTime){
+  return previewClipTime(scene.source,songTime-scene.start,scene.end-scene.start);
+}
 if(typeof module!=="undefined") module.exports={orderedStills,orderedVideos,visibleCandidates,previewSource,previewPlan,previewSceneAt};

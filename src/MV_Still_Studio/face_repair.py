@@ -123,10 +123,13 @@ def recipe(s, c, pid, body):
         raise ValueError("元動画がありません / Source video missing")
     cfg, audio, _ = motion.project(c,pid)
     cfg = video_models.effective(cfg,"2.5")
+    fields=json.loads(cut["fields"])
+    fit=motion.boundary_timing.fit(row,fields,cfg,audio)
     if parent.get("external"):
-        a,b = motion.interval(json.loads(cut["fields"]),cfg)
+        a,b = fit["origin"] if fit else motion.interval(fields,cfg)
     else:
         a,b,audio,cfg["fps"] = parent["a"],parent["b"],parent["audio"],parent["config"]["fps"]
+    if fit:a,b=fit["target"]
     if project_store.MANAGER:
         cfg.pop("url",None)
     repair = {"method": METHOD, "source": row["job"], "source_sha256": project_store.digest(source), **settings(body)}
@@ -141,6 +144,9 @@ def recipe(s, c, pid, body):
     repair.pop("prompt", None)
     if parent.get("external"):
         repair.update(import_path=parent["external"]["path"],fit=parent["external"]["fit"])
+    if fit:
+        repair["source_window"]=fit
+        if parent.get("handles"):repair["source_handles"]=parent["handles"]
     return {"face_repair":repair,"a":a,"b":b,"audio":audio,"config":cfg}
 
 
@@ -157,17 +163,24 @@ def prepared(root, snap):
         clip, audio = source, None
         fps = snap["config"]["fps"]
         count = snap["b"]-snap["a"]
-        if "import_path" in repair:
-            inputs,vf = media.fit_video(source,media.video_info(source),count,fps,repair["fit"],work,"input")
+        window=repair.get("source_window")
+        if "import_path" in repair or window:
+            inputs,vf = media.fit_video(source,media.video_info(source),count,fps,repair.get("fit","hold"),work,
+                                        "input",window,handles=repair.get("source_handles"))
             clip = work/"timeline.mp4"
             media.run("ffmpeg",["-y",*inputs,"-map","0:v:0","-an","-vf",vf+",pad=ceil(iw/2)*2:ceil(ih/2)*2",
                                 "-frames:v",count,"-c:v","libx264","-qp","0","-preset","ultrafast",clip])
         streams = json.loads(media.run("ffprobe",["-v","error","-show_entries","stream=codec_type","-of","json",source]))
         has_audio = any(x["codec_type"]=="audio" for x in streams["streams"])
-        if clip != source and has_audio:
+        if window and "import_path" not in repair and snap.get("audio") and (root/"audio"/snap["audio"]).is_file():
+            media.ltx_audio(root/"audio"/snap["audio"],work,snap["a"],snap["b"],fps,0,0,playback_only=True)
+            audio=work/"scene.wav"
+        elif clip != source and has_audio:
             audio = work/"scene.wav"
-            loop = ["-stream_loop","-1"] if repair["fit"]=="loop" else []
-            media.run("ffmpeg",["-y",*loop,"-i",source,"-vn","-af","apad","-t",str(count/fps),"-c:a","pcm_s16le",audio])
+            loop = ["-stream_loop","-1"] if repair.get("fit")=="loop" else []
+            offset=(window["target"][0]-window["origin"][0])/fps if window else 0
+            af=f"atrim=start={max(0,offset)},asetpts=PTS-STARTPTS,adelay={round(1000*max(0,-offset))}:all=1,apad"
+            media.run("ffmpeg",["-y",*loop,"-i",source,"-vn","-af",af,"-t",str(count/fps),"-c:a","pcm_s16le",audio])
         elif not has_audio and snap["audio"] and (root/"audio"/snap["audio"]).is_file():
             media.ltx_audio(root/"audio"/snap["audio"],work,snap["a"],snap["b"],fps,0,0,playback_only=True)
             audio = work/"scene.wav"

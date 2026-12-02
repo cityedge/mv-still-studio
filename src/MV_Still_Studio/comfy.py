@@ -77,13 +77,16 @@ def model_choices(server, kind, field):
     return [name for name in choices if isinstance(name, str)]
 
 
-def checked_models(server, template):
+def checked_models(server, template, keys=None):
     resolved = copy.deepcopy(template)
     missing = []
-    for field, node_id in model_keys(template).items():
+    for field, node_id in (model_keys(template) if keys is None else keys).items():
         node = resolved[node_id]
         kind = node["class_type"]
         choices = model_choices(server, kind, field)
+        if kind == "AnimaRefAdapter":
+            installed = set(model_choices(server, "LoraLoaderModelOnly", field))
+            choices = [name for name in choices if name in installed]
         name = node["inputs"][field]
         if name in choices:
             continue
@@ -191,7 +194,25 @@ def default_config(profile):
 def template_for(config):
     from workflow_settings import image_template
     template = image_template(config)
+    if config.get("profile") == ANIMA:
+        return checked_models(config["url"], template, MODEL_KEYS)
     return checked_models(config["url"], template)
+
+
+def active_anima_graph(config, text, seed, inputs, tag, options):
+    from workflow_settings import image_template
+    graph = anima.render_graph(image_template(config), text, seed, inputs, tag, options=options)
+    keys = dict(MODEL_KEYS)
+    if inputs:
+        keys["lora_name"] = "4"
+        if options.get("adapter") == "snapref":
+            info = api(config["url"], "/object_info/AnimaRefAdapter").get("AnimaRefAdapter", {}).get("input", {})
+            supported = {**info.get("required", {}), **info.get("optional", {})}
+            if not set(graph["4"]["inputs"]).issubset(supported):
+                raise ValueError("SnapRef対応のComfyUI-Anima-Ref-Adapterが必要です / Update the Anima reference adapter for SnapRef")
+    elif options.get("lora"):
+        keys["lora_name"] = "15"
+    return checked_models(config["url"], graph, keys)
 
 
 def validate_still_size(size):

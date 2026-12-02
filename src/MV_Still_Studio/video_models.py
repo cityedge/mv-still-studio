@@ -42,7 +42,10 @@ def normalize(cfg):
             raise ValueError("LTX model settings belong to another version")
         settings["options"] = ltx.model_options(settings["options"])
     default = version(cfg.get("default_model", active))
-    cfg.update(default_model=default, models=models, options=copy.deepcopy(models[default]["options"]))
+    finish = cfg.get("default_finish", "final")
+    if finish not in ("final", "direct"):
+        raise ValueError("完成方式を選択してください / Select a valid final generation method")
+    cfg.update(default_model=default, default_finish=finish, models=models, options=copy.deepcopy(models[default]["options"]))
     cfg.pop("workflow_settings", None)
     if models[default].get("workflow_settings"):
         cfg["workflow_settings"] = copy.deepcopy(models[default]["workflow_settings"])
@@ -59,7 +62,7 @@ def effective(cfg, selected=None):
     cfg = normalize(cfg)
     selected = version(selected or cfg["default_model"])
     bundle = cfg["models"][selected]
-    return {**{k:v for k,v in cfg.items() if k not in ("default_model", "models", "options", "workflow_settings")},
+    return {**{k:v for k,v in cfg.items() if k not in ("default_model", "default_finish", "models", "options", "workflow_settings")},
             **copy.deepcopy(bundle)}
 
 

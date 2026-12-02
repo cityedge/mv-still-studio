@@ -13,6 +13,7 @@ import tempfile
 import project_store
 import diagnostics
 import video_cleanup
+import boundary_timing
 import shutil
 
 
@@ -112,7 +113,8 @@ def source_candidate(c,pid,cut,root,source=None):
                    "ORDER BY CASE WHEN job=? THEN 0 ELSE 1 END,n DESC",(pid,cut['id'],cut['final_pick'])).fetchall()
     for row in rows:
         if source and row['job']!=source:continue
-        if motion.stale(json.loads(row['snap']),json.loads(cut['fields']),cfg,audio):continue
+        fields=json.loads(cut["fields"])
+        if motion.stale(json.loads(row['snap']),fields,cfg,audio) and not boundary_timing.fit(row,fields,cfg,audio):continue
         if not external_media.candidate_path(root,"videos",row["job"]+".mp4",row["snap"]).is_file():continue
         return row
     return None
@@ -136,6 +138,16 @@ def import_timing(fields,cfg,asset):
 
 def timing_changed(parent,settings,fields,cfg,audio):
     import motion
+    window=settings.get("source_window")
+    if window:
+        try:
+            current=boundary_timing.window(fields,cfg["fps"])
+        except (KeyError,TypeError,ValueError):
+            return True
+        if cfg["fps"]!=window["fps"] or current!=window["target"]:return True
+        if parent.get("external"):
+            return settings["timeline"]["fit"]!=parent["external"]["fit"]
+        fields=boundary_timing.origin_fields(fields,window)
     if parent.get("external"):
         try: return settings.get("timeline")!=import_timing(fields,cfg,parent["external"])
         except (ValueError,KeyError,TypeError): return True
@@ -149,7 +161,9 @@ def valid_result(c,pid,row,root=None):
     parent=source_snapshot(c,pid,row)
     if not cut or not parent or row['status']!='done':return False
     cfg,audio,_=motion.project(c,pid)
-    if timing_changed(parent,json.loads(row['snap']),json.loads(cut['fields']),cfg,audio):return False
+    fields=json.loads(cut["fields"])
+    original=boundary_timing.origin_fields(fields,boundary_timing.fit(row,fields,cfg,audio))
+    if timing_changed(parent,json.loads(row['snap']),original,cfg,audio):return False
     return root is None or (root/'upscaled'/(row['job']+'.mp4')).is_file()
 
 
@@ -179,27 +193,37 @@ def enqueue(s,c,pid,entries):
         if (cut["id"],source) in seen:
             continue
         seen.add((cut["id"],source))
-        if motion.stale(json.loads(row["snap"]),json.loads(cut["fields"]),cfg,audio):
+        fields=json.loads(cut["fields"])
+        fit=boundary_timing.fit(row,fields,cfg,audio)
+        fields=boundary_timing.origin_fields(fields,fit)
+        if motion.stale(json.loads(row["snap"]),fields,cfg,audio):
             raise ValueError(cut["id"]+"：タイミング・音源が変更済み / Source timing or audio is stale")
         parent=json.loads(row["snap"])
         path=external_media.candidate_path(s.DATA,"videos",source+".mp4",parent)
         asset=parent.get("external")
-        if asset:
-            timing=import_timing(json.loads(cut["fields"]),cfg,asset)
+        if asset or fit:
+            timing=(dict(frames=fit["target"][1]-fit["target"][0],fps=cfg["fps"],fit=asset["fit"] if asset else "hold")
+                    if fit else import_timing(fields,cfg,asset))
             info=media.video_info(path)
             w,h=media.display_size(info)
             fitted={**info,"width":w,"height":h,"side_data_list":[],"sample_aspect_ratio":"1:1",
                     "frames":timing["frames"],"cfr":True,"fps":str(cfg["fps"])}
             spec=upscale.parameters(path,config["output_size"],cfg["fps"],config["model"],input_info=fitted,native_scale=scale)
-            spec.update(timeline=timing,source_path=asset["path"])
+            spec["timeline"]=timing
+            if asset:spec["source_path"]=asset["path"]
+            if fit:
+                spec["source_window"]=fit
+                if parent.get("handles"):spec["source_handles"]=parent["handles"]
+                if not asset:spec["song"]=parent["audio"]
         else:
             spec=upscale.parameters(path,config["output_size"],cfg["fps"],config["model"],native_scale=scale)
             if spec["input"]["frames"]!=parent["b"]-parent["a"]:
                 raise ValueError("元動画の尺が一致しません / Source frame count differs")
         snap={**spec,**engine,"source_sha256":upscale.digest(path),"audio_mode":"none" if asset else "keep"}
-        existing=c.execute("SELECT job,status FROM post_jobs WHERE pid=? AND source=? AND snap=? AND status IN ('queued','running','done')",
+        existing=c.execute("SELECT job,status,timing_fit FROM post_jobs WHERE pid=? AND source=? AND snap=? AND status IN ('queued','running','done')",
                            (pid,source,json.dumps(snap)))
-        if any(r['status']!='done' or (s.DATA/'upscaled'/(r['job']+'.mp4')).is_file() for r in existing):
+        if any(not r["timing_fit"]
+               and (r['status']!='done' or (s.DATA/'upscaled'/(r['job']+'.mp4')).is_file()) for r in existing):
             continue
         c.execute("INSERT INTO post_jobs(pid,cut,job,source,status,snap,created) VALUES(?,?,?,?,'queued',?,?)",
                   (pid,cut["id"],uuid.uuid4().hex,source,json.dumps(snap),time.time_ns()))
@@ -223,9 +247,10 @@ def render(s,row):
     needs_fit=False
     if "source_path" in snap:
         source=external_media.material_path(s.DATA,snap["source_path"],"video")
+    if "timeline" in snap:
         info=media.video_info(source)
         timing=snap["timeline"]
-        needs_fit=(not info["cfr"] or Fraction(info["fps"])!=timing["fps"] or info["frames"]!=timing["frames"]
+        needs_fit=("source_window" in snap or not info["cfr"] or Fraction(info["fps"])!=timing["fps"] or info["frames"]!=timing["frames"]
                    or any(float(s.get("rotation",0)) for s in info.get("side_data_list",[]))
                    or info.get("sample_aspect_ratio") not in (None,"0:1","1:1","N/A"))
     if needs_fit:
@@ -234,9 +259,16 @@ def render(s,row):
             raise ValueError("取り込み元が変更されました / Imported source changed")
         with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
             work=Path(tmp)
-            inputs,vf=media.fit_video(source,info,timing["frames"],timing["fps"],timing["fit"],work,"source")
+            inputs,vf=media.fit_video(source,info,timing["frames"],timing["fps"],timing["fit"],work,"source",
+                                      snap.get("source_window"),handles=snap.get("source_handles"))
+            audio_args=["-an"]
+            if snap.get("song"):
+                a,b=snap["source_window"]["target"]
+                media.ltx_audio(s.DATA/"audio"/snap["song"],work,a,b,timing["fps"],0,0,playback_only=True)
+                inputs.extend(["-i",work/"scene.wav"])
+                audio_args=["-map","1:a:0","-c:a","aac"]
             fitted=work/"timeline.mp4"
-            media.run("ffmpeg",["-y",*inputs,"-map","0:v:0","-an","-vf",vf,"-frames:v",timing["frames"],
+            media.run("ffmpeg",["-y",*inputs,"-map","0:v:0",*audio_args,"-vf",vf,"-frames:v",timing["frames"],
                                 "-c:v","libx264","-qp","0","-preset","ultrafast",fitted])
             if upscale.digest(source)!=snap["source_sha256"]:
                 raise ValueError("処理中に元動画が変更されました / Source changed during processing")
@@ -287,14 +319,17 @@ def decorate(c,pid,cuts,root):
             continue
         parent=source_snapshot(c,pid,row)
         snap=json.loads(row["snap"])
+        fit=boundary_timing.fit(row,cut["f"],cfg,audio)
+        original=boundary_timing.origin_fields(cut["f"],fit)
         missing_file=row["status"]=="done" and not (root/"upscaled"/(row["job"]+".mp4")).is_file()
         cut["upscales"].append({"job":row["job"],"source":row["source"],"status":row["status"],"created_us":(row["created"] or 0)//1000,
             "started_at":row["started_at"] if "started_at" in row.keys() else None,
             "imported_source":bool(parent and parent.get("external")),
+            **({"timing_fit":fit} if fit else {}),
             "source_available":bool(parent and any(x['job']==row['source'] and x['status']=='done' for x in cut['clips'])
                                     and external_media.candidate_path(root,"videos",row['source']+".mp4",parent).is_file()),
             "detail":row["detail"],"elapsed_ms":row["elapsed_ms"],"size":snap["size"],"model":snap.get("model",upscale.MODEL),
-            "missing_file":missing_file,"stale":missing_file or not parent or timing_changed(parent,snap,cut['f'],cfg,audio)})
+            "missing_file":missing_file,"stale":missing_file or not parent or timing_changed(parent,snap,original,cfg,audio)})
     for cut in cuts:
         record=c.execute('SELECT * FROM cuts WHERE pid=? AND id=?',(pid,cut['id'])).fetchone()
         source=source_candidate(c,pid,record,root)

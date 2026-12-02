@@ -30,7 +30,7 @@ def fail(message):
 
 def catalog(target):
     if target == comfy.ANIMA:
-        return [{"id": "standard", "label": "Anima Base · Safetensors + Ref Adapter v2"}]
+        return [{"id": "standard", "label": "Anima Base · Safetensors"}]
     if target == comfy.HIDREAM:
         return [{"id": "standard", "label": "HiDream-O1 Full · Checkpoint (FP8 / BF16)"}]
     if target in comfy.TEMPLATES:
@@ -195,6 +195,15 @@ def make_form(target, config, variant, trial, lora_count, info):
             graph["5"]["inputs"]["text"] = anima.TRIAL_PROMPT
             graph["11"]["inputs"]["text"] = anima.TRIAL_PROMPT
         fields = fields_for_image(target, graph)
+        if target == comfy.ANIMA:
+            reference = trial == "i2i"
+            options = {"adapter":config.get("anima_defaults", {}).get("adapter", "ref_adapter")} if reference else {}
+            graph = anima.render_graph(graph, anima.TRIAL_PROMPT, 1, [""] if reference else [], "trial", options=options)
+            graph["14"]["inputs"]["filename_prefix"] = "MV_Studio_trials/image"
+            fields = {k:slot for k,slot in fields.items() if slot[0] in graph}
+            if options.get("adapter") == "snapref":
+                # These fields belong to the legacy adapter, not the SnapRef backend.
+                fields = {k:slot for k,slot in fields.items() if slot[0] != "4" or slot[1] == "ref_megapixels"}
         test = {(n, f) for n, obj in graph.items() for f, v in obj["inputs"].items()
                 if f in ("prompt", "negative_prompt", "text", "image", "seed", "filename_prefix") and not isinstance(v, list)}
         return graph, fields, test
@@ -371,6 +380,17 @@ def ui_workflow(graph, info, fields, test, language="ja"):
 
 def issue(target, config, variant, trial, lora_count, info, language="ja"):
     graph, fields, test = make_form(target, config, variant, trial, lora_count, info)
+    if target == comfy.ANIMA and "snapref_mode" in graph.get("4", {}).get("inputs", {}):
+        inputs = graph["4"]["inputs"]
+        if not set(inputs).issubset(input_specs(info.get("AnimaRefAdapter", {}))):
+            fail("SnapRef対応ノードが必要です / Update ComfyUI-Anima-Ref-Adapter for SnapRef")
+        installed = set(ltx.choices_from_info(info, "LoraLoaderModelOnly", "lora_name"))
+        choices = [name for name in ltx.choices_from_info(info, "AnimaRefAdapter", "lora_name") if name in installed]
+        if anima.SNAPREF not in choices:
+            matches = [name for name in choices if name.replace(chr(92), "/").rsplit("/", 1)[-1] == anima.SNAPREF]
+            if len(matches) != 1:
+                fail("SnapRefのファイルを確認してください / Missing or ambiguous weights: " + anima.SNAPREF)
+            inputs["lora_name"] = matches[0]
     # Older configs may hold a basename while the installed loader includes a subfolder.
     for node, field in fields.values():
         if field not in ("ckpt_name", "unet_name", "model_name", "clip_name", "clip_name1", "clip_name2", "vae_name", "lora_name"):
@@ -389,15 +409,12 @@ def issue(target, config, variant, trial, lora_count, info, language="ja"):
     workflow, layout = ui_workflow(graph, info, fields, test, language)
     if target == comfy.ANIMA:
         workflow["nodes"][-1]["widgets_values"][0] += (
-            "\n\nAnima Base v1.0 + Qwen3 0.6B + Ref Adapter v2。初期値1280×720・30ステップ。"
-            "参照I2Iは10に人物画像1枚を指定し、11に完成場面の英語プロンプトを書きます。背景の元画像は不要です。"
-            "T2Iは5のプロンプトを使用します。同じモデルを共有し、900の入力や二段階編集はありません。"
-            "ComfyUI-Anima-Ref-Adapterの導入が必要です。追加ノードの配線やアダプター方式は変更できません。"
+            "\n\nAnimaの基本パラメータの試運転です。T2Iは5にプロンプトを入力します。"
+            "参照I2Iは作品設定の参照方式を使います。10に人物画像1枚、11に完成場面のプロンプトを指定します。"
+            "画風LoRAの選択と強度はStudioで設定します。"
             if language != "en" else
-            "\n\nAnima Base v1.0 + Qwen3 0.6B + Ref Adapter v2. Defaults: 1280x720, 30 steps. "
-            "For reference I2I, select one character image in 10 and describe the finished scene in English in 11. No base image is needed. "
-            "T2I uses prompt 5. Both paths share one model. There is no input 900 or two-pass edit. "
-            "Install ComfyUI-Anima-Ref-Adapter. Keep the connections and adapter backend unchanged.")
+            "\n\nTrial for Anima base settings. T2I uses prompt 5. Reference I2I uses the project adapter: "
+            "select one character image in 10 and describe the finished scene in 11. Select style LoRAs and strength in Studio.")
     if target == comfy.HIDREAM:
         note = workflow["nodes"][-1]
         note["widgets_values"][0] += ("\n\nHiDream-O1 Full: 標準ノードのみ。初期値2560×1440・40ステップ。幅・高さは32の倍数。"
@@ -535,9 +552,12 @@ def imported_config(current, contract, values):
     stamp = {"version": VERSION, "variant": contract["variant"], "values": values,
              "source": contract["workflow"]["extra"]["mv_studio_settings"]["id"]}
     if target not in VIDEOS:
+        if target == comfy.ANIMA:
+            stamp["values"] = {**current.get("workflow_settings", {}).get("values", {}), **values}
         config["workflow_settings"] = stamp
         for field, node in comfy.model_keys(comfy.TEMPLATES[target]).items():
-            config[field] = values[f"{node}.{field}"]
+            if f"{node}.{field}" in values:
+                config[field] = values[f"{node}.{field}"]
         if target in (comfy.HIDREAM, comfy.ANIMA):
             image_template(config)
     else:

@@ -121,6 +121,8 @@ def init():
           CREATE TABLE IF NOT EXISTS setting_forms(id TEXT PRIMARY KEY,contract TEXT NOT NULL);
         """)
         c.execute("BEGIN IMMEDIATE")
+        if "anima_settings" not in {r["name"] for r in c.execute("PRAGMA table_info(cuts)")}:
+            c.execute("ALTER TABLE cuts ADD COLUMN anima_settings TEXT DEFAULT '{}'")
         if "prompt_defaults" not in {r["name"] for r in c.execute("PRAGMA table_info(cuts)")}:
             c.execute("ALTER TABLE cuts ADD COLUMN prompt_defaults TEXT")
             for row in c.execute("SELECT pid,id,fields FROM cuts").fetchall():
@@ -346,6 +348,11 @@ def guess_bindings(field, refs):
     return found if len(found)==1 else []
 
 
+def anima_registry_path():
+    root = project_store.MANAGER.root if project_store.MANAGER else DATA
+    return root / "anima_loras.json"
+
+
 def state(c,pid):
     projects=[dict(r) for r in c.execute("SELECT * FROM projects ORDER BY rowid")]
     if not pid and projects:pid=projects[-1]["id"]
@@ -355,7 +362,7 @@ def state(c,pid):
         f=json.loads(r["fields"])
         bindings=json.loads(r["bindings"])
         cuts.append({"id":r["id"],"order":r["ord"],"f":f,"chosen":r["chosen"],"assigned":bindings is not None,
-                     "prompt_defaults":json.loads(r["prompt_defaults"]),
+                     "prompt_defaults":json.loads(r["prompt_defaults"]), "anima":comfy.anima.scene_selection(r),
                      "refs":bindings if bindings is not None else guess_bindings(f,refs),"takes":[]})
     by_id={s["id"]:s for s in cuts}
     # A project locked by another Studio may be opened read-only before its schema is upgraded.
@@ -366,6 +373,7 @@ def state(c,pid):
                  THEN COALESCE(json_extract(snapshot,'$.config.profile'), ?)
                  ELSE NULLIF(json_extract(snapshot,'$.f.image_profile'),'generic-image') END AS profile,
             json_extract(snapshot,'$.config.workflow_settings.variant') AS variant,
+            json_extract(snapshot,'$.anima.adapter') AS anima_adapter, json_extract(snapshot,'$.anima.lora.name') AS anima_lora,
             CASE WHEN json_type(snapshot,'$.names')='array' THEN json_array_length(snapshot,'$.names')
                  WHEN json_type(snapshot,'$.blobs')='array' THEN json_array_length(snapshot,'$.blobs')
                  WHEN json_extract(snapshot,'$.f.image_method')='direct' THEN 0 END AS ref_count,
@@ -378,7 +386,7 @@ def state(c,pid):
                           comfy.TEMPLATES[p]["6"]["inputs"][axis]) for axis in ("width", "height")]
                       for p, cfg in configs.items()}
     result={"video":video,"projects":projects,"pid":pid,"cuts":cuts,"refs":list(refs),"config":configs[comfy.QWEN21],"configs":configs,
-            "workflow_sizes":workflow_sizes}
+            "workflow_sizes":workflow_sizes,"anima_loras":comfy.anima.registry(anima_registry_path())}
     if project_store.MANAGER:
         manager=project_store.MANAGER;ctx=project_store.current()
         import project_home
@@ -400,6 +408,7 @@ def enqueue(c,body,verified_configs):
     count=int(body.get("count",1))
     if not ids or count not in (1,2,3,4,6,8):raise ValueError("シーンと候補数を指定 / Choose scenes and count")
     refs={r["name"]:r["blob"] for r in c.execute("SELECT * FROM refs WHERE pid=?",(pid,))}
+    entries = comfy.anima.registry(anima_registry_path()) if comfy.ANIMA in verified_configs else {}
     fixed=body.get("fixed")
     if fixed is not None:
         if count!=1 or len(fixed)!=2 or any(type(x)!=int or x<0 or x>MAX_SEED for x in fixed):
@@ -435,6 +444,10 @@ def enqueue(c,body,verified_configs):
         check_slots(f["image_prompt"],len(slots) if method=="with_reference" else 0)
         if method in TWO: check_slots(f["image_edit_prompt"],nslots)
         snap={"f":f,"names":slots,"blobs":[refs[n] for n in slots],"config":config}
+        if profile == comfy.ANIMA:
+            snap["anima"] = comfy.anima.effective(config, comfy.anima.scene_selection(row), method, entries)
+            if "_anima" in verified_configs and verified_configs["_anima"].get(cid) != snap["anima"]:
+                raise ValueError("Animaの設定が変わりました。もう一度生成してください / Anima settings changed; retry generation")
         for _ in range(count):
             seeds=fixed if fixed is not None else [secrets.randbelow(MAX_SEED+1),secrets.randbelow(MAX_SEED+1)]
             c.execute("INSERT INTO takes(pid,cut,job,status,snapshot,seed,editseed,created) VALUES(?,?,?,'queued',?,?,?,?)",
@@ -450,18 +463,37 @@ def preflight(body):
     if update is not None and (not isinstance(update, dict) or ids != [update.get("cut")]):
         raise ValueError("編集と生成の対象が一致しません / Edit and render targets differ")
     configs = {}
+    routes = {}
+    active = {}
+    entries = None
     with db() as c:
         pid = project(c, body["pid"])
         still_size = motion.project(c, pid)[0].get("still_size")
         for cid in dict.fromkeys(ids):
-            f = json.loads(record(c,pid,cid)["fields"])
+            row = record(c,pid,cid)
+            f = json.loads(row["fields"])
             if update:
                 f.update(update["fields"])
             profile = renderer_for(f)
             if profile not in configs:
                 configs[profile] = render_config(c,profile,still_size)
-    for config in configs.values():
-        comfy.template_for(config)
+            if profile == comfy.ANIMA:
+                overrides = comfy.anima.scene_selection(row)
+                if update and "anima" in update:
+                    overrides = comfy.anima.selection(update["anima"])
+                if entries is None:
+                    entries = comfy.anima.registry(anima_registry_path())
+                options = comfy.anima.effective(configs[profile], overrides, f["image_method"], entries)
+                active[cid] = options
+                routes[dump(options)] = options
+    for profile,config in configs.items():
+        if profile == comfy.ANIMA:
+            for options in routes.values():
+                comfy.active_anima_graph(config, "", 1, ["reference.png"] if "adapter" in options else [], "check", options)
+        else:
+            comfy.template_for(config)
+    if active:
+        configs["_anima"] = active
     return configs
 
 
@@ -471,6 +503,11 @@ def save_scene(c,body):
     # An open editor should not overwrite a later import from another tab.
     if body.get("original") != f:
         raise ValueError("内容が更新されています。再度編集を開いてください / Scene changed. Reopen editor.")
+    if "anima" in body:
+        if body.get("original_anima") != comfy.anima.scene_selection(row):
+            raise ValueError("Anima設定が更新されています / Reopen the scene's Anima settings")
+        c.execute("UPDATE cuts SET anima_settings=? WHERE pid=? AND id=?",
+                  (dump(comfy.anima.selection(body["anima"])), body["pid"], body["cut"]))
     updated={**f,**{k:str(v) for k,v in body["fields"].items() if k in IMAGE_FIELDS}}
     merge(c,body["pid"],[updated],from_import=False)
     refs=body["refs"]
@@ -484,7 +521,8 @@ def render(row, server=None):
     config=({**snap["config"], "url":server} if server else
             project_store.runtime_config(snap["config"],snap["config"].get("profile",comfy.QWEN21)))
     server=config["url"]
-    template=comfy.template_for(config)
+    is_anima = config.get("profile") == comfy.ANIMA
+    template=None if is_anima else comfy.template_for(config)
     def submit(nodes,phase):
         diagnostics.record("event","image_phase",phase=phase)
         def mark(ticket):
@@ -516,7 +554,11 @@ def render(row, server=None):
     else:
         if input_paths:
             progress("upload")
-        nodes=comfy.graph(template,f["image_prompt"],row["seed"],[upload(p) for p in input_paths],True,row["job"])
+        names = [upload(p) for p in input_paths]
+        if is_anima:
+            nodes = comfy.active_anima_graph(config, f["image_prompt"], row["seed"], names, row["job"], snap.get("anima", {}))
+        else:
+            nodes=comfy.graph(template,f["image_prompt"],row["seed"],names,True,row["job"])
     data=submit(nodes,"edit" if method in TWO else "draw")
     filename=row["job"]+".png"
     recipe = {
@@ -524,8 +566,15 @@ def render(row, server=None):
         "image_profile": config.get("profile", comfy.QWEN21), "image_method": method,
         "image_prompt": f["image_prompt"], "seed": row["seed"],
         "references": list(zip(snap["names"], snap["blobs"])),
-        "models": {k: template[node]["inputs"][k] for k,node in comfy.model_keys(template).items()},
+        "models": ({k: nodes[node]["inputs"][k] for k,node in comfy.MODEL_KEYS.items()} if is_anima else
+                   {k: template[node]["inputs"][k] for k,node in comfy.model_keys(template).items()}),
     }
+    if is_anima:
+        recipe["anima"] = snap.get("anima", {"adapter":"ref_adapter"} if names else {"lora":None})
+        recipe["effective_prompt"] = nodes["11" if names else "5"]["inputs"]["text"]
+        for node in nodes.values():
+            if "lora_name" in node["inputs"]:
+                recipe["models"]["lora_name"] = node["inputs"]["lora_name"]
     if method in TWO:
         recipe.update(image_edit_prompt=f["image_edit_prompt"], edit_seed=row["editseed"])
     if config.get("still_size"):
@@ -730,7 +779,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_bytes((APP/"static/face-repair.js").read_bytes(),"application/javascript; charset=utf-8")
             if path=="/scene-vignette.png":
                 return self.send_bytes((APP/"static/scene-vignette.png").read_bytes(),"image/png")
-            if path in ("/motion.js", "/workflows.js", "/postprocess.js", "/preview-model.js", "/preview.js", "/workflow-guide.js", "/workspace.js", "/projects.js", "/exports.js", "/preview-expanded.js", "/diagnostics.js", "/environment.js", "/scene-color.js"):
+            if path in ("/boundary-timing.js", "/motion.js", "/workflows.js", "/postprocess.js", "/preview-model.js", "/preview.js", "/workflow-guide.js", "/workspace.js", "/projects.js", "/exports.js", "/preview-expanded.js", "/diagnostics.js", "/environment.js", "/scene-color.js"):
                 return self.send_bytes((APP/"static"/path.lstrip("/")).read_bytes(),"application/javascript; charset=utf-8")
             if path=="/api/diagnostics":
                 job=q.get("job",[""])[0]
@@ -744,6 +793,11 @@ class Handler(BaseHTTPRequestHandler):
                 target=diagnostic_api.file(q.get("name",[""])[0])
                 kind="application/zip" if target.suffix==".zip" else "text/csv; charset=utf-8"
                 return video_api.file_response(self,target,True,target.name,content_type=kind)
+            if path=="/api/boundary-audio":
+                with db(read_only=True) as c:
+                    owner=project(c,q.get("pid",[""])[0])
+                    wav=motion.boundary_timing.audio_excerpt(c,owner,DATA,{k:v[0] for k,v in q.items()})
+                return self.send_bytes(wav,"audio/wav")
             if path=="/api/preview-audio":
                 with db() as c:
                     _,audio,_=motion.project(c,project(c,q.get("pid",[""])[0]))
@@ -758,6 +812,10 @@ class Handler(BaseHTTPRequestHandler):
                 filename=Path(row[0]).name
                 kind={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp'}.get(Path(filename).suffix,'image/png')
                 return self.send_bytes((DATA/"refs"/filename).read_bytes(),kind)
+            handle=re.fullmatch(r"/clip-handles/([0-9a-f]{32})/(before|after)\.mp4",path)
+            if handle:
+                job,side=handle.groups()
+                return video_api.file_response(self,media.handle_path(DATA/"videos"/(job+".mp4"),side))
             if re.fullmatch(r"/(videos|exports|upscaled)/[0-9a-f]{32}\.mp4",path):
                 name=None
                 if path.startswith("/upscaled/") and "download" in q:
@@ -887,7 +945,7 @@ class Handler(BaseHTTPRequestHandler):
                 raw=self.rfile.read(length);body=json.loads(raw)
                 pid=body.get("pid",pid)
                 self.rfile=io.BytesIO(raw)
-            read_ops={"clip","post-info","file-post-state","file-post-inspect","ltx-models","gguf-models","cleanup-plan","msr-status","vocal-status"}
+            read_ops={"clip","post-info","file-post-state","file-post-inspect","ltx-models","gguf-models","cleanup-plan","msr-status","vocal-status","anima-files"}
             write=u.path.rsplit("/",1)[-1] not in read_ops
             with manager.use(pid,write): return self.post_bound()
         except (KeyError,ValueError,OSError,sqlite3.Error,RuntimeError) as e: return self.answer({"error":str(e)},400)
@@ -911,6 +969,16 @@ class Handler(BaseHTTPRequestHandler):
                 project_store.preserve_input(p["name"][0],raw,"inputs/references")
                 return self.answer({"ok":True})
             body=json.loads(raw); res={}
+            if u.path in ("/api/anima-files", "/api/anima-library"):
+                with db(read_only=True) as c:
+                    url = render_config(c, comfy.ANIMA)["url"]
+                if u.path.endswith("-files"):
+                    return self.answer({"files":comfy.model_choices(url, "LoraLoaderModelOnly", "lora_name"), "url":url})
+                if not body.get("delete"):
+                    item = comfy.anima.preset(body.get("preset"))
+                    if item["file"] != (body.get("original") or {}).get("file") and item["file"] not in comfy.model_choices(url, "LoraLoaderModelOnly", "lora_name"):
+                        raise ValueError("この接続先にLoRAがありません / LoRA file missing on this server")
+                return self.answer(comfy.anima.update_registry(anima_registry_path(), body))
             if u.path=="/api/diagnostics/export":
                 return self.answer(diagnostic_api.export(DATA/"jobs",body.get("format"),body.get("job","")))
             if u.path.startswith("/api/workflow/"):
@@ -962,6 +1030,14 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("サイズが変更されています。設定を開き直してください / Size changed. Reopen settings.")
                     cfg.update(still_size=size, still_size_manual=True)
                     motion.store_project(c,pid,cfg,audio,name)
+                elif u.path=="/api/anima-defaults":
+                    project(c,body["pid"])
+                    key = CONFIG_IDS[comfy.ANIMA]
+                    config = json.loads(c.execute("SELECT config FROM settings WHERE id=?", (key,)).fetchone()[0])
+                    if config.get("anima_defaults", {}) != body.get("original"):
+                        raise ValueError("作品設定が更新されています / Reopen the project settings")
+                    config["anima_defaults"] = comfy.anima.selection(body["selection"])
+                    c.execute("UPDATE settings SET config=? WHERE id=?", (dump(config), key))
                 elif u.path=="/api/scene":save_scene(c,body)
                 elif u.path=="/api/generate":
                     if body.get("scene_update"):

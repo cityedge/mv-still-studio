@@ -198,25 +198,70 @@ def display_size(info):
     return w,h
 
 
-def fit_video(path, info, frames, fps, fit, work, label):
-    # Drop the clip's audio before looping. Its track can outlast the picture.
+def handle_path(body, side):
+    body=Path(body)
+    return body.parent/"handles"/f"{body.stem}-{side}.mp4"
+
+
+def available_handles(body, stored):
+    if not stored:return {}
+    sides={side:stored[side] for side in ("before","after") if stored.get(side) and handle_path(body,side).is_file()}
+    return {**sides,"fps":stored["fps"]} if sides else {}
+
+
+def fit_video(path, info, frames, fps, fit, work, label, timing=None, *, offset=0, handles=None):
+    """Map the requested song window to the material available for this candidate."""
+    if timing:
+        a,t=(round(Fraction(k,timing["fps"])*fps) for k in (timing["origin"][0],timing["target"][0]))
+        offset+=t-a
+    duration=Fraction(str(info["duration"]))
     source=["-i",path]
-    if fit=="loop" and info["duration"] < frames/fps:
+    handles=available_handles(path,handles)
+    before,after=(handles.get(side,0) for side in ("before","after"))
+    if (before and offset<0) or (after and offset+frames>round(duration*fps)):
+        rate=handles["fps"]
+        # Strip audio so all inputs to the concat demuxer have the same streams.
+        body=work/(label+"-body.mp4")
+        run("ffmpeg",["-y","-i",path,"-map","0:v:0","-an","-c:v","copy",body])
+        parts=[(body,info["frames"])]
+        if before:
+            parts.insert(0,(handle_path(path,"before"),before))
+            if timing and timing["fps"]==rate:
+                origin=timing["origin"][0]
+                offset+=round(Fraction(origin,rate)*fps)-round(Fraction(origin-before,rate)*fps)
+            else:
+                offset+=round(Fraction(before,rate)*fps)
+        if after:parts.append((handle_path(path,"after"),after))
+        manifest=work/(label+"-material.ffconcat")
+        lines=[]
+        for piece,count in parts:
+            name=piece.resolve().as_posix().replace("'","'\\''")
+            lines.extend(["file '"+name+"'",f"duration {count/rate:.9f}"])
+        manifest.write_text("\n".join(lines)+"\n",encoding="utf-8")
+        source=["-f","concat","-safe","0","-i",manifest]
+        duration=Fraction(sum(count for _,count in parts),rate)
+    available=max(1,round(duration*fps))
+    if fit=="loop" and offset+frames>available:
+        # An imported file's audio can outlast its video.
         cycle=work/(label+"-cycle"+(".webm" if Path(path).suffix.lower()==".webm" else ".mp4"))
         run("ffmpeg",["-y","-i",path,"-map","0:v:0","-an","-c:v","copy",cycle])
         source=["-stream_loop","-1","-i",cycle]
-    # Pad before resampling so even a single very short frame survives.
-    vf=f"setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={float(frames/fps)+1},fps={fps},trim=end_frame={frames},setpts=PTS-STARTPTS"
+        if offset>=0:offset%=available
+    head=min(max(-offset,0),frames)
+    skip=min(max(offset,0),available-1)
+    vf=(f"setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1,fps={fps},trim=start_frame={skip},"
+        f"setpts=PTS-STARTPTS,tpad=start={head}:start_mode=clone:stop={frames}:stop_mode=clone,"
+        f"trim=end_frame={frames},setpts=PTS-STARTPTS")
     if info.get("sample_aspect_ratio") not in (None,"0:1","1:1","N/A"):
         w,h=display_size(info)
         vf+=f",scale={w}:{h},setsar=1"
     return source,vf
 
 
-def color_encoding(plan, fps):
+def color_encoding(plan, fps, transitioning=()):
     """Use an untouched clip as the target for graded segments, regardless of scene order."""
     for i,(path,kind,frames) in enumerate(plan["segments"]):
-        if kind!="video" or frames<=0 or plan["segment_options"].get(str(i),{}).get("color"):
+        if kind!="video" or frames<=0 or i in transitioning or plan["segment_options"].get(str(i),{}).get("color"):
             continue
         info=video_info(path)
         return encoding_like(path,info,fps)
@@ -285,6 +330,84 @@ def check_join_reference(info,label):
         raise ValueError(f"{label} · 基準にできません。別のシーンを選んでください / Choose another reference scene: "+", ".join(reasons))
 
 
+def transition_margins(edges,index):
+    incoming=edges.get(index-1,{}).get("frames",0)
+    outgoing=edges.get(index,{}).get("frames",0)
+    return incoming//2,outgoing-outgoing//2
+
+
+def render_transitions(work, renders, edges, fps, encoding, sar, frame_tags, report):
+    """Grade and fit the neighbouring footage before blending it at the same song time."""
+    for index, (inputs, graph, frames, label) in renders.items():
+        if report:
+            report(f"{label} · 境界の映像を準備 / Preparing transition footage")
+        lead,tail=transition_margins(edges,index)
+        for side,first,count in (("first",0,lead),("last",lead+frames,tail)):
+            if count:
+                run("ffmpeg", ["-y", *inputs, "-filter_complex",
+                    graph + f";[v]trim=start_frame={first}:end_frame={first+count},setpts=PTS-STARTPTS[plate]",
+                    "-map", "[plate]", "-an", "-frames:v", count, "-c:v", "ffv1", work/f"{index}-{side}.nut"])
+
+    for index, (source, graph, frames, label) in renders.items():
+        if report:
+            report(f"{label} · 切替効果を合成 / Rendering transition")
+        inputs = list(source)
+        clock = f"settb=1/({fps}),setpts=PTS-STARTPTS"
+        lead,_=transition_margins(edges,index)
+        parts = [graph, f"[v]trim=start_frame={lead}:end_frame={lead+frames},{clock}[picture]"]
+        current = "picture"
+        for incoming, edge in ((True, edges.get(index-1)), (False, edges.get(index))):
+            if edge is None:
+                continue
+            count = edge["frames"]
+            before = count//2
+            start = -before if incoming else frames-before
+            # P is the incoming picture's weight at the centre of this output frame.
+            p = f"((round(T*{fps})-({start})+0.5)/{count})"
+            left, right = ("B","A") if incoming else ("A","B")
+            if edge["effect"] == "fade":
+                expr = f"{left}*(1-{p})+{right}*{p}"
+            elif edge["effect"] == "wipe_left":
+                expr = f"if(gte((X+0.5)/W,1-{p}),{right},{left})"
+            else:
+                expr = f"if(lt((X+0.5)/W,{p}),{right},{left})"
+            plate = f"{index-1}-last" if incoming else f"{index+1}-first"
+            slot = inputs.count("-i")
+            inputs.extend(["-i", work/(plate+".nut")])
+            end = start+count-1
+            delay=f",tpad=start={start}:start_mode=clone" if start>0 else ""
+            parts.append(f"[{slot}:v]{clock}{delay},{frame_tags}[neighbour{slot}]")
+            parts.append(f"[{current}][neighbour{slot}]blend=all_expr='{expr}':enable='between(n,{max(0,start)},{min(end,frames-1)})'[mix{slot}]")
+            current = f"mix{slot}"
+        parts.append(f"[{current}]setsar={sar},{frame_tags}[out]")
+        run("ffmpeg", ["-y", *inputs, "-filter_complex", ";".join(parts), "-map", "[out]", "-an",
+                       "-frames:v", frames, *encoding, work/f"{index}.mp4"])
+
+
+def transition_color_tags(segments, inspect):
+    # Some SDR imports specify the BT.709 matrix but leave transfer or primaries
+    # unspecified. Adding those tags during a fade can change browser playback
+    # even when FFmpeg outputs the same YUV samples. Preserve a shared description.
+    common = None
+    for path,kind,frames in segments:
+        if frames<=0 or kind=="black":
+            continue
+        if kind!="video":
+            return None
+        try:
+            info=inspect(path)
+        except (OSError,ValueError):
+            return None  # The segment loop reports the error with its scene ID.
+        fields=("color_range","color_space","color_transfer","color_primaries")
+        tags={k:info[k] for k in fields if k in info}
+        if (tags.get("color_range")!="tv" or tags.get("color_space")!="bt709"
+                or any(tags.get(k) not in (None,"bt709") for k in fields[2:])
+                or len(tags)==4 or (common is not None and tags!=common)):
+            return None
+        common=tags
+    return common
+
+
 def assemble(plan,output,report=None):
     w,h = plan["size"]
     fps = Fraction(str(plan["fps"]))
@@ -295,6 +418,9 @@ def assemble(plan,output,report=None):
     reference_label=""
     problems=[]
     copied=converted=colored=0
+    edges={int(i):edge for i,edge in plan.get("transitions",{}).items()}
+    transitioning=set(edges) | {i+1 for i in edges}
+    shifted={int(i) for i,opt in plan.get("segment_options",{}).items() if opt.get("timing_fit")}
     has_color=any(opt.get("color") for opt in plan.get("segment_options",{}).values())
     if match:
         reference_label=plan["reference_scene"]
@@ -308,14 +434,23 @@ def assemble(plan,output,report=None):
             raise ValueError(reference_label+" · 基準動画が変更されました / Reference video changed; reopen export")
         encoding,sar,output_info=encoding_like(ref_path,reference,fps)
     else:
-        encoding,sar,output_info=(color_encoding(plan,fps) if copy_video and has_color else (delivery_args(fps,size=(w,h)),"1",None))
-    tags=output_info or dict(color_range="tv",color_space="bt709",color_transfer="bt709",color_primaries="bt709")
+        encoding,sar,output_info=(color_encoding(plan,fps,transitioning|shifted) if copy_video and (has_color or edges or shifted) else (delivery_args(fps,size=(w,h)),"1",None))
+    # Scope the probe cache to this export so replacing an imported asset is visible on retry.
+    inspect=lru_cache(maxsize=None)(video_info)
+    tags=output_info
+    if tags is None and (edges or shifted):
+        tags=transition_color_tags(plan["segments"],inspect)
+        if tags:
+            for flag,key in (("-color_trc","color_transfer"),("-color_primaries","color_primaries")):
+                encoding[encoding.index(flag)+1]=tags.get(key,"unknown")
+    tags=tags or dict(color_range="tv",color_space="bt709",color_transfer="bt709",color_primaries="bt709")
     matrix=tags.get("color_space","bt709" if h>=720 or w>=1280 else "smpte170m")
     color_range=tags.get("color_range","tv")
     frame_tags=frame_color_tags(tags)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work=Path(tmp)
         segments=[]
+        renders={}
         for i,(path,kind,frames) in enumerate(plan["segments"]):
             if frames<=0:
                 continue
@@ -323,6 +458,9 @@ def assemble(plan,output,report=None):
                 report(f"区間を準備 / Preparing segment · {i+1}/{len(plan['segments'])}")
             target=work/(str(i)+".mp4")
             options=plan.get("segment_options",{}).get(str(i),{})
+            timing=options.get("timing_fit")
+            lead,tail=transition_margins(edges,i)
+            window_args=dict(offset=-lead,handles=options.get("handles"))
             color=scene_color.normalize(options.get("color",{}))
             label=options.get("scene",f"区間 / Segment {i+1}")
             copy_segment=copy_video
@@ -346,18 +484,18 @@ def assemble(plan,output,report=None):
             else:
                 source=["-i",path]
                 try:
-                    info=reference if match and path==ref_path else video_info(path)
+                    info=reference if match and path==ref_path else inspect(path)
                 except (ValueError,OSError) as exc:
                     if not (copy_video or match): raise
                     problems.append(f"{label} · {exc}")
                     continue
                 if match:
-                    copy_segment=(not color and not copy_issues(info,(w,h),fps,frames)
+                    copy_segment=(not timing and i not in transitioning and not color and not copy_issues(info,(w,h),fps,frames)
                                   and signature(info,COPY_FIELDS)==signature(reference,COPY_FIELDS))
                     if not copy_segment:
                         if info.get("color_transfer") in ("smpte2084","arib-std-b67"):
                             raise ValueError(f"{label} · SDRにトーンマッピングした素材を使用してください / An SDR version is needed for this HDR source")
-                        source,temporal=fit_video(path,info,frames,fps,options.get("fit","hold"),work,str(i))
+                        source,temporal=fit_video(path,info,lead+frames+tail,fps,options.get("fit","hold"),work,str(i),timing,**window_args)
                         # Convert known differences in SDR primaries/transfer before filtering or retagging.
                         space=info.get("color_space") or ("bt709" if info["height"]>=720 else "smpte170m")
                         primaries=tags.get("color_primaries") or matrix
@@ -366,38 +504,53 @@ def assemble(plan,output,report=None):
                             temporal+=(f",colorspace=ispace={space}:iprimaries={info.get('color_primaries',primaries)}"
                                        f":itrc={info.get('color_transfer',transfer)}:space={matrix}:primaries={primaries}:trc={transfer}")
                 elif copy_video:
-                    reasons=copy_issues(info,(w,h),fps,frames)
+                    reasons=copy_issues(info,(w,h),fps,info["frames"] if timing or i in transitioning else frames)
                     if reasons:
                         problems.append(label+" · "+", ".join(reasons))
                         continue
-                elif "fit" in options or plan.get("preview"):
-                    source,temporal=fit_video(path,info,frames,fps,options.get("fit","hold"),work,str(i))
+                    if timing or i in transitioning:
+                        copy_segment=False
+                        source,temporal=fit_video(path,info,lead+frames+tail,fps,options.get("fit","hold"),work,str(i),timing,**window_args)
+                elif timing or i in transitioning or "fit" in options or plan.get("preview"):
+                    source,temporal=fit_video(path,info,lead+frames+tail,fps,options.get("fit","hold"),work,str(i),timing,**window_args)
                 elif info["frames"]!=frames:
                     raise ValueError(label+" · クリップの尺が一致しません / Frame count mismatch")
-            if copy_segment and kind=="video" and not color:
+            if copy_segment and kind=="video" and not color and i not in transitioning:
                 timescale=["-video_track_timescale",str(Fraction(reference["time_base"]).denominator)] if match else []
                 command=["-y",*source,"-map","0:v:0","-an","-c:v","copy",*timescale,target]
                 copied+=1
-            elif color and kind!="black":
-                if kind!="still":
-                    iw,ih=display_size(info)
-                ratio=min(w/iw,h/ih)
-                width,height=max(2,2*round(iw*ratio/2)),max(2,2*round(ih*ratio/2))
-                extra,graph=scene_color.graph(color,width,height,temporal,(w,h),fps,sar,matrix,color_range,
-                                              frame_tags,tags.get("pix_fmt","yuv420p"))
-                command=["-y",*source,*extra,"-filter_complex",graph,"-map","[v]","-an",
-                         "-frames:v",frames,*encoding,target]
-                colored+=1
-                converted+=kind=="video"
             else:
-                vf=f"{temporal},scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos:out_color_matrix={matrix}:out_range={color_range},pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar={sar}"
-                if has_color or match: vf+=","+frame_tags
-                command=["-y",*source,"-map","0:v:0","-an","-vf",vf,"-frames:v",frames,*encoding,target]
+                if color and kind!="black":
+                    if kind!="still":
+                        iw,ih=display_size(info)
+                    ratio=min(w/iw,h/ih)
+                    width,height=max(2,2*round(iw*ratio/2)),max(2,2*round(ih*ratio/2))
+                    extra,graph=scene_color.graph(color,width,height,temporal,(w,h),fps,sar,matrix,color_range,
+                                                  frame_tags,tags.get("pix_fmt","yuv420p"))
+                    source=[*source,*extra]
+                    filters=["-filter_complex",graph,"-map","[v]"]
+                    colored+=1
+                else:
+                    vf=f"{temporal},scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos:out_color_matrix={matrix}:out_range={color_range},pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar={sar}"
+                    if has_color or match or edges or shifted: vf+=","+frame_tags
+                    graph=f"[0:v]{vf},format={tags.get('pix_fmt','yuv420p')}[v]"
+                    filters=["-map","0:v:0","-vf",vf]
                 converted+=kind=="video"
+                if i in transitioning:
+                    renders[i]=(source,graph,frames,label)
+                    continue
+                command=["-y",*source,*filters,"-an","-frames:v",frames,*encoding,target]
             try:
                 run("ffmpeg",command)
             except ValueError as exc:
                 raise ValueError(f"{label} · {exc}") from exc
+        if not problems:
+            render_transitions(work,renders,edges,fps,encoding,sar,frame_tags,report)
+        for i,(_,_,frames) in enumerate(plan["segments"]):
+            target=work/f"{i}.mp4"
+            if frames<=0 or not target.exists():
+                continue
+            label=plan.get("segment_options",{}).get(str(i),{}).get("scene",f"区間 / Segment {i+1}")
             if copy_video or match:
                 current=video_info(target)
                 if match and (current["frames"]!=frames or not current["cfr"]):
@@ -429,6 +582,6 @@ def assemble(plan,output,report=None):
             if not joined["cfr"] or Fraction(joined["fps"])!=fps or signature(joined)!=signature(reference):
                 raise ValueError(f"{reference_label} · 結合結果が基準の形式・FPSと一致しません / Final stream does not match the reference")
         os.replace(target,output)
-    return {"encoding":mode, "copied_clips":copied,"colored_clips":colored,
+    return {"encoding":mode, "copied_clips":copied,"colored_clips":colored,"transition_count":len(edges),"shifted_clips":len(shifted),
             "reencoded_clips":converted, "size":[w,h], "fps":plan["fps"],
             "audio":"continuous master encoded once to AAC 256k"}

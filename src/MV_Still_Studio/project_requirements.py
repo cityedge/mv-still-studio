@@ -48,6 +48,7 @@ def collect(studio, c, pid, root, runtime):
     cfg, audio, _ = motion.project(c, pid)
     stem_state = vocal_stems.status(c, pid, audio, root)
     current = {}
+    anima_library = None
 
     def add(group, label, graph, url, scene, **extra):
         # Group equal configurations, but keep every scene and saved candidate.
@@ -76,14 +77,22 @@ def collect(studio, c, pid, root, runtime):
                 template = workflow_settings.image_template(config)
                 label = IMAGE_LABELS[profile]
                 # Same active branches as image production (two-stage edits need both).
-                if method in studio.TWO or method == 'direct':
-                    graph.update(comfy.graph(template, '', 1, [], True, 'inventory'))
-                if method != 'direct':
-                    graph.update(comfy.graph(template, '', 1, ['reference.png'], method not in studio.TWO, 'inventory'))
-                # Production validates the profile's loaders before pruning branches.
-                for node in comfy.model_keys(template).values(): graph[node] = template[node]
-                if profile == comfy.ANIMA and method == 'direct':
-                    notes.append('Animaは現在、T2I時もプロファイルのRef Adapterを事前確認します / Anima currently checks its profile Ref Adapter even for T2I')
+                if profile == comfy.ANIMA:
+                    if anima_library is None:
+                        anima_library = comfy.anima.registry(studio.anima_registry_path())
+                    opts = comfy.anima.effective(config, comfy.anima.scene_selection(cut), method, anima_library)
+                    graph = comfy.anima.render_graph(template, '', 1, ['reference.png'] if method != 'direct' else [],
+                                                     'inventory', options=opts)
+                    if opts.get('adapter'):
+                        label += ' · ' + ('SnapRef' if opts['adapter'] == 'snapref' else 'Ref-Adapter')
+                    elif opts.get('lora'):
+                        label += ' · ' + opts['lora']['name']
+                else:
+                    if method in studio.TWO or method == 'direct':
+                        graph.update(comfy.graph(template, '', 1, [], True, 'inventory'))
+                    if method != 'direct':
+                        graph.update(comfy.graph(template, '', 1, ['reference.png'], method not in studio.TWO, 'inventory'))
+                    for node in comfy.model_keys(template).values(): graph[node] = template[node]
             except (ValueError, KeyError, TypeError) as error:
                 issues.append(str(error))
             add('image', label, graph, url, scene, method=method, notes=notes, issues=issues)

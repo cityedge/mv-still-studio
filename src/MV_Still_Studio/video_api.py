@@ -25,6 +25,7 @@ import diagnostics
 import video_cleanup
 import video_padding
 import scene_color
+import scene_transition
 import video_models
 import ltx_graph
 import ltx_msr
@@ -193,12 +194,13 @@ def post(s,h,path,query,raw):
         infos={};checked={}
         for item in plan["entries"]:
             snap=item["snap"];cfg=snap["config"];url=cfg["url"]
+            mode=item["mode"]
             if url not in infos:infos[url]=comfy.api(url,"/object_info")
             info=infos[url]
             if snap.get('video_reference',{}).get('enabled'):
                 ltx_msr.require(info,cfg['options'])
-            needed=[] if body['mode'] in ('rough','direct') else ['MVStudioNextSaveAV'] if item['route']!='draft' else []
-            if body['mode']=='final':needed.append('MVStudioNextLoadAV')
+            needed=[] if mode in ('rough','direct') else ['MVStudioNextSaveAV'] if item['route']!='draft' else []
+            if mode=='final':needed.append('MVStudioNextLoadAV')
             if any(kind not in info for kind in needed):
                 raise ValueError("Install_LTX_Nodes.cmd を実行してComfyUIを再起動 / Install the supplied nodes and restart ComfyUI")
             if item['route']=='draft':
@@ -209,14 +211,14 @@ def post(s,h,path,query,raw):
                 ltx.check_graph(url,ltx.stage(full,'final','preflight','preflight',pass2_strength=strength,
                                               pass2_seed=snap["pass2_seed"]),info)
             else:
-                key=json.dumps([cfg,bool(snap.get('t2v')),bool(snap.get('video_reference',{}).get('enabled'))],sort_keys=True)
+                key=json.dumps([mode,cfg,bool(snap.get('t2v')),bool(snap.get('video_reference',{}).get('enabled'))],sort_keys=True)
                 if key not in checked:
                     opts=ltx.model_options(cfg['options'])
                     model=ltx.resolve_gguf(url,opts,info)
                     if model:opts['unet_name']=model
                     full=ltx_graph.build(snap,opts,'',s.DATA/'jobs',snap.get('render_size') or ltx.pass1_dimensions(cfg),0,9)
-                    stages=('draft','final') if body['mode']=='final' else (body['mode'],)
-                    for mode in stages:ltx.check_graph(url,ltx.stage(full,mode,'preflight','preflight',pass2_seed=snap.get("pass2_seed")),info)
+                    stages=('draft','final') if mode=='final' else (mode,)
+                    for stage in stages:ltx.check_graph(url,ltx.stage(full,stage,'preflight','preflight',pass2_seed=snap.get("pass2_seed")),info)
                     checked[key]=model
                 resolved_models[item['id']]=checked[key]
     with s.db() as c:
@@ -272,6 +274,11 @@ def post(s,h,path,query,raw):
             video_padding.save(c,pid,body['cut'],body['padding'],body.get('original'))
         elif op=="scene-color":
             scene_color.save(c,pid,body['cut'],body['color'],body.get('original'))
+        elif op=="scene-transition":
+            cues,_,revision,_=motion.timeline.load(c,pid)
+            scene_transition.save(c,pid,body,cues,revision,cfg["fps"])
+        elif op=="boundary-shift":
+            motion.boundary_timing.shift(c,pid,body,cfg,audio)
         elif op=="scene-model":
             video_models.save_scene(c,pid,body['cut'],body['model'],body.get('original'),
                                     scale=body.get("scale"),original_scale=body.get("original_scale"),cfg=cfg)
@@ -293,6 +300,8 @@ def post(s,h,path,query,raw):
             if 'url' in body:
                 common['url'] = project_store.requested_endpoint(body['url'])
             updated = {**cfg,**ltx.settings({**cfg,**common})}
+            if 'default_finish' in body:
+                updated['default_finish'] = body['default_finish']
             if (updated["width"], updated["height"]) != (cfg["width"], cfg["height"]):
                 if (updated["width"], updated["height"]) not in ltx.PRESET_MAX:
                     raise ValueError("動画生成の解像度をプリセットから選んでください / Choose a video generation resolution preset")

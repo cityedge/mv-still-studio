@@ -115,6 +115,22 @@ def recover(s, pid, job):
             source = scratch
             verify(source, mode, snap)
 
+        if "handle_before_save" in graph or "handle_after_save" in graph:
+            server,ticket=submission(s.DATA,job,snap)
+            record=None
+            def fetch(node,side):
+                nonlocal record
+                if record is None:
+                    record=(comfy.history(server,quote(str(ticket),safe="")) or {}) if ticket else {}
+                name=job+"_"+side
+                item=ltx.history_video(record,ticket,node) if record else {
+                    "filename":name+"_00001.mp4","subfolder":"MV_Studio","type":"output"}
+                if (item.get("subfolder")!="MV_Studio" or item.get("type")!="output"
+                        or not re.fullmatch(re.escape(name)+r"_\d+\.mp4",item.get("filename",""))):
+                    raise ValueError("追加フレームの出力が一致しません / Video handle does not belong to this clip")
+                return ltx.download_video(server,item)
+            handles=ltx.collect_handles(graph,s.DATA,job,media.inspect_clip(source)[:2],fetch)
+            snap["handles"]={**handles,"fps":snap["config"]["fps"]}
         cache = ""
         latent = s.DATA/"latents"/(job+".safetensors")
         if mode == "draft" and (work/"full.json").is_file() and latent.is_file() and latent.stat().st_size:

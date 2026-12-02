@@ -61,8 +61,14 @@ def bundles():
     """Derive requirements from the same templates used to render, not a second node list."""
     result = []
     labels = {comfy.QWEN21: "Qwen Image 2.1 · T2I / I2I", comfy.ORIGINAL: "Qwen Image Lightning 4-step V2.0 · T2I",
-              comfy.ANIMA: "Anima · T2I / Ref Adapter v2", comfy.HIDREAM: "HiDream-O1 Full · T2I / I2I"}
+              comfy.HIDREAM: "HiDream-O1 Full · T2I / I2I"}
     for profile, template in comfy.TEMPLATES.items():
+        if profile == comfy.ANIMA:
+            for suffix,label,refs,options in (("", "T2I", [], {}), ("-ref", "Ref-Adapter v2", ["ref"], {}),
+                                             ("-snapref", "SnapRef v2a", ["ref"], {"adapter":"snapref"})):
+                graph = comfy.anima.render_graph(template, "", 1, refs, "check", options=options)
+                result.append({"id":profile+suffix, "group":"image", "label":"Anima · "+label, "graph":graph})
+            continue
         result.append({"id": profile, "group": "image", "label": labels[profile], "graph": copy.deepcopy(template)})
         if profile == comfy.ORIGINAL:
             result[-1]["subtitle"] = ["初代・FP8標準構成（ComfyUI標準ノード）", "Original · FP8 default (ComfyUI core nodes)"]
@@ -125,9 +131,16 @@ def graph_requirements(bundle, info):
         package, link = node_package(kind)
         rows[("node", kind)] = {"kind": "node", "name": kind, "package": package, "url": link,
                                 "status": "present" if kind in info else "missing" if checked else "unknown"}
+        if kind == "AnimaRefAdapter" and "snapref_mode" in node["inputs"] and kind in info:
+            specs = info[kind].get("input", {})
+            if not set(node["inputs"]).issubset({**specs.get("required", {}), **specs.get("optional", {})}):
+                rows[("node", kind)].update(name="AnimaRefAdapter (SnapRef)", status="missing")
         for field in MODEL_FIELDS.get(kind, {}):
             value = node["inputs"][field]
             choices = ltx.choices_from_info(info, kind, field)
+            if kind == "AnimaRefAdapter":
+                installed = set(ltx.choices_from_info(info, "LoraLoaderModelOnly", field))
+                choices = [name for name in choices if name in installed]
             pattern = bundle.get("patterns", {}).get((kind, field))
             matches = [name for name in choices if isinstance(name, str) and (
                 re.fullmatch(pattern, name.replace('\\', '/').rsplit('/', 1)[-1], re.I) if pattern else

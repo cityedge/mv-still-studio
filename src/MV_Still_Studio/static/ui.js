@@ -139,7 +139,7 @@ function t(key) {
 }
 const QWEN21 = "qwen21-comfy", ORIGINAL = "qwen-original-t2i", HIDREAM = "hidream-o1-comfy", ANIMA = "anima-comfy";
 function profileName(key) {
-  return ({[QWEN21]: t("qwen21"), [ORIGINAL]: t("qwenOriginal"), [HIDREAM]: tr("HiDream-O1 Full · お試し", "HiDream-O1 Full · trial"), [ANIMA]: "Anima Base + Ref Adapter v2", "generic-image": t("generic")})[key] || key;
+  return ({[QWEN21]: t("qwen21"), [ORIGINAL]: t("qwenOriginal"), [HIDREAM]: tr("HiDream-O1 Full · お試し", "HiDream-O1 Full · trial"), [ANIMA]: "Anima Base", "generic-image": t("generic")})[key] || key;
 }
 function el(tag, cls, txt) {
   const n = document.createElement(tag);
@@ -323,7 +323,7 @@ function sceneRowKey(s) {
   const structural=x=>x.status==="running"?{...x,detail:""}:x;
   const view={...s,clips:(s.clips||[]).map(structural),upscales:(s.upscales||[]).map(structural)};
   const mode=videoView(s);
-  return JSON.stringify([en,mode,boardDisplay.sort,boardDisplay.filter[mode],boardDisplay.simple,marked.has(s.id),!!state.project?.readonly,state.video?.roughSize,view]);
+  return JSON.stringify([en,mode,boardDisplay.sort,boardDisplay.filter[mode],boardDisplay.simple,marked.has(s.id),!!state.project?.readonly,state.video?.roughSize,state.video?.cfg?.default_finish,view]);
 }
 function reconcileRows(board,nodes) {
   // Keep unchanged rows attached: even reattaching the same <video> reloads it.
@@ -442,7 +442,7 @@ function sceneRow(s) {
   meta.append(nav);
   if (!video && s.t2v) {
     const marker=el("div","t2v-placeholder");
-    const run=quickVideoButton(tr("この設定で1パス生成","Pass 1 from text"),"draft",{id:s.id,restart:true},"","",true);
+    const run=sourceVideoButton(s,{id:s.id,restart:true},tr("この設定で1パス生成","Pass 1 from text"),tr("この設定でフル8完成","8-step final from text"),"","",true);
     for(const button of run.querySelectorAll("button"))button.disabled=!!state.project?.readonly;
     marker.append(el("strong","","T2V"),el("span","",tr("開始画像なし","No starting still")),run);
     strip.append(marker);
@@ -492,7 +492,8 @@ function stillGenerationInfo(tk) {
     time = tr("生成 " + seconds + "秒", "Generated in " + seconds + " s");
   } else if (tk.image) time = tr("時間未記録", "Time not recorded");
   const modelLine = [model, tk.variant === "gguf" ? "GGUF" : "", size].filter(Boolean).join(" · ");
-  return [modelLine, [refs, time].filter(Boolean).join(" · ")];
+  const animaMode = tk.anima_lora || (tk.anima_adapter === "snapref" ? "SnapRef" : tk.anima_adapter ? "Ref-Adapter" : "");
+  return [modelLine, [refs, animaMode, time].filter(Boolean).join(" · ")];
 }
 
 function tile(s, tk, simple=false) {
@@ -569,6 +570,13 @@ async function generate(ids, fixed = null, sceneUpdate = null) {
 function confirmRun(ids) {
   const p = openDlg(t("review"));
   p.append(el("p", "", ids.length + t("batchConfirm") + $("count").value + " = " + ids.length * Number($("count").value) + " " + t("takes")), el("p", "info", t("queueMore")));
+  const modes = new Map();
+  for (const s of state.cuts.filter(s=>ids.includes(s.id) && s.f.image_profile===ANIMA)) {
+    const mode = animaEffective(state.configs[ANIMA]?.anima_defaults, s.anima, s.f.image_method);
+    if (!modes.has(mode)) modes.set(mode, []);
+    modes.get(mode).push(s.id);
+  }
+  for (const [mode, cuts] of modes) p.append(el("p","meta","Anima · "+mode+" — "+cuts.join(", ")));
   actions(p, btn(t("cancel"), closeDlg), btn(t("run"), async () => {
     await generate(ids);
     closeDlg();
@@ -603,6 +611,10 @@ async function inspect(s, tk) {
     const cfg = snap.config || {}, values = cfg.workflow_settings?.values || {};
     const modelFile = values["1.unet_name"] || values["1.ckpt_name"] || cfg.unet_name || cfg.ckpt_name;
     if (modelFile) p.append(el("p", "meta", modelFile));
+    if (snap.anima?.lora) {
+      const lora = snap.anima.lora;
+      p.append(el("strong","grouphead",lora.name+" · "+lora.strength),el("p","meta",[lora.file,lora.trigger].filter(Boolean).join("\n")));
+    }
   }
   if (snap.f) {
     for (const [label, value] of [[t("prompt"), snap.f.image_prompt], [t("editPrompt"), snap.f.image_edit_prompt], [t("assets"), (snap.names || []).join(" · ")]]) {
@@ -631,6 +643,7 @@ function edit(s, snapshot = null, take = null) {
   const method = field(p, t("method"), "", "select");
   ["direct", "with_reference", "add_subject", "replace_subject"].forEach(k => method.append(option(k, t(k))));
   method.value = f.image_method;
+  const animaControls = animaSelectionFields(p, snapshot?.anima || s.anima || {}, true);
   const prompt = field(p, t("prompt"), f.image_prompt, "textarea"),
     ep = field(p, t("editPrompt"), f.image_edit_prompt, "textarea");
   const dialect = el("p", "info", tr(
@@ -654,6 +667,7 @@ function edit(s, snapshot = null, take = null) {
   let slots = [...(snapshot?.names || s.refs)];
   const slotLabel = i => profile.value === ANIMA ? tr("人物参照", "Character reference") : profile.value === HIDREAM ? "image " + i : "<image" + i + ">";
   function slotDraw() {
+    animaControls.show(profile.value, method.value);
     ep.parentElement.hidden = !["add_subject", "replace_subject"].includes(method.value);
     panel.replaceChildren();
     panel.hidden = method.value === "direct";
@@ -718,6 +732,7 @@ function edit(s, snapshot = null, take = null) {
       cut: s.id,
       original: s.f,
       fields,
+      ...(profile.value === ANIMA ? {anima:animaControls.value(), original_anima:s.anima || {}} : {}),
       refs: bound
     };
   }
@@ -842,6 +857,7 @@ function settings(selectedProfile) {
       settings(profile);
       toast(t("connectedOK"));
     }));
+    if (profile === ANIMA && pid) animaProjectControls(modelFields, config);
     workflowControls(modelFields, profile, url, config, () => settings(profile));
   }
   renderer.onchange = showFields;

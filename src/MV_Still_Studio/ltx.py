@@ -5,6 +5,7 @@ import math
 import re
 import hashlib
 import uuid
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlencode
@@ -318,7 +319,54 @@ def stage(full, mode, key, job, *, pass2_strength=None, pass2_seed=None):
     return kept
 
 
+def add_handles(graph, snap, job, before):
+    """Save only requested picture handles; leave the independently encoded body intact."""
+    count=snap["b"]-snap["a"]
+    output=graph["273"]["inputs"]
+    for side,start,length in (("before",0,before),("after",before+count,snap["config"]["tail_loss_frames"])):
+        if not length:continue
+        cut="handle_"+side
+        graph[cut]={"class_type":"ImageFromBatch","inputs":{"image":["936",0],"batch_index":start,"length":length}}
+        images=[cut,0]
+        if output["images"][0]=="delivery_resize":
+            resize=cut+"_resize"
+            graph[resize]={"class_type":"ImageScale","inputs":{**graph["delivery_resize"]["inputs"],"image":images}}
+            images=[resize,0]
+        inputs={k:v for k,v in output.items() if k!="audio"}
+        graph[cut+"_save"]={"class_type":"VHS_VideoCombine","inputs":{
+            **inputs,"images":images,"filename_prefix":"MV_Studio/"+job+"_"+side}}
+
+
+def collect_handles(graph, root, job, size, fetch):
+    handles={}
+    for side in ("before","after"):
+        node="handle_"+side
+        if node+"_save" not in graph:continue
+        count=graph[node]["inputs"]["length"]
+        path=media.handle_path(root/"videos"/(job+".mp4"),side)
+        path.parent.mkdir(parents=True,exist_ok=True)
+        expected=(*size,count)
+        try:
+            present=path.is_file() and media.inspect_clip(path)==expected
+        except (ValueError,IndexError,KeyError):
+            present=False
+        if not present:
+            data=fetch(node+"_save",side)
+            with tempfile.NamedTemporaryFile(dir=path.parent,suffix=".part",delete=False) as f:
+                temp=Path(f.name)
+                f.write(data)
+            try:
+                if media.inspect_clip(temp)!=expected:
+                    raise ValueError("追加フレームの寸法・尺が一致しません / Unexpected video handle dimensions or length")
+                temp.replace(path)
+            finally:
+                temp.unlink(missing_ok=True)
+        handles[side]=count
+    return handles
+
+
 def execute(root, job, mode, parent, snap, progress, server=None):
+    result_snapshot=snap
     progress("生成素材を準備 / Preparing generation inputs")
     diagnostics.record("event","video_prepare",mode=mode,parent=parent)
     cfg = {**snap["config"], "url":server} if server else project_store.runtime_config(snap["config"],"video")
@@ -359,6 +407,7 @@ def execute(root, job, mode, parent, snap, progress, server=None):
     cache_path.parent.mkdir(parents=True,exist_ok=True)
     graph = stage(full,mode,str(cache_path.resolve()),job,pass2_strength=reference.get("msr_guide2_strength"),
                   pass2_seed=snap.get("pass2_seed"))
+    add_handles(graph,snap,job,before)
     # A resumed pass consumes its saved A/V latents. If a saved graph also reads
     # conditioning.wav, keep that exact guide or reconstruct it from its recorded stem.
     needs_guide = "927" in graph and not (parent and (work/"conditioning.wav").is_file())
@@ -397,6 +446,10 @@ def execute(root, job, mode, parent, snap, progress, server=None):
     progress("生成動画を受信 / Downloading generated video")
     diagnostics.record("event","video_download_start",prompt_id=ticket)
     temp.write_bytes(download_video(server,output))
+    if "handle_before_save" in graph or "handle_after_save" in graph:
+        handles=collect_handles(graph,root,job,media.inspect_clip(temp)[:2],
+                                lambda node,side:download_video(server,history_video(rec,ticket,node)))
+        result_snapshot["handles"]={**handles,"fps":cfg["fps"]}
     diagnostics.record("event","video_download_end",prompt_id=ticket)
     return temp, cache, rough_steps
 

@@ -1,5 +1,97 @@
 "use strict";
 
+function animaEffective(defaults, local, method) {
+  const selected = {...defaults, ...local};
+  if (method === "with_reference") return selected.adapter === "snapref" ? "SnapRef v2a" : "Ref-Adapter v2";
+  const preset = state.anima_loras?.[selected.lora?.id] || selected.lora;
+  return preset ? preset.name + " · " + preset.strength : tr("LoRAなし", "No LoRA");
+}
+
+function animaSelectionFields(parent, initial, isScene) {
+  const defaults = state.configs?.[ANIMA]?.anima_defaults || {};
+  const adapter = field(parent, tr("人物参照の方式", "Reference adapter"), "", "select");
+  const lora = field(parent, tr("参照なしで使うLoRA", "LoRA for text-to-image"), "", "select");
+  const inherit = method => tr("作品設定を使う", "Use project setting") + " (" + animaEffective(defaults, {}, method) + ")";
+  if (isScene) {
+    adapter.append(option("", inherit("with_reference")));
+    lora.append(option("", inherit("direct")));
+  }
+  adapter.append(option("ref_adapter", "Ref-Adapter v2"), option("snapref", "SnapRef v2a"));
+  adapter.value = initial.adapter || (isScene ? "" : "ref_adapter");
+  const library = {...state.anima_loras};
+  lora.append(option("none", tr("LoRAなし", "No LoRA")));
+  if (initial.lora && !library[initial.lora.id]) library[initial.lora.id] = initial.lora;
+  for (const [id, preset] of Object.entries(library).sort((a,b)=>a[1].name.localeCompare(b[1].name))) {
+    const saved = state.anima_loras?.[id] ? "" : tr("（作品に保存済み）", " (project copy)");
+    lora.append(option(id, preset.name + " · " + preset.strength + saved));
+  }
+  lora.value = initial.lora?.id || (isScene && !Object.hasOwn(initial,"lora") ? "" : "none");
+  return {
+    show(profile,method) {
+      adapter.parentElement.hidden = profile !== ANIMA || method !== "with_reference";
+      lora.parentElement.hidden = profile !== ANIMA || method !== "direct";
+    },
+    value() {
+      const result = {};
+      if (adapter.value) result.adapter = adapter.value;
+      if (lora.value) result.lora = lora.value === "none" ? null : {...library[lora.value], id:lora.value};
+      return result;
+    }
+  };
+}
+
+function animaProjectControls(p, config) {
+  const initial = config.anima_defaults || {};
+  p.append(el("h3","",tr("Animaの作品設定","Project Anima settings")));
+  const controls = animaSelectionFields(p, initial, false);
+  actions(p, btn(tr("LoRAを管理","Manage LoRAs"), () => animaLibraryDialog()),
+    btn(tr("作品設定を保存","Save project settings"), async () => {
+      await act("anima-defaults", {original:initial, selection:controls.value()});
+      await refresh(true); settings(ANIMA); toast(t("saved"));
+    }));
+}
+
+async function animaLibraryDialog(selected = "") {
+  const p = openDlg(tr("Anima · LoRA登録", "Anima · LoRA library"));
+  const library = state.anima_loras || {};
+  const choice = field(p,tr("Studio共通の登録LoRA","Studio LoRA presets"),"","select");
+  choice.append(option("",tr("新規登録","New preset")));
+  for (const [id, item] of Object.entries(library)) choice.append(option(id,item.name));
+  choice.value = selected;
+  const original = library[selected] || null;
+  choice.onchange = () => animaLibraryDialog(choice.value);
+  const name = field(p,tr("登録名","Preset name"),original?.name);
+  const file = field(p,tr("ComfyUIのLoRAファイル","ComfyUI LoRA file"),"","select");
+  file.append(option("",tr("ファイルを選択","Choose a file")));
+  if (original) file.append(option(original.file,original.file));
+  file.value = original?.file || "";
+  const trigger = field(p,tr("トリガーワード（任意）","Trigger words (optional)"), original?.trigger);
+  const strength = field(p,tr("強度","Strength"),String(original?.strength ?? 1));
+  strength.type="number"; strength.step="any"; strength.min="-100"; strength.max="100";
+  p.append(el("p","info",tr("登録内容はこのPCの作品で共用します。選択した設定のコピーも作品に保存されます。",
+    "Presets are shared on this PC. Each project keeps a copy of its selected presets.")));
+  const status=el("p","info",tr("接続先のファイルを確認中…","Checking files on the server…")); p.append(status);
+  const buttons=[btn(tr("作品設定へ","Project settings"),()=>settings(ANIMA))];
+  if (original) buttons.push(btn(tr("登録を削除","Delete preset"),async()=>{
+    if (!confirm(tr("共通の登録を削除しますか？ 作品に保存した設定は引き続き使えます。","Remove this shared preset? Projects retain their saved selections."))) return;
+    await act("anima-library",{id:selected,original,delete:true});
+    await refresh(true); await animaLibraryDialog();
+  }));
+  buttons.push(btn(t("save"),async()=>{
+    if (!name.value.trim() || !file.value || !strength.value.trim() || !strength.reportValidity())
+      throw Error(tr("登録名、ファイル、強度を確認してください","Check the name, file, and strength"));
+    const r=await act("anima-library",{id:selected,original,preset:{name:name.value,file:file.value,trigger:trigger.value,strength:Number(strength.value)}});
+    await refresh(true); await animaLibraryDialog(r.id); toast(t("saved"));
+  },"primary"));
+  actions(p,...buttons);
+  try {
+    const data=await act("anima-files");
+    if (!file.isConnected) return;
+    for (const item of data.files) if (item!==original?.file) file.append(option(item,item));
+    status.textContent=data.url+" · "+data.files.length+tr("ファイル"," files");
+  } catch (error) { status.textContent=error.message; }
+}
+
 function workflowControls(panel, target, url, config, reopen) {
   const video = target === "ltx23" || target === "ltx25";
   const hidream = target === "hidream-o1-comfy";
@@ -15,7 +107,7 @@ function workflowControls(panel, target, url, config, reopen) {
     "LTXのお試し生成には、同梱のInstall_LTX_Nodes.cmdで試運転ノードを導入してください。本番サイズ・FPSはこの画面で管理します。第1パスSeedは試運転専用、第2パスSeedは生成設定に取り込みます。",
     "Install the bundled trial node using Install_LTX_Nodes.cmd. Production resolution and FPS remain in this dialog. The first-pass seed is trial-only; the second-pass seed is imported.")));
   const variant = field(panel, tr("ワークフローの構成", "Workflow configuration"), "", "select");
-  variant.append(option("standard", hidream ? "HiDream-O1 Full · FP8 / BF16" : anima ? "Anima Base · Safetensors + Ref Adapter v2" : "Safetensors"));
+  variant.append(option("standard", hidream ? "HiDream-O1 Full · FP8 / BF16" : anima ? "Anima Base · Safetensors" : "Safetensors"));
   if (!hidream && !anima && target !== "ltx25") variant.append(option("gguf",
     video ? "GGUF" : tr("GGUF（拡散モデルのみ）", "GGUF (diffusion model only)")));
   if (target === ORIGINAL) panel.append(el("p", "info", tr(
@@ -33,7 +125,7 @@ function workflowControls(panel, target, url, config, reopen) {
     trial = field(panel, tr("お試し生成の方式", "Trial operation"), "", "select");
     trial.append(option("t2i", "T2I"), option("i2i", "I2I"));
     trial.value = "t2i";
-    panel.append(el("p", "info", tr(
+    if (!anima) panel.append(el("p", "info", tr(
       "T2I・I2Iは同じモデルを使います。どちらの試運転ファイルにも、両方の生成設定が含まれます。",
       "T2I and I2I share one model. Either trial file includes settings for both operations.")));
   }
@@ -41,8 +133,8 @@ function workflowControls(panel, target, url, config, reopen) {
     "HiDream-O1 Fullのお試し対応です。初期値はFP8、2560×1440・40ステップ。参照I2IはRTX 5060 Ti 16GBで約8分16秒でした。1024×576のI2Iはノイズ状になったため、まず初期解像度で試してください。幅・高さは32の倍数です。I2Iは元画像（900）と人物参照（10）を選択します。Dev版は未対応です。",
     "HiDream-O1 Full trial defaults to FP8, 2560×1440 and 40 steps. Reference I2I took about 8m 16s on RTX 5060 Ti 16GB. I2I at 1024×576 produced noise; start with the default resolution. Dimensions must be divisible by 32. Select a base image (900) and a person reference (10) for I2I. Dev is not supported.")));
   if (anima) panel.append(el("p", "info", tr(
-    "Anima Base v1.0とQwen3 0.6Bを使用します。参照I2IにはComfyUI-Anima-Ref-Adapterとv2の重みが必要です。初期値は1280×720・30ステップ。人物参照1枚と完成場面の指示から直接生成します。設定内の人物参照（10）を選び、参照I2I用プロンプト（11）を編集して試せます。",
-    "Uses Anima Base v1.0 and Qwen3 0.6B. Reference I2I requires ComfyUI-Anima-Ref-Adapter and its v2 weights. Defaults: 1280×720, 30 steps. Generate directly from one character reference and a scene description. Select the character image (10) and edit the reference-I2I prompt (11) in the exported workflow.")));
+    "基本パラメータを試します。T2IはAnima単体、参照I2Iは作品設定の参照方式で試運転します。人物参照にはComfyUI-Anima-Ref-Adapterと選んだ方式の重みが必要です。",
+    "Test base parameters with plain T2I or the project’s reference adapter for I2I. Reference images require ComfyUI-Anima-Ref-Adapter and the selected adapter weights.")));
   let slots;
   if (video) {
     slots = field(panel, tr("LoRAの枠数", "LoRA slots"), "", "select");
@@ -57,7 +149,7 @@ function workflowControls(panel, target, url, config, reopen) {
   const summary = el("pre", "recipe");
   const model = video ? config.options || {} : config;
   summary.textContent = [(video ? (model.use_gguf_model ? model.unet_name : model.diffusion_model_name) : model.ckpt_name || model.unet_name) || tr("モデル自動検出", "Automatic model selection"),
-    model.clip_name || model.clip_name1, model.vae_name, anima ? model.lora_name : ""].filter(Boolean).join("\n");
+    model.clip_name || model.clip_name1, model.vae_name, anima && config.anima_defaults?.adapter === "snapref" ? "SnapRef v2a" : anima ? model.lora_name : ""].filter(Boolean).join("\n");
   panel.append(summary);
   const review = el("div", "workflow-review");
   const payload = () => ({pid, target, url: url.value.trim()});

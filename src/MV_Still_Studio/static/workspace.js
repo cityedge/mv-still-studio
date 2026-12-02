@@ -81,6 +81,7 @@ async function vocalSeparationDialog() {
   await update();
 }
 function stopDialogMedia() {
+  if(typeof disposeBoundaryTiming==="function")disposeBoundaryTiming();
   if(typeof dialogColorView!=="undefined"&&dialogColorView){dialogColorView.close();dialogColorView=null;}
   for(const media of $("dialog").querySelectorAll("video,audio")) media.pause();
 }

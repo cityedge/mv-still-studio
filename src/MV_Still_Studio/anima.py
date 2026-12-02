@@ -1,10 +1,14 @@
-"""Anima Base with the v2 reference adapter: one character reference, one pass."""
+"""Anima still-image generation and portable scene selections."""
 import copy
 import json
+import threading
+import uuid
 from pathlib import Path
 
 PROFILE = "anima-comfy"
 ADAPTER = "anima_ref_adapter_v2_r64.safetensors"
+SNAPREF = "snapref_v2a.safetensors"
+_registry_lock = threading.Lock()
 TEMPLATE = json.loads((Path(__file__).parent / "workflow_anima.json").read_text("utf-8"))
 TRIAL_PROMPT = (
     "masterpiece, best quality, score_7, safe, 1girl, solo, upper body, "
@@ -41,7 +45,77 @@ def validate_request(method, fields, references):
         raise ValueError("Anima: 人物参照を1枚選択してください / Select exactly one character reference")
 
 
-def render_graph(template, text, seed, inputs, tag, negative=""):
+def preset(value):
+    if not isinstance(value, dict):
+        raise ValueError("LoRAの登録内容を確認 / Invalid LoRA preset")
+    name, file, trigger = (value.get(k, "") for k in ("name", "file", "trigger"))
+    strength = value.get("strength", 1.0)
+    if not all(isinstance(s, str) for s in (name, file, trigger)) or not name.strip() or not file.strip():
+        raise ValueError("LoRA名とファイルを指定してください / Choose a LoRA name and file")
+    if type(strength) not in (int, float) or not -100 <= strength <= 100:
+        raise ValueError("強度は−100から100の数値です / Enter a LoRA strength from −100 to 100")
+    return dict(name=name.strip(), file=file.strip(), trigger=trigger.strip(), strength=strength)
+
+
+def registry(path):
+    return json.loads(path.read_text("utf-8")) if path.is_file() else {}
+
+
+def update_registry(path, body):
+    from project_store import atomic_json
+    with _registry_lock:
+        entries = registry(path)
+        key = body.get("id")
+        if key or body.get("delete"):
+            if not isinstance(key, str) or key not in entries:
+                raise ValueError("この登録は存在しません / Preset no longer exists")
+        else:
+            key = uuid.uuid4().hex
+        if entries.get(key) != body.get("original"):
+            raise ValueError("登録内容が更新されました。開き直してください / Preset changed; reopen the list")
+        if body.get("delete"):
+            entries.pop(key, None)
+        else:
+            value = preset(body.get("preset"))
+            if any(k != key and p["name"].casefold() == value["name"].casefold() for k,p in entries.items()):
+                raise ValueError("同じ登録名があります / This preset name is already in use")
+            entries[key] = value
+        atomic_json(path, entries)
+        return {"id": key, "presets": entries}
+
+
+def selection(value):
+    """Absent keys inherit; an explicit null LoRA selects the base model."""
+    if not isinstance(value, dict) or set(value) - {"adapter", "lora"}:
+        raise ValueError("Animaの設定を確認 / Invalid Anima selection")
+    selected = {}
+    if "adapter" in value:
+        if value["adapter"] not in ("ref_adapter", "snapref"):
+            raise ValueError("参照方式を確認 / Invalid Anima reference adapter")
+        selected["adapter"] = value["adapter"]
+    if "lora" in value:
+        item = value["lora"]
+        if item is not None and (not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]):
+            raise ValueError("LoRAを選択してください / Select a registered LoRA")
+        selected["lora"] = None if item is None else {**preset(item), "id": item["id"]}
+    return selected
+
+
+def scene_selection(row):
+    return json.loads(row["anima_settings"] or "{}") if "anima_settings" in row.keys() else {}
+
+
+def effective(config, overrides, method, entries):
+    settings = {**config.get("anima_defaults", {}), **overrides}
+    if method == "with_reference":
+        return {"adapter": settings.get("adapter", "ref_adapter")}
+    item = settings.get("lora")
+    if item:
+        item = {"id": item["id"], **entries.get(item["id"], item)}
+    return {"lora": item}
+
+
+def render_graph(template, text, seed, inputs, tag, negative="", options=None):
     validate_settings(template)
     if len(inputs) > 1:
         raise ValueError("Anima: 参照は1枚です / Exactly one reference image is supported")
@@ -54,5 +128,15 @@ def render_graph(template, text, seed, inputs, tag, negative=""):
         graph["9"]["inputs"]["text"] = negative
     if reference:
         graph["10"]["inputs"]["image"] = inputs[0]
+        if (options or {}).get("adapter") == "snapref":
+            graph["4"]["inputs"].update(lora_name=SNAPREF, clip=["2", 0], snapref_mode="cs",
+                                        ref_caption="", snapref_guidance=False, ref_weight=1.0)
+    elif (options or {}).get("lora"):
+        item = options["lora"]
+        graph["15"] = {"class_type":"LoraLoaderModelOnly", "inputs":{
+            "model":["1", 0], "lora_name":item["file"], "strength_model":item["strength"]}}
+        graph["7"]["inputs"]["model"] = ["15", 0]
+        if item["trigger"]:
+            graph["5"]["inputs"]["text"] = item["trigger"] + ", " + text
     graph["14"]["inputs"].update(images=["13" if reference else "8", 0], filename_prefix="MV_Still_Studio/" + tag)
     return graph

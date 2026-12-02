@@ -5,6 +5,125 @@ function updatePreview() {
   if(!timelinePreview) timelinePreview=new TimelinePreview($("preview"));
   timelinePreview.update(state);
 }
+// Neighbouring footage has independent players so a seek cannot move the main video.
+class BoundaryPreview {
+  constructor(stage){
+    this.stage=stage;this.canvas=el("canvas","scene-color-layer boundary-layer");
+    this.canvas.hidden=true;stage.append(this.canvas);
+    this.foreground=document.createElement("canvas");this.edges=[];
+  }
+  releasePlates(){
+    for(const plate of this.plates||[]){
+      plate.grade?.close();
+      const v=plate.media;
+      if(v){v.onloadedmetadata=v.onerror=null;if(v.tagName==="VIDEO"){v.removeAttribute("src");v.load();}}
+    }
+    this.plates=[];this.edge=null;this.canvas.hidden=true;this.lastKey="";
+  }
+  reset(){this.releasePlates();this.edges=[];}
+  configure(scenes,cfg){
+    this.reset();this.fps=Number(cfg.fps)||24;
+    this.width=Math.max(64,Math.floor((cfg.width||896)/64)*64);
+    this.height=Math.max(64,Math.floor((cfg.height||512)/64)*64);
+    for(let i=0;i+1<scenes.length;i++){
+      const left=scenes[i],right=scenes[i+1],b=left.boundary;
+      if(!b||b.effect==="cut"||b.to!==right.id||left.end!==right.start)continue;
+      const at=Math.round(left.end*this.fps),start=at-Math.floor(b.frames/2);
+      this.edges.push({left,right,at,start,end:start+b.frames,effect:b.effect});
+    }
+  }
+  plate(scene){
+    const plate={media:null,grade:null},source=scene.source;
+    const load=(kind,url)=>{
+      const previous=plate.media;
+      if(previous?.tagName==="VIDEO"){
+        previous.onloadedmetadata=previous.onerror=null;previous.pause();previous.removeAttribute("src");previous.load();
+      }
+      const m=plate.media=el(kind==="video"?"video":"img");
+      if(Object.keys(scene.color).length){
+        plate.grade??=new SceneColorView(this.stage);
+        plate.grade.canvas.remove();plate.grade.set(m,scene.color);
+      }
+      if(kind==="video"){
+        m.preload="auto";m.muted=true;m.playsInline=true;
+        m.onloadedmetadata=()=>{m.currentTime=plate.time;};
+        if(source.fallback)m.onerror=()=>load("image",source.fallback);
+      }
+      m.src=mediaURL(url);
+    };
+    plate.update=(songTime,running)=>{
+      const sample=previewSample(scene,songTime);
+      plate.time=sample.time;
+      if(plate.url!==sample.url){
+        plate.url=sample.url;
+        if(sample.url)load(source.kind,sample.url);
+      }
+      const m=plate.media;
+      if(!m||m.tagName!=="VIDEO"||m.readyState<1)return;
+      const play=running&&!sample.hold;
+      if(!play)m.pause();
+      if(!m.seeking&&Math.abs(m.currentTime-sample.time)>(play&&!m.paused?1.5:.45)/this.fps)m.currentTime=sample.time;
+      if(play&&m.paused&&m.readyState>=2)m.play().catch(()=>{});
+    };
+    return plate;
+  }
+  paintSource(canvas,source){
+    const ctx=canvas.getContext("2d"),w=canvas.width,h=canvas.height;
+    ctx.fillStyle="black";ctx.fillRect(0,0,w,h);
+    if(!source||source.seeking||source.readyState<2||source.error)return;
+    const iw=source.videoWidth||source.naturalWidth||source.width,ih=source.videoHeight||source.naturalHeight||source.height;
+    if(!iw||!ih)return;
+    const scale=Math.min(w/iw,h/ih);
+    ctx.drawImage(source,(w-iw*scale)/2,(h-ih*scale)/2,iw*scale,ih*scale);
+  }
+  draw(player){
+    if(!this.edges.length)return;
+    const frame=Math.floor(player.position*this.fps+1e-8);
+    // Warm the next boundary during ordinary playback and after direct seeks.
+    const edge=this.edges.find(e=>e.end>frame&&e.start<=frame+this.fps);
+    if(this.edge!==edge){
+      this.releasePlates();this.edge=edge;
+      if(edge){
+        this.plates=[this.plate(edge.left),this.plate(edge.right)];
+        this.plates[0].update((edge.at+.5)/this.fps,false);
+        this.plates[1].update((edge.start+.5)/this.fps,false);
+      }
+    }
+    if(!edge||frame<edge.start||!(player.expanded||!player.collapsed)){this.canvas.hidden=true;return;}
+    const outgoing=frame<edge.at,plate=this.plates[outgoing?1:0];
+    plate.update((frame+.5)/this.fps,player.running&&!player.buffering);
+    const m=plate.media;
+    const live=(!player.image.hidden?player.image:player.active);
+    const still=plate.grade&&!plate.grade.canvas.hidden?plate.grade.canvas:m;
+    const moving=player.colorView.canvas.hidden?live:player.colorView.canvas;
+    const native=this.stage.classList.contains("native-size");
+    const scale=native?Math.min((live?.videoWidth||live?.naturalWidth||this.width)/this.width,
+      (live?.videoHeight||live?.naturalHeight||this.height)/this.height):
+      Math.min(1,devicePixelRatio*this.stage.clientWidth/this.width,devicePixelRatio*this.stage.clientHeight/this.height);
+    const w=Math.max(1,Math.round(this.width*scale)),h=Math.max(1,Math.round(this.height*scale));
+    if(!scale)return;
+    if((m&&!m.error&&(m.seeking||m.readyState<2||m.tagName==="IMG"&&!m.naturalWidth))||
+       (live&&!live.error&&(live.seeking||live.readyState<2||live.tagName==="IMG"&&!live.naturalWidth))){
+      this.lastKey="";return;
+    }
+    const key=[frame,w,h,native,plate.grade?.revision,player.colorView.revision,
+      !!plate.grade?.canvas.hidden,player.colorView.canvas.hidden,live?.currentTime,m?.currentTime].join("/");
+    if(key===this.lastKey&&!this.canvas.hidden)return;
+    this.lastKey=key;
+    if(native){
+      Object.assign(this.canvas.style,{width:w+"px",height:h+"px",left:(live?.offsetLeft||0)+"px",top:(live?.offsetTop||0)+"px"});
+    }else if(this.canvas.style.width)this.canvas.removeAttribute("style");
+    for(const c of [this.canvas,this.foreground]){if(c.width!==w)c.width=w;if(c.height!==h)c.height=h;}
+    const ctx=this.canvas.getContext("2d"),p=(frame-edge.start+.5)/(edge.end-edge.start);
+    this.paintSource(this.canvas,outgoing?moving:still);
+    this.paintSource(this.foreground,outgoing?still:moving);
+    ctx.save();
+    if(edge.effect==="fade")ctx.globalAlpha=p;
+    else{ctx.beginPath();ctx.rect(edge.effect==="wipe_left"?(1-p)*w:0,0,p*w,h);ctx.clip();}
+    ctx.drawImage(this.foreground,0,0);ctx.restore();
+    this.canvas.hidden=false;
+  }
+}
 class TimelinePreview {
   constructor(root) {
     this.root=root;this.position=0;this.duration=0;this.scenes=[];this.running=false;this.buffering=false;
@@ -32,6 +151,7 @@ class TimelinePreview {
       this.stage.append(v);return v;
     });
     this.colorView=new SceneColorView(this.stage);
+    this.transitions=new BoundaryPreview(this.stage);
     this.audio=el("audio");this.audio.preload="auto";
     this.audio.onloadedmetadata=()=>{this.updateDuration();this.seek(this.position);};
     this.audio.onended=()=>{this.audioDone=true;this.stamp=performance.now();};
@@ -89,6 +209,7 @@ class TimelinePreview {
     if(this.identity!==identity) {
       if(this.expanded)this.expander.close(false);
       this.colorView.set(null);
+      this.transitions.reset();
       this.running=false;this.buffering=false;this.audio.pause();this.videos.forEach(v=>{
         v.pause();v.dataset.key="";v.dataset.failed="";v.removeAttribute("src");v.load();
       });
@@ -102,9 +223,11 @@ class TimelinePreview {
     this.labels();this.mark(false,true);
   }
   apply(data) {
-    const plan=previewPlan(data.cuts,data.video?.cfg.fps||24),signature=JSON.stringify(plan);
+    const cfg=data.video?.cfg||{}, plan=previewPlan(data.cuts,cfg.fps||24);
+    const signature=JSON.stringify([plan,cfg.fps,cfg.width,cfg.height]);
     if(signature!==this.signature) {
       this.signature=signature;this.scenes=plan.scenes;this.invalid=plan.invalid;
+      this.transitions.configure(this.scenes,cfg);
       this.mediaKey="";this.updateDuration();this.display(true,false);
     }
   }
@@ -191,24 +314,25 @@ class TimelinePreview {
     const target=direction>0?this.scenes.at(-1):this.scenes[0];
     if(target)this.seek(target.start);
   }
-  loadVideo(v,scene) {
-    const key=scene.id+"/"+scene.source.url;
+  loadVideo(v,scene,url) {
+    const key=scene.id+"/"+url;
     if(v.dataset.key!==key) {
-      v.pause();v.dataset.key=key;v.dataset.failed="";v.src=mediaURL(scene.source.url);v.load();
+      v.pause();v.dataset.key=key;v.dataset.failed="";v.src=mediaURL(url);v.load();
     }
   }
   display(force=false,follow=true) {
     const scene=previewSceneAt(this.scenes,this.position),source=scene?.source;
-    const key=(scene?.id||"gap")+"/"+(source?.url||"");this.scene=scene;
+    const url=scene?previewSample(scene,this.position).url:"";
+    const key=(scene?.id||"gap")+"/"+url;this.scene=scene;
     if(key!==this.mediaKey) {
       this.mediaKey=key;this.mediaError=false;this.imageError=false;this.shortClip=false;
       this.videos.forEach(v=>{v.pause();v.hidden=true;});this.active=null;this.image.hidden=true;this.blank.hidden=true;
       if(source?.kind==="video") {
-        const candidate=this.videos.find(v=>v.dataset.key===scene.id+"/"+source.url)||this.videos[0];
-        this.active=candidate;this.loadVideo(candidate,scene);candidate.hidden=false;
+        const candidate=this.videos.find(v=>v.dataset.key===key)||this.videos[0];
+        this.active=candidate;this.loadVideo(candidate,scene,url);candidate.hidden=false;
         if(candidate.dataset.failed) this.videoError();else this.setBuffer(candidate.readyState<2);
         const next=this.scenes.find(s=>s.start>=scene.end&&s.source.kind==="video");
-        if(next) this.loadVideo(this.videos.find(v=>v!==candidate),next);
+        if(next) this.loadVideo(this.videos.find(v=>v!==candidate),next,previewSample(next,next.start).url);
       } else {
         this.setBuffer(false);
         if(source?.kind==="image") {this.image.src=mediaURL(source.url);this.image.alt=scene.id;this.image.hidden=false;}
@@ -218,6 +342,7 @@ class TimelinePreview {
       this.applyColor();
     }
     this.syncVideo(force);
+    this.transitions.draw(this);
   }
   videoError() {
     this.mediaError=true;this.active.hidden=true;this.active.pause();this.setBuffer(false);
@@ -231,14 +356,11 @@ class TimelinePreview {
   }
   syncVideo(force=false) {
     const v=this.active;if(!v||this.mediaError||!this.scene||!Number.isFinite(v.duration)) return;
-    const local=Math.max(0,this.position-this.scene.start);
-    const asset=this.scene.source.external;
-    const duration=Math.min(v.duration,asset?.duration||v.duration);
-    const loop=asset?.fit==="loop"&&duration>0;
-    const target=loop?local%duration:Math.min(local,Math.max(0,duration-.0001));
-    this.shortClip=!loop&&local>=duration&&this.position<this.scene.end;
-    if(!v.seeking&&(force||this.shortClip||Math.abs(v.currentTime-target)>.14)) {
-      if(Math.abs(v.currentTime-target)>(this.shortClip ? .002 : .025)) v.currentTime=target;
+    const sample=previewSample(this.scene,this.position);
+    const target=Math.min(sample.time,Math.max(0,v.duration-.0001)),hold=sample.hold||(sample.time>=v.duration?"tail":"");
+    this.shortClip=hold;
+    if(!v.seeking&&(force||!this.running||this.shortClip||Math.abs(v.currentTime-target)>.14)) {
+      if(Math.abs(v.currentTime-target)>(this.shortClip ? .002 : .5/(this.transitions.fps||24))) v.currentTime=target;
     }
     if(this.running&&!this.buffering&&!this.shortClip&&v.readyState>=2) {if(v.paused)v.play().catch(()=>{});}
     else v.pause();
@@ -250,7 +372,7 @@ class TimelinePreview {
       else this.position=Math.min(this.duration,this.position+dt);
       this.display();this.paint();
       if(this.position>=this.duration-.005) {this.position=this.duration;this.pause();}
-    }
+    }else if(this.transitions.edge)this.transitions.draw(this);
   }
   paint() {
     this.root.dataset.time=this.position.toFixed(3);this.root.dataset.running=String(this.running);
@@ -267,7 +389,8 @@ class TimelinePreview {
       :this.mediaError?tr("動画を読めないため開始画像を表示しています。","Video unavailable; showing the starting still.")
       :this.buffering?tr("映像を読み込み中…","Loading video…")
       :s?.source.stale?tr("この動画は以前の時刻・音源で生成されています。","This clip was generated with earlier timing or audio.")
-      :this.shortClip?tr("動画の末尾を静止表示しています。","Holding the last frame of a shorter clip.")
+      :this.shortClip==="head"?tr("動画の先頭を静止表示しています。","Holding the first frame.")
+      :this.shortClip?tr("動画の末尾を静止表示しています。","Holding the last frame.")
       :!this.hasAudio?tr("原曲未登録 · 無音プレビュー","No song loaded · silent preview"):"";
     this.warning.textContent=message;this.warning.hidden=!message;
   }

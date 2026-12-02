@@ -46,7 +46,7 @@ def parse(raw):
 
 
 def load(c,pid):
-    row = c.execute("SELECT cues,path,revision,previous FROM timelines WHERE pid=?",(pid,)).fetchone()
+    row = c.execute("SELECT cues,path,revision,length(previous)>0 FROM timelines WHERE pid=?",(pid,)).fetchone()
     return (json.loads(row[0]),row[1],row[2],bool(row[3])) if row else ([], "", "", False)
 
 
@@ -202,6 +202,10 @@ def undo(c,pid,revision=None):
         raise ValueError("No previous SRT")
     require_idle(c,pid)
     saved = json.loads(row[0])
+    if isinstance(saved,dict):
+        import boundary_timing
+        boundary_timing.undo(c,pid,saved)
+        return
     cues,path,rows = saved[:3]
     previous = json.dumps(saved[3],ensure_ascii=False) if len(saved)>3 and saved[3] else None
     c.execute("UPDATE cuts SET archived=1 WHERE pid=?",(pid,))

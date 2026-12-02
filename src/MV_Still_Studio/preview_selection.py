@@ -22,6 +22,8 @@ def source(scene):
         if video:
             return {"kind":"video","url":prefix+video["job"]+".mp4","job":video["job"],
                     "mode":mode, **({"external":video["external"]} if video.get("external") else {}),
+                    **({"timing_fit":video["timing_fit"]} if video.get("timing_fit") else {}),
+                    **({"handles":video["handles"]} if video.get("handles") else {}),
                     "stale":bool(video.get("stale")),"fallback":image}
     return {"kind":"image" if image else "empty","url":image,"job":still["job"] if still else ""}
 
