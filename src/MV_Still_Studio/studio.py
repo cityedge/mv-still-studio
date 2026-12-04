@@ -22,13 +22,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import comfy
+import prompt_enhancer
 import mimetypes
 import external_media
 import media
 import time
 import motion
 import video_reference
-import ltx
+import video_format
 import timeline
 import video_api
 import workflow_api
@@ -63,7 +64,7 @@ def uid():
 
 
 @contextmanager
-def db(*, read_only=False, timeout=25):
+def db(*, read_only=False, timeout=25, created_files=None):
     ctx=project_store.current()
     readonly=read_only or bool(ctx and ctx.readonly)
     path=DATA/"studio.sqlite"
@@ -77,6 +78,9 @@ def db(*, read_only=False, timeout=25):
             c.execute("UPDATE project_meta SET revision=revision+1,updated_at=? WHERE id=1",(project_store.now(),))
         c.commit()
     except BaseException:
+        # Remove uncommitted files while the write lock still protects shared reference blobs.
+        for path in reversed(created_files or ()):
+            path.unlink(missing_ok=True)
         c.rollback()
         raise
     finally:
@@ -123,6 +127,9 @@ def init():
         c.execute("BEGIN IMMEDIATE")
         if "anima_settings" not in {r["name"] for r in c.execute("PRAGMA table_info(cuts)")}:
             c.execute("ALTER TABLE cuts ADD COLUMN anima_settings TEXT DEFAULT '{}'")
+        for column in ("qwen_enhancer", "ltx_enhancer", "end_chosen", "end_settings"):
+            if column not in {r["name"] for r in c.execute("PRAGMA table_info(cuts)")}:
+                c.execute(f"ALTER TABLE cuts ADD COLUMN {column} TEXT")
         if "prompt_defaults" not in {r["name"] for r in c.execute("PRAGMA table_info(cuts)")}:
             c.execute("ALTER TABLE cuts ADD COLUMN prompt_defaults TEXT")
             for row in c.execute("SELECT pid,id,fields FROM cuts").fetchall():
@@ -187,7 +194,37 @@ def render_config(c, profile, still_size=None):
     return cfg
 
 
-def parse_input(raw):
+END_COLUMNS = ("end_image_prompt", "end_image_method", "end_image_profile", "end_reference_assets", "selected_end_image")
+
+
+def imported_end_settings(row, *, completed=False):
+    cid = row["cut_id"]
+    method = row.get("end_image_method") or "start"
+    profile = row.get("end_image_profile") or (comfy.QWEN21 if method == "start" else row.get("image_profile") or comfy.QWEN21)
+    prompt = row.get("end_image_prompt", "")
+    if not prompt.strip() and not completed:
+        raise ValueError(cid+"：FLF2Vの終了画像プロンプトが空です / Missing end_image_prompt")
+    if method == "start" and profile != comfy.QWEN21:
+        raise ValueError(cid+"：開始画像からの編集はQwen Image 2.1です / Use Qwen Image 2.1 for start-frame edits")
+    try:
+        refs = json.loads(row.get("end_reference_assets") or "[]")
+    except ValueError as exc:
+        raise ValueError(cid+"：end_reference_assets はファイル名のJSON配列です / Expected a JSON list") from exc
+    settings = {"source": method, "profile": profile, "prompt": prompt, "refs": refs}
+    try:
+        validate_end_settings(settings)
+        if bool(refs) != (method == "with_reference"):
+            raise ValueError("終了画像の参照方式と素材を確認 / Check last-frame references")
+        if "" in refs:
+            raise ValueError("Empty last-frame reference name")
+    except ValueError as exc:
+        raise ValueError(f"{cid} · {exc}") from exc
+    for name in refs:
+        video_reference.validate_filename(name, cid, "end_reference_assets")
+    return settings
+
+
+def parse_input(raw, *, completed=False):
     text = raw.lstrip("\ufeff").strip()
     if text.startswith(("[","{")):
         rows = json.loads(text)
@@ -213,6 +250,8 @@ def parse_input(raw):
             raise ValueError("cut_id 不明または重複 / Invalid or duplicate cut_id: "+key)
         seen.add(key)
         row["cut_id"]=key
+        if row.get("video_input_mode") == "flf2v":
+            imported_end_settings(row, completed=completed)
         if "video_msr_reference" in item:
             video_reference.validate_filename(item["video_msr_reference"], key)
         if "image_method" in row:
@@ -229,7 +268,7 @@ def parse_input(raw):
     return result
 
 
-def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False):
+def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,completed=False):
     default_model = None
     if from_import and initialize_canvas:
         motion.import_canvas(c, pid, rows)
@@ -238,7 +277,7 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False):
     # A cue created from SRT has no input-mode decision yet. A later import
     # must respect both previous cut sheets and a mode chosen on the board.
     initial_cues = set()
-    if from_import and active_timeline and any(r.get("video_input_mode")=="t2v" for r in rows):
+    if from_import and active_timeline and any(r.get("video_input_mode") in ("t2v","flf2v") for r in rows):
         initial_cues = active_timeline.keys() - timeline.production_scene_ids(c,pid)
     for row in rows:
         cid=row["cut_id"]
@@ -250,7 +289,7 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False):
         if active_timeline and not old:
             raise ValueError(cid+"：まずSRTにシーンを追加 / Add the scene via SRT first")
         f.pop("video_msr_reference",None)
-        f.update({k:v for k,v in row.items() if k not in ("aspect_ratio","video_input_mode","video_msr_reference")})
+        f.update({k:v for k,v in row.items() if k not in ("aspect_ratio","video_input_mode","video_msr_reference",*END_COLUMNS)})
         if video_changed and "video_source_image" not in row:
             f["video_source_image"] = ""
         if cid in active_timeline:
@@ -270,20 +309,28 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False):
             for key in defaults:
                 if key in row:
                     defaults[key] = row[key]
-        t2v = initial_t2v if not old or cid in initial_cues else bool(old["t2v"])
-        mode_set = not old or row.get("video_input_mode") in ("i2v","t2v") or timeline.has_production_prompt(f)
-        c.execute("""INSERT INTO cuts(pid,id,ord,fields,bindings,prompt_defaults,t2v,input_mode_set) VALUES(?,?,?,?,?,?,?,?)
+        initialize_mode = not old or cid in initial_cues
+        t2v = initial_t2v if initialize_mode else bool(old["t2v"])
+        flf = row.get("video_input_mode") == "flf2v" if initialize_mode else bool(old["flf2v"])
+        mode_set = not old or row.get("video_input_mode") in ("i2v","t2v","flf2v") or timeline.has_production_prompt(f)
+        c.execute("""INSERT INTO cuts(pid,id,ord,fields,bindings,prompt_defaults,t2v,flf2v,input_mode_set) VALUES(?,?,?,?,?,?,?,?,?)
                   ON CONFLICT(pid,id) DO UPDATE SET ord=excluded.ord,fields=excluded.fields,
                   bindings=excluded.bindings,prompt_defaults=excluded.prompt_defaults,t2v=excluded.t2v,
-                  input_mode_set=MAX(cuts.input_mode_set,excluded.input_mode_set)""",
-                  (pid,cid,order,dump(f),bindings,dump(defaults),int(t2v),int(mode_set)))
+                  flf2v=excluded.flf2v,input_mode_set=MAX(cuts.input_mode_set,excluded.input_mode_set)""",
+                  (pid,cid,order,dump(f),bindings,dump(defaults),int(t2v),int(flf),int(mode_set)))
+        if initialize_mode and flf:
+            end = imported_end_settings(row, completed=completed)
+            if default_model is None:
+                default_model = motion.project(c,pid)[0]["default_model"]
+            c.execute("""UPDATE cuts SET end_settings=?,video_model=CASE WHEN coalesce(nullif(video_model,''),?)='2.5'
+                         THEN video_model ELSE '2.5' END WHERE pid=? AND id=?""", (dump(end),default_model,pid,cid))
         if from_import and "video_msr_reference" in row:
             name = row["video_msr_reference"]
             video_reference.validate_filename(name, cid)
             reference = video_reference.settings(old) if old else dict(video_reference.OFF)
             if not name and not reference["enabled"]:
                 continue
-            model = old["video_model"] if old else ""
+            model = record(c,pid,cid)["video_model"] or ""
             if name:
                 if default_model is None:
                     default_model = motion.project(c,pid)[0]["default_model"]
@@ -300,7 +347,7 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False):
                       (dump(reference),model,pid,cid))
 
 
-def asset(c,pid,name,data):
+def asset(c,pid,name,data,*,preview=False,created=None,keep_existing=False):
     name=Path(name.replace("\\","/")).name
     ext=Path(name).suffix.lower()
     if ext not in (".jpg",".jpeg",".png",".webp") or not data:
@@ -308,9 +355,15 @@ def asset(c,pid,name,data):
     digest=hashlib.sha256(data).hexdigest()
     blob=digest+ext
     path=DATA/"refs"/blob
-    if not path.exists():
-        path.write_bytes(data)
-    c.execute("INSERT INTO refs VALUES(?,?,?) ON CONFLICT(pid,name) DO UPDATE SET blob=excluded.blob",(pid,name,blob))
+    previous=c.execute("SELECT blob FROM refs WHERE pid=? AND name=?",(pid,name)).fetchone()
+    if keep_existing and previous and previous[0]!=blob:
+        raise ValueError("同名の参照画像の内容が異なります / Conflicting reference image: "+name)
+    if not preview and not path.exists():
+        if created is not None:
+            created.extend((path,path.with_suffix(".part")))
+        atomic_image(path,data)
+    if not previous or previous[0]!=blob:
+        c.execute("INSERT INTO refs VALUES(?,?,?) ON CONFLICT(pid,name) DO UPDATE SET blob=excluded.blob",(pid,name,blob))
 
 
 def declared_slots(field, refs):
@@ -363,18 +416,23 @@ def state(c,pid):
         bindings=json.loads(r["bindings"])
         cuts.append({"id":r["id"],"order":r["ord"],"f":f,"chosen":r["chosen"],"assigned":bindings is not None,
                      "prompt_defaults":json.loads(r["prompt_defaults"]), "anima":comfy.anima.scene_selection(r),
+                     "qwen_enhancer":prompt_enhancer.scene_value(r,"qwen_enhancer"),
+                     "end_chosen":r["end_chosen"] if "end_chosen" in r.keys() else None,
+                     "flf2v":motion.first_last(r), "end_settings":prompt_enhancer.scene_value(r,"end_settings"),
                      "refs":bindings if bindings is not None else guess_bindings(f,refs),"takes":[]})
     by_id={s["id"]:s for s in cuts}
     # A project locked by another Studio may be opened read-only before its schema is upgraded.
     elapsed = "elapsed_ms" if any(r["name"] == "elapsed_ms" for r in c.execute("PRAGMA table_info(takes)")) else "NULL"
     for r in c.execute(f"""SELECT n,cut,job,status,seed,editseed,image,detail,started_at,{elapsed} AS elapsed_ms,
             json_extract(snapshot,'$.external.path') AS external_path, json_extract(snapshot,'$.source') AS bundle_path,
+            json_extract(snapshot,'$.still_role') AS still_role,
             CASE WHEN json_type(snapshot,'$.config')='object'
                  THEN COALESCE(json_extract(snapshot,'$.config.profile'), ?)
                  ELSE NULLIF(json_extract(snapshot,'$.f.image_profile'),'generic-image') END AS profile,
             json_extract(snapshot,'$.config.workflow_settings.variant') AS variant,
             json_extract(snapshot,'$.anima.adapter') AS anima_adapter, json_extract(snapshot,'$.anima.lora.name') AS anima_lora,
-            CASE WHEN json_type(snapshot,'$.names')='array' THEN json_array_length(snapshot,'$.names')
+            CASE WHEN json_extract(snapshot,'$.start_source') IS NOT NULL THEN 1
+                 WHEN json_type(snapshot,'$.names')='array' THEN json_array_length(snapshot,'$.names')
                  WHEN json_type(snapshot,'$.blobs')='array' THEN json_array_length(snapshot,'$.blobs')
                  WHEN json_extract(snapshot,'$.f.image_method')='direct' THEN 0 END AS ref_count,
             json_extract(snapshot,'$.config.still_size[0]') AS width, json_extract(snapshot,'$.config.still_size[1]') AS height
@@ -386,7 +444,9 @@ def state(c,pid):
                           comfy.TEMPLATES[p]["6"]["inputs"][axis]) for axis in ("width", "height")]
                       for p, cfg in configs.items()}
     result={"video":video,"projects":projects,"pid":pid,"cuts":cuts,"refs":list(refs),"config":configs[comfy.QWEN21],"configs":configs,
-            "workflow_sizes":workflow_sizes,"anima_loras":comfy.anima.registry(anima_registry_path())}
+            "workflow_sizes":workflow_sizes,"anima_loras":comfy.anima.registry(anima_registry_path()),
+            "enhancer_presets":{comfy.ANIMA: comfy.anima.ENHANCER["presets"], comfy.QWEN21: prompt_enhancer.QWEN["presets"],
+                                "ltx25": prompt_enhancer.LTX["presets"]}}
     if project_store.MANAGER:
         manager=project_store.MANAGER;ctx=project_store.current()
         import project_home
@@ -401,6 +461,33 @@ def state(c,pid):
 
 
 
+def image_requests(c, pid, ids, body, update=None):
+    role = body.get("role", "batch")
+    if role not in ("batch", "start", "end"):
+        raise ValueError("Invalid still role")
+    for cid in ids:
+        row = record(c,pid,cid)
+        if role == "batch" and motion.text_input(row):
+            continue
+        fields = json.loads(row["fields"])
+        if update:
+            fields.update(update["fields"])
+        if role != "end":
+            yield cid, row, fields, "start", False
+        if role == "end" or (role == "batch" and motion.first_last(row)):
+            end = body.get("end_update",{}).get("settings") if body.get("end_update") else None
+            end = end if end is not None else prompt_enhancer.scene_value(row, "end_settings") or {}
+            source = end.get("source","start")
+            if source not in ("start","direct","with_reference") or not str(end.get("prompt","")).strip():
+                raise ValueError(cid+"：終了画像のプロンプトを入力してください / Set a last-frame prompt")
+            profile = comfy.QWEN21 if source == "start" else end.get("profile") or renderer_for(fields)
+            refs = end.get("refs",[]) if source == "with_reference" else []
+            fields = {**fields,"image_prompt":end["prompt"],"image_profile":profile,
+                      "image_method":"with_reference" if source == "start" else source,
+                      "reference_assets":"","image_edit_prompt":"","image_bindings":"","image_controls":""}
+            yield cid, {**dict(row),"bindings":dump(refs)}, fields, "end", source=="start"
+
+
 def enqueue(c,body,verified_configs):
     pid=project(c,body["pid"])
     still_size=motion.project(c,pid)[0].get("still_size")
@@ -413,8 +500,14 @@ def enqueue(c,body,verified_configs):
     if fixed is not None:
         if count!=1 or len(fixed)!=2 or any(type(x)!=int or x<0 or x>MAX_SEED for x in fixed):
             raise ValueError("Seed範囲または枚数を確認 / Invalid fixed seeds or count")
-    for cid in ids:
-        row=record(c,pid,cid); f=json.loads(row["fields"])
+    starts = {}
+    total = 0
+    requests = list(image_requests(c,pid,ids,body))
+    if not requests:
+        raise ValueError("静止画生成の対象シーンがありません / No scenes require stills")
+    if "_roles" in verified_configs and [(r[0],r[3],r[4]) for r in requests] != verified_configs["_roles"]:
+        raise ValueError("画像の入力方式が変更されました / Frame settings changed; retry generation")
+    for cid,row,f,role,from_start in requests:
         method=f["image_method"]
         if not f.get("image_prompt","").strip():raise ValueError(cid+" · Missing still prompt")
         assigned=json.loads(row["bindings"])
@@ -429,7 +522,7 @@ def enqueue(c,body,verified_configs):
             comfy.anima.validate_request(method, f, names)
         if f.get("image_controls","").strip():
             raise ValueError(cid+"：追加設定を確認。MVPは同梱ワークフローの設定で生成します / Review non-empty image_controls in editor")
-        if method!="direct" and (not names or any(n not in refs for n in names)):
+        if method!="direct" and not from_start and (not names or any(n not in refs for n in names)):
             raise ValueError(cid+"：編集画面で参照画像を割り当ててください / Assign reference images in Edit")
         if method in TWO and not f.get("image_edit_prompt","").strip():
             raise ValueError(cid+"：編集用プロンプトが必要です / Missing edit prompt")
@@ -441,18 +534,44 @@ def enqueue(c,body,verified_configs):
         def check_slots(text,available):
             for n in re.findall(r"<image(\d+)>",text,re.I):
                 if not 1<=int(n)<=available:raise ValueError(cid+"：参照番号が実入力を超えています / Check image slots")
-        check_slots(f["image_prompt"],len(slots) if method=="with_reference" else 0)
+        check_slots(f["image_prompt"],1 if from_start else len(slots) if method=="with_reference" else 0)
         if method in TWO: check_slots(f["image_edit_prompt"],nslots)
         snap={"f":f,"names":slots,"blobs":[refs[n] for n in slots],"config":config}
+        key = (cid,role) if role=="end" else cid
+        if role=="end":
+            snap["still_role"]="end"
+        if profile == comfy.QWEN21:
+            enabled = qwen_enhancement(row, config)
+            if "_qwen" in verified_configs and verified_configs["_qwen"].get(key) != enabled:
+                raise ValueError("エンハンサー設定が変更済みです / Enhancer settings changed; retry generation")
+            if enabled:
+                snap["enhancer"] = enabled
         if profile == comfy.ANIMA:
             snap["anima"] = comfy.anima.effective(config, comfy.anima.scene_selection(row), method, entries)
-            if "_anima" in verified_configs and verified_configs["_anima"].get(cid) != snap["anima"]:
+            if "_anima" in verified_configs and verified_configs["_anima"].get(key) != snap["anima"]:
                 raise ValueError("Animaの設定が変わりました。もう一度生成してください / Anima settings changed; retry generation")
-        for _ in range(count):
+        for index in range(count):
+            job=uid()
+            if role=="start":
+                starts[cid,index]=job
+            elif from_start:
+                source=starts.get((cid,index)) or row["chosen"]
+                if not starts.get((cid,index)):
+                    chosen=c.execute("SELECT image,snapshot FROM takes WHERE pid=? AND cut=? AND job=? AND status IN ('done','imported')",
+                                     (pid,cid,source)).fetchone()
+                    if not chosen or not chosen["image"] or not external_media.candidate_path(DATA,"images",chosen["image"],chosen["snapshot"]).is_file():
+                        raise ValueError(cid+"：利用できる開始画像を採用してください / Choose an available first frame")
+                snap["start_source"]=source
             seeds=fixed if fixed is not None else [secrets.randbelow(MAX_SEED+1),secrets.randbelow(MAX_SEED+1)]
             c.execute("INSERT INTO takes(pid,cut,job,status,snapshot,seed,editseed,created) VALUES(?,?,?,'queued',?,?,?,?)",
-                      (pid,cid,uid(),dump(snap),*seeds,time.time_ns()))
-    return len(ids)*count
+                      (pid,cid,job,dump(snap),*seeds,time.time_ns()))
+            total+=1
+    return total
+
+
+def qwen_enhancement(row, config, update=None):
+    selected = (update or {}).get("qwen_enhancer", prompt_enhancer.scene_value(row, "qwen_enhancer"))
+    return prompt_enhancer.plan(prompt_enhancer.QWEN, selected or config.get("enhancer"))
 
 
 def preflight(body):
@@ -462,21 +581,25 @@ def preflight(body):
         raise ValueError("シーンを選択 / Select scenes")
     if update is not None and (not isinstance(update, dict) or ids != [update.get("cut")]):
         raise ValueError("編集と生成の対象が一致しません / Edit and render targets differ")
+    if body.get("end_update") and (body.get("role")!="end" or ids!=[body["end_update"].get("cut")]):
+        raise ValueError("終了画像の編集対象が変更されました / Last-frame edit target changed")
     configs = {}
     routes = {}
     active = {}
+    qwen = {}
     entries = None
     with db() as c:
         pid = project(c, body["pid"])
         still_size = motion.project(c, pid)[0].get("still_size")
-        for cid in dict.fromkeys(ids):
-            row = record(c,pid,cid)
-            f = json.loads(row["fields"])
-            if update:
-                f.update(update["fields"])
+        roles = []
+        for cid,row,f,role,from_start in image_requests(c,pid,dict.fromkeys(ids),body,update):
+            roles.append((cid,role,from_start))
+            key = (cid,role) if role=="end" else cid
             profile = renderer_for(f)
             if profile not in configs:
                 configs[profile] = render_config(c,profile,still_size)
+            if profile == comfy.QWEN21:
+                qwen[key] = qwen_enhancement(row, configs[profile], update)
             if profile == comfy.ANIMA:
                 overrides = comfy.anima.scene_selection(row)
                 if update and "anima" in update:
@@ -484,17 +607,52 @@ def preflight(body):
                 if entries is None:
                     entries = comfy.anima.registry(anima_registry_path())
                 options = comfy.anima.effective(configs[profile], overrides, f["image_method"], entries)
-                active[cid] = options
-                routes[dump(options)] = options
+                active[key] = options
+                render_options = {key: value for key, value in options.items() if key != "enhancer"}
+                routes[dump(render_options)] = render_options
     for profile,config in configs.items():
         if profile == comfy.ANIMA:
+            enabled = next((opt["enhancer"] for opt in active.values() if opt.get("enhancer")), None)
+            if enabled:
+                prompt_enhancer.check_server(config["url"], enabled)
             for options in routes.values():
                 comfy.active_anima_graph(config, "", 1, ["reference.png"] if "adapter" in options else [], "check", options)
         else:
             comfy.template_for(config)
+            if profile == comfy.QWEN21 and any(qwen.values()):
+                prompt_enhancer.check_server(config["url"], next(s for s in qwen.values() if s))
+    if body.get("role","batch")=="batch" or any(role=="end" for _,role,_ in roles):
+        configs["_roles"] = roles
+    if qwen:
+        configs["_qwen"] = qwen
     if active:
         configs["_anima"] = active
     return configs
+
+
+def validate_end_settings(settings):
+    if not isinstance(settings,dict) or settings.get("source") not in ("start","direct","with_reference"):
+        raise ValueError("終了画像の方式を選択 / Select a last-frame method")
+    if settings.get("profile") not in CONFIG_IDS or not isinstance(settings.get("prompt"),str):
+        raise ValueError("終了画像のモデル・プロンプトを確認 / Check last-frame settings")
+    refs=settings.get("refs",[])
+    if not isinstance(refs,list) or not all(isinstance(name,str) for name in refs):
+        raise ValueError("Invalid reference list")
+    if settings["source"]=="with_reference":
+        if settings["profile"]==comfy.ORIGINAL:
+            raise ValueError("初代Qwenは直接生成を選んでください / Original Qwen requires direct generation")
+        if settings["profile"]==comfy.ANIMA and len(refs)>1:
+            raise ValueError("Animaの参照画像は1枚です / Anima supports one reference")
+    return {"source":settings["source"],"profile":settings["profile"],"prompt":settings["prompt"],"refs":refs}
+
+
+def save_end_settings(c,pid,body):
+    row=record(c,pid,body["cut"])
+    if prompt_enhancer.scene_value(row,"end_settings")!=body.get("original"):
+        raise ValueError("終了画像の設定が変更されています / Reopen last-frame settings")
+    settings = validate_end_settings(body["settings"])
+    c.execute("UPDATE cuts SET end_settings=? WHERE pid=? AND id=?",
+              (dump(settings),pid,body["cut"]))
 
 
 def save_scene(c,body):
@@ -503,6 +661,9 @@ def save_scene(c,body):
     # An open editor should not overwrite a later import from another tab.
     if body.get("original") != f:
         raise ValueError("内容が更新されています。再度編集を開いてください / Scene changed. Reopen editor.")
+    if "qwen_enhancer" in body:
+        prompt_enhancer.save_scene(c,body["pid"],body["cut"],"qwen_enhancer",prompt_enhancer.QWEN,
+                                   body["qwen_enhancer"],body.get("original_qwen_enhancer"))
     if "anima" in body:
         if body.get("original_anima") != comfy.anima.scene_selection(row):
             raise ValueError("Anima設定が更新されています / Reopen the scene's Anima settings")
@@ -534,10 +695,31 @@ def render(row, server=None):
     def upload(path):
         return comfy.upload(server,path,path.stem)
     input_paths=[DATA/"refs"/x for x in snap["blobs"]]
+    if snap.get("start_source"):
+        with db(read_only=True) as c:
+            source=c.execute("SELECT image,snapshot FROM takes WHERE job=? AND cut=? AND status IN ('done','imported')",
+                             (snap["start_source"],row["cut"])).fetchone()
+        if not source or not source["image"]:
+            raise ValueError("元の開始画像が完成していません / The paired starting still did not finish")
+        input_paths=[external_media.candidate_path(DATA,"images",source["image"],source["snapshot"])]
     method=f["image_method"]
+    setting = snap.get("anima", {}).get("enhancer") if is_anima else snap.get("enhancer")
+    def enhanced(field):
+        text = f[field]
+        if not setting:
+            return text
+        progress("enhance.prepare")
+        addition = prompt_enhancer.generate_text(server, setting, text,
+            lambda ticket: update_job("takes", row["job"], ticket=ticket, detail="enhance.submitted"),
+            lambda stage: progress("enhance." + stage))
+        result = prompt_enhancer.combine(text, addition)
+        snap["edit_prompt_enhancement" if field == "image_edit_prompt" else "prompt_enhancement"] = result
+        update_job("takes", row["job"], snapshot=dump(snap))
+        return result["prompt"]
+    text = enhanced("image_prompt")
     if method in TWO:
         # An edit-prompt change at the same base seed reuses the identical clean first pass.
-        base=comfy.graph(template,f["image_prompt"],row["seed"],[],True,"base")
+        base=comfy.graph(template,text,row["seed"],[],True,"base")
         key=hashlib.sha256(dump([server,base]).encode()).hexdigest()
         path=DATA/"cache"/(key+".png")
         if not path.exists():
@@ -548,7 +730,7 @@ def render(row, server=None):
             diagnostics.record("event","studio_base_cache_hit",key=key)
         progress("upload")
         inputs=[upload(path)]+[upload(p) for p in input_paths]
-        nodes=comfy.graph(template,f["image_edit_prompt"],row["editseed"],inputs,False,row["job"])
+        nodes=comfy.graph(template,enhanced("image_edit_prompt"),row["editseed"],inputs,False,row["job"])
         if config.get("still_size") and config.get("profile") == comfy.QWEN21:
             comfy.match_edit_canvas(nodes, config["still_size"], input_paths)
     else:
@@ -556,9 +738,13 @@ def render(row, server=None):
             progress("upload")
         names = [upload(p) for p in input_paths]
         if is_anima:
-            nodes = comfy.active_anima_graph(config, f["image_prompt"], row["seed"], names, row["job"], snap.get("anima", {}))
+            options = snap.get("anima", {})
+            nodes = comfy.active_anima_graph(config, text, row["seed"], names, row["job"], options)
+            if options.get("enhancer"):
+                snap["prompt_enhancement"]["prompt"] = nodes["11" if names else "5"]["inputs"]["text"]
+                update_job("takes", row["job"], snapshot=dump(snap))
         else:
-            nodes=comfy.graph(template,f["image_prompt"],row["seed"],names,True,row["job"])
+            nodes=comfy.graph(template,text,row["seed"],names,True,row["job"])
     data=submit(nodes,"edit" if method in TWO else "draw")
     filename=row["job"]+".png"
     recipe = {
@@ -577,6 +763,7 @@ def render(row, server=None):
                 recipe["models"]["lora_name"] = node["inputs"]["lora_name"]
     if method in TWO:
         recipe.update(image_edit_prompt=f["image_edit_prompt"], edit_seed=row["editseed"])
+    recipe.update({key:snap[key] for key in ("enhancer","prompt_enhancement","edit_prompt_enhancement","still_role","start_source") if key in snap})
     if config.get("still_size"):
         recipe["requested_size"] = config["still_size"]
     atomic_image(DATA/"images"/filename,png_with_recipe(data, recipe))
@@ -621,12 +808,19 @@ def background(fn):
     threading.Thread(target=run,daemon=True).start()
 
 
-def choose_take(c,pid,job,clear=False):
+def choose_take(c,pid,job,clear=False,role=None):
     tk=c.execute("SELECT cut FROM takes WHERE job=? AND pid=? AND status IN ('done','imported') AND image IS NOT NULL",
                  (job,pid)).fetchone()
     if not tk:
         raise ValueError("完成画像を選択 / Choose a finished image")
-    if clear:
+    if role=="end":
+        if clear:
+            c.execute("UPDATE cuts SET end_chosen=NULL WHERE pid=? AND id=? AND end_chosen=?",(pid,tk["cut"],job))
+        else:
+            c.execute("UPDATE cuts SET end_chosen=? WHERE pid=? AND id=?",(job,pid,tk["cut"]))
+    elif role not in (None,"start"):
+        raise ValueError("Invalid adoption role")
+    elif clear:
         c.execute("UPDATE cuts SET chosen=NULL WHERE pid=? AND id=? AND chosen=?",(pid,tk["cut"],job))
     else:
         c.execute("UPDATE cuts SET chosen=?,t2v=0 WHERE pid=? AND id=?",(job,pid,tk["cut"]))
@@ -635,16 +829,20 @@ def choose_take(c,pid,job,clear=False):
 def choose_latest(c,pid):
     project(c,pid)
     rows = c.execute("""
-        SELECT takes.job, latest.cut FROM (
-            SELECT t.cut, MAX(t.n) AS n FROM takes t
+        SELECT takes.job, latest.cut, latest.role FROM (
+            SELECT t.cut, COALESCE(json_extract(t.snapshot,'$.still_role'),'start') AS role, MAX(t.n) AS n FROM takes t
             JOIN cuts s ON s.pid=t.pid AND s.id=t.cut
-            WHERE t.pid=? AND s.archived=0 AND s.t2v=0 AND s.chosen IS NULL AND (t.status='done' OR (t.status='imported' AND json_extract(t.snapshot,'$.external.path') IS NOT NULL)) AND t.image IS NOT NULL
-            GROUP BY t.cut
+            WHERE t.pid=? AND s.archived=0 AND s.t2v=0 AND t.image IS NOT NULL
+              AND (t.status='done' OR (t.status='imported' AND json_extract(t.snapshot,'$.external.path') IS NOT NULL))
+              AND ((role='start' AND s.chosen IS NULL AND t.job IS NOT s.end_chosen)
+                OR (role='end' AND s.flf2v=1 AND s.end_chosen IS NULL AND t.job IS NOT s.chosen))
+            GROUP BY t.cut,role
         ) AS latest JOIN takes ON takes.n=latest.n
     """, (pid,)).fetchall()
-    c.executemany("UPDATE cuts SET chosen=? WHERE pid=? AND id=? AND chosen IS NULL AND t2v=0",
-                  ((r["job"],pid,r["cut"]) for r in rows))
-    return len(rows)
+    for role,column in (("start","chosen"),("end","end_chosen")):
+        c.executemany(f"UPDATE cuts SET {column}=? WHERE pid=? AND id=? AND {column} IS NULL",
+                      ((r["job"],pid,r["cut"]) for r in rows if r["role"]==role))
+    return len({r["cut"] for r in rows})
 
 
 def export_project(c,pid):
@@ -652,31 +850,50 @@ def export_project(c,pid):
     cfg = motion.project(c,pid)[0]
     rows=[]; files=[]; log=[]
     for cut in c.execute("SELECT * FROM cuts WHERE pid=? AND archived=0 ORDER BY ord,id",(pid,)):
-        f=json.loads(cut["fields"]); prev=f.get("selected_image",""); f["selected_image"]=""
+        f=json.loads(cut["fields"])
+        f["selected_image"]=""
         reference = video_reference.settings(cut)
         f["video_msr_reference"] = reference["name"] if reference["enabled"] else ""
         if motion.text_input(cut):
             f["video_input_mode"]="t2v"
+        elif motion.first_last(cut):
+            end = prompt_enhancer.scene_value(cut, "end_settings") or {}
+            method = end.get("source","start")
+            f.update(video_input_mode="flf2v", end_image_method=method,
+                     end_image_prompt=end.get("prompt",""),
+                     end_image_profile=comfy.QWEN21 if method=="start" else end.get("profile",""),
+                     end_reference_assets=dump(end.get("refs",[])) if method=="with_reference" else "",
+                     selected_end_image="")
         if "lyric" in f:
             f["lyric"] = timeline.lyric_text(f["lyric"], f)
-        if cut["chosen"]:
-            tk=c.execute("SELECT * FROM takes WHERE pid=? AND cut=? AND job=?",(pid,cut["id"],cut["chosen"])).fetchone()
-            path=external_media.candidate_path(DATA,"images",tk["image"],tk["snapshot"]); out="stills/"+cut["id"]+"_"+tk["job"][:12]+".png"
-            if not path.is_file():raise ValueError("採用画像がありません / Missing chosen still: "+cut["id"])
-            files.append((path,out,bool(json.loads(tk["snapshot"]).get("external")))); f["selected_image"]=out
+        reviewed_source=f.get("video_source_image")
+        if reviewed_source:
+            f["video_source_image"]=""
+        for field in motion.adopted_image_fields(f):
+            last=field=="selected_end_image"
+            job=cut["end_chosen" if last else "chosen"]
+            if not job or motion.text_input(cut):
+                continue
+            tk=c.execute("SELECT * FROM takes WHERE pid=? AND cut=? AND job=?",(pid,cut["id"],job)).fetchone()
+            if not tk or not tk["image"]:
+                raise ValueError("採用画像がありません / Missing chosen still: "+cut["id"])
+            path=external_media.candidate_path(DATA,"images",tk["image"],tk["snapshot"])
+            if not path.is_file():
+                raise ValueError("採用画像がありません / Missing chosen still: "+cut["id"])
+            suffix="_end_" if last else "_"
+            out=f"stills/{cut['id']}{suffix}{job[:12]}.png"
             snap=json.loads(tk["snapshot"])
-            if "elapsed_ms" in tk.keys() and tk["elapsed_ms"] is not None:
+            files.append((path,out,bool(snap.get("external"))))
+            f[field]=out
+            if tk["elapsed_ms"] is not None:
                 snap["elapsed_ms"] = tk["elapsed_ms"]
+            log.append({**snap,"cut_id":cut["id"],field:out,"seed":tk["seed"],"edit_seed":tk["editseed"]})
+            if last:
+                continue
             if "f" in snap:
                 for k in (*IMAGE_FIELDS,"shot_ja"):f[k]=snap["f"].get(k,"")
-            log.append({**snap,"cut_id":cut["id"],"selected_image":out,"seed":tk["seed"],"edit_seed":tk["editseed"]})
-            aliases={out,snap.get("source","")}
-            if f.get("video_source_image") and f["video_source_image"] in aliases:
+            if reviewed_source and reviewed_source in (out,snap.get("source")):
                 f["video_source_image"]=out
-            elif f.get("video_source_image"):
-                f["video_source_image"]=""
-        elif f.get("video_source_image"):
-            f["video_source_image"]=""
         if cfg.get("cut_aspect_ratio"):
             f["aspect_ratio"] = cfg["cut_aspect_ratio"]
         rows.append(f)
@@ -708,8 +925,8 @@ def export_project(c,pid):
                       "exchange_id":uid(),"project_revision":revision,"created_at":project_store.now(),
                       "images":images,
                       "canvas":{"aspect_ratio":cfg.get("cut_aspect_ratio"), "still_size":cfg.get("still_size"),
-                                "video_size":list(ltx.dimensions(cfg))},
-                      "video_generation":video_models.handoff(c,pid,motion.project(c,pid)[0])}
+                                "video_size":list(video_format.project_size(cfg))},
+                      "video_generation":video_models.handoff(c,pid,cfg)}
             z.writestr("project_context.json",json.dumps(manifest,ensure_ascii=False,indent=2))
     return outbuf.getvalue()
 
@@ -800,7 +1017,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_bytes(wav,"audio/wav")
             if path=="/api/preview-audio":
                 with db() as c:
-                    _,audio,_=motion.project(c,project(c,q.get("pid",[""])[0]))
+                    _,audio,_=video_format.read_project(c,project(c,q.get("pid",[""])[0]))
                 if not audio or q.get("key",[""])[0]!=audio or Path(audio).name!=audio:
                     raise ValueError("原曲を再読み込みしてください / Refresh the audio master")
                 return video_api.file_response(self,DATA/"audio"/audio,content_type="audio/wav")
@@ -1030,6 +1247,14 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("サイズが変更されています。設定を開き直してください / Size changed. Reopen settings.")
                     cfg.update(still_size=size, still_size_manual=True)
                     motion.store_project(c,pid,cfg,audio,name)
+                elif u.path=="/api/qwen-enhancer":
+                    project(c,body["pid"])
+                    key = CONFIG_IDS[comfy.QWEN21]
+                    config = json.loads(c.execute("SELECT config FROM settings WHERE id=?", (key,)).fetchone()[0])
+                    if config.get("enhancer") != body.get("original"):
+                        raise ValueError("作品設定が更新されています / Reopen the project settings")
+                    config["enhancer"] = prompt_enhancer.selection(prompt_enhancer.QWEN, body["selection"])
+                    c.execute("UPDATE settings SET config=? WHERE id=?", (dump(config), key))
                 elif u.path=="/api/anima-defaults":
                     project(c,body["pid"])
                     key = CONFIG_IDS[comfy.ANIMA]
@@ -1039,14 +1264,17 @@ class Handler(BaseHTTPRequestHandler):
                     config["anima_defaults"] = comfy.anima.selection(body["selection"])
                     c.execute("UPDATE settings SET config=? WHERE id=?", (dump(config), key))
                 elif u.path=="/api/scene":save_scene(c,body)
+                elif u.path=="/api/end-settings":save_end_settings(c,body["pid"],body)
                 elif u.path=="/api/generate":
                     if body.get("scene_update"):
                         save_scene(c,{**body["scene_update"],"pid":body["pid"]})
+                    if body.get("end_update"):
+                        save_end_settings(c,body["pid"],body["end_update"])
                     res={"count":enqueue(c,body,verified_configs)}
                 elif u.path=="/api/choose-latest":
                     res={"count":choose_latest(c,body["pid"])}
                 elif u.path=="/api/choose":
-                    choose_take(c,body["pid"],body["job"],body.get("clear",False))
+                    choose_take(c,body["pid"],body["job"],body.get("clear",False),body.get("role"))
                 elif u.path=="/api/stop":
                     c.execute("UPDATE post_jobs SET status='cancelled' WHERE pid=? AND status='queued'",(body["pid"],))
                     c.execute("UPDATE clips SET status='cancelled' WHERE pid=? AND status='queued'",(body["pid"],))

@@ -6,7 +6,6 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 import comfy
-import ltx
 import media
 import upscale_stream
 import video_progress
@@ -33,7 +32,7 @@ def requirements(info, runtime=None):
             row.update(package="ComfyUI-KandinskySR", url=REPO)
         rows.append(row)
     for field, (folder, filename) in FILES.items():
-        choices = ltx.choices_from_info(info or {}, LOADER, field)
+        choices = comfy.choices_from_info(info or {}, LOADER, field)
         matches = [n for n in choices if n.replace("\\", "/").split("/")[-1] == filename]
         preferred = [n for n in matches if n.replace("\\", "/") == "kandinsky-sr/" + filename]
         found = preferred or matches
@@ -101,7 +100,7 @@ def process(source, work, settings, spec, report, cancelled):
             comfy.api(server, "/api/jobs/"+ticket+"/cancel", {})
             raise upscale_stream.Cancelled("中止しました / Cancelled")
     record = video_progress.wait(server,ticket,graph,"upscale",report,check_cancel=cancel_remote)
-    item = ltx.history_video(record,ticket,"4")
+    item = comfy.history_video(record,ticket,"4")
     report("Kandinsky · 処理済み動画を取得 / Downloading video")
     native = work/"native.mp4"
     query = urlencode({k:item[k] for k in ("filename","subfolder","type") if k in item})

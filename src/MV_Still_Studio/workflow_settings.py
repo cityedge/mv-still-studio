@@ -10,9 +10,8 @@ from pathlib import Path
 import comfy
 import hidream_o1
 import anima
-import ltx
-import ltx_graph
-import ltx_msr
+import ltx_config
+import video_models
 
 VERSION = 1
 VIDEO = "ltx23"
@@ -118,7 +117,7 @@ def video_fields(graph):
                              ("271:211", "model_name", "upscale_model_name")):
         add(node, field, key)
     if "msr:loader" in graph:
-        fields.update(ltx_msr.FIELDS)
+        fields.update(video_models.require_ltx().ltx_msr.FIELDS)
     for num, sampler, schedule, inplace, guider in ((1, "218:186", "218:209", "218:222", "218:185"),
                                                    (2, "219:187", "219:208", "219:221", "219:188")):
         add(sampler, "sampler_name", f"pass{num}_sampler_name")
@@ -154,7 +153,7 @@ def initial_qwen_backbone(target, variant, info):
     if variant == "standard":
         return comfy.default_config(target)["unet_name"]
     default = comfy.QWEN_GGUF_DEFAULTS[target]
-    models = ltx.choices_from_info(info, "UnetLoaderGGUF", "unet_name")
+    models = comfy.choices_from_info(info, "UnetLoaderGGUF", "unet_name")
     candidates = []
     for model in models:
         basename = model.replace("\\", "/").rsplit("/", 1)[-1]
@@ -207,11 +206,12 @@ def make_form(target, config, variant, trial, lora_count, info):
         test = {(n, f) for n, obj in graph.items() for f, v in obj["inputs"].items()
                 if f in ("prompt", "negative_prompt", "text", "image", "seed", "filename_prefix") and not isinstance(v, list)}
         return graph, fields, test
-    if str(ltx.model_options(config["options"])["ltx_version"]) != VIDEOS[target]:
+    ltx_graph = video_models.require_ltx().ltx_graph
+    if str(ltx_config.model_options(config["options"])["ltx_version"]) != VIDEOS[target]:
         fail("LTX template and settings versions differ / テンプレートとモデルの版が異なります")
     if type(lora_count) is not int or not 0 <= lora_count <= 20:
         fail("Invalid LoRA slots / LoRA枠数は0〜20")
-    opts = ltx.model_options(config["options"])
+    opts = ltx_config.model_options(config["options"])
     if bool(opts["use_gguf_model"]) != (variant == "gguf"):
         opts["workflow_values"] = {k: v for k, v in opts.get("workflow_values", {}).items()
                                    if not k.startswith("node:271:215.")}
@@ -384,8 +384,8 @@ def issue(target, config, variant, trial, lora_count, info, language="ja"):
         inputs = graph["4"]["inputs"]
         if not set(inputs).issubset(input_specs(info.get("AnimaRefAdapter", {}))):
             fail("SnapRef対応ノードが必要です / Update ComfyUI-Anima-Ref-Adapter for SnapRef")
-        installed = set(ltx.choices_from_info(info, "LoraLoaderModelOnly", "lora_name"))
-        choices = [name for name in ltx.choices_from_info(info, "AnimaRefAdapter", "lora_name") if name in installed]
+        installed = set(comfy.choices_from_info(info, "LoraLoaderModelOnly", "lora_name"))
+        choices = [name for name in comfy.choices_from_info(info, "AnimaRefAdapter", "lora_name") if name in installed]
         if anima.SNAPREF not in choices:
             matches = [name for name in choices if name.replace(chr(92), "/").rsplit("/", 1)[-1] == anima.SNAPREF]
             if len(matches) != 1:
@@ -561,7 +561,7 @@ def imported_config(current, contract, values):
         if target in (comfy.HIDREAM, comfy.ANIMA):
             image_template(config)
     else:
-        options = ltx.model_options(config["options"])
+        options = ltx_config.model_options(config["options"])
         options.update(ltx_version=VIDEOS[target], use_gguf_model=contract["variant"] == "gguf",
                        use_custom_loras=bool(contract["lora_count"]), lora_count=contract["lora_count"])
         options["workflow_values"] = {k: v for k, v in values.items() if k.startswith("node:")}

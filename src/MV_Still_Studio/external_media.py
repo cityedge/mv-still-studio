@@ -27,6 +27,15 @@ def candidate_path(root, folder, filename, snapshot):
     return root / folder / filename
 
 
+def frame_guide(root, snap, key, draft_job=None):
+    relative = snap.get(key + "_external")
+    if not relative:
+        return root / "images" / snap[key]
+    if draft_job and snap.get("end_still"):
+        return root / "jobs" / draft_job / (key + "-guide.png")
+    return material_path(root, relative, "image")
+
+
 def png_bytes(path):
     from PIL import Image, ImageOps
     with Image.open(path) as image:

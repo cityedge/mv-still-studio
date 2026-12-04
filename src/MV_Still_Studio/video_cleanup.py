@@ -10,7 +10,8 @@ import project_store
 PICKS = {"rough": "rough_pick", "draft": "draft_pick", "final": "final_pick"}
 ALL_PICKS = {**PICKS, "image": "chosen", "upscale": "upscale_pick"}
 TABLES = {**dict.fromkeys(PICKS, "clips"), "image": "takes", "upscale": "post_jobs"}
-KINDS = ("unadopted", "finished-bases", "unadopted-stills", "single")
+CANCELLED_MODES = {"cancelled-video": set(PICKS) | {"upscale"}, "cancelled-stills": {"image"}}
+KINDS = ("unadopted", "finished-bases", "unadopted-stills", "single", *CANCELLED_MODES)
 
 
 def owned_paths(root, job, mode):
@@ -31,6 +32,7 @@ def owned_paths(root, job, mode):
     paths += [Path(folders.get("jobs", "jobs"))/job/name for name in ("scene.wav", "conditioning.wav")]
     if mode == "draft":
         paths.append(Path(folders.get("latents", "latents"))/(job+".safetensors"))
+        paths.extend(Path(folders.get("jobs","jobs"))/job/name for name in ("image-guide.png","end_image-guide.png"))
     return [p.as_posix() for p in paths]
 
 
@@ -59,10 +61,12 @@ def receipt(row):
         return None
 
 
-def plan(c, pid, root, kind, target=None):
+def plan(c, pid, root, kind, target=None, *, include_unpicked=False):
     if kind not in KINDS:
         raise ValueError("Unknown video cleanup operation")
-    cuts = {r["id"]: r for r in c.execute("SELECT * FROM cuts WHERE pid=?", (pid,))}
+    if type(include_unpicked) is not bool or (include_unpicked and kind not in ("unadopted", "unadopted-stills")):
+        raise ValueError("削除対象の指定が不正です / Invalid cleanup scope")
+    cuts = {r["id"]: {"end_chosen":None, **dict(r)} for r in c.execute("SELECT * FROM cuts WHERE pid=?", (pid,))}
     clips = {r["job"]: dict(r) for r in c.execute("SELECT * FROM clips WHERE pid=? ORDER BY n", (pid,))}
     images = {r["job"]: {**dict(r), "mode":"image"} for r in c.execute("SELECT * FROM takes WHERE pid=? ORDER BY n", (pid,))}
     upscales = {r["job"]: {**dict(r), "mode":"upscale"} for r in c.execute("SELECT * FROM post_jobs WHERE pid=? AND kind='clip' ORDER BY n", (pid,))}
@@ -89,47 +93,58 @@ def plan(c, pid, root, kind, target=None):
 
     selected = set()
     children = {}
-    if kind == "unadopted":
-        selected.update(r['job'] for r in clips.values() if r['mode'] in PICKS and r['status'] in ('failed','cancelled'))
+    if kind in ("unadopted", "unadopted-stills"):
+        pool = images if kind == "unadopted-stills" else clips
+        stages = {"image": "chosen"} if kind == "unadopted-stills" else PICKS
+        eligible_stages = set()
         for cut in cuts.values():
-            for mode, key in PICKS.items():
-                chosen = clips.get(cut[key])
-                if not completed(chosen) or chosen["cut"] != cut["id"] or chosen["mode"] != mode:
-                    continue
-                selected.update(r["job"] for r in clips.values() if r["cut"] == cut["id"] and r["mode"] == mode
-                                and r["job"] != chosen["job"] and r["status"] == "done")
+            for mode, key in stages.items():
+                picks = [cut[key],cut["end_chosen"]] if mode=="image" else [cut[key]]
+                chosen = [pool[job] for job in picks if job in pool]
+                if (include_unpicked and not any(picks)) or any(
+                    take["cut"]==cut["id"] and take["mode"]==mode and completed(take) for take in chosen
+                ):
+                    eligible_stages.add((cut["id"], mode))
+        for row in pool.values():
+            mode, cut_id = row["mode"], row["cut"]
+            cut = cuts.get(cut_id)
+            if mode not in stages or (cut and (row["job"] == cut[stages[mode]] or
+                    (mode=="image" and row["job"]==cut["end_chosen"]))):
+                continue
+            if row["status"] in ("failed", "cancelled") or (
+                (cut_id, mode) in eligible_stages and row["status"] in ("done", "imported")
+            ):
+                selected.add(row["job"])
+    elif kind in CANCELLED_MODES:
+        adopted = {cut[key] for cut in cuts.values() for key in (*ALL_PICKS.values(), "end_chosen")}
+        selected.update(job for job, row in candidates.items()
+                        if row["mode"] in CANCELLED_MODES[kind] and row["status"] == "cancelled" and job not in adopted)
     elif kind == "finished-bases":
         for row in clips.values():
             parent = clips.get(row["parent"])
             if row["mode"] == "final" and completed(row) and parent and parent["mode"] == "draft" and parent["status"] == "done" and parent["cut"] == row["cut"]:
                 selected.add(parent["job"])
                 children.setdefault(parent["job"], []).append(row["job"])
-    elif kind == "unadopted-stills":
-        selected.update(r['job'] for r in images.values() if r['status'] in ('failed','cancelled'))
-        for cut in cuts.values():
-            chosen = images.get(cut['chosen'])
-            if completed(chosen) and chosen['cut'] == cut['id']:
-                selected.update(r['job'] for r in images.values() if r['cut'] == cut['id'] and r['job'] != chosen['job']
-                                and r['status'] in ('done', 'imported'))
     elif single['status'] != 'deleted':
         selected.add(single['job'])
 
-    # Continuing a rough/draft needs its starting image even when a newer image is adopted.
+    # Continuing a rough/draft retains its original frame guides after re-adoption.
     dependencies = {}
     for row in clips.values():
         if row['status'] in ('done','queued','running') and row['mode'] in ('rough','draft'):
             snap = json.loads(row['snap'])
             for image in images.values():
-                if snap.get('still') == image['job'] or (image['image'] and snap.get('image') == image['image']):
+                if image['job'] in (snap.get('still'),snap.get('end_still')) or (image['image'] and image['image'] in (snap.get('image'),snap.get('end_image'))):
                     dependencies.setdefault(image['job'], []).append({'job':row['job'], 'cut':row['cut'], 'mode':row['mode']})
 
     entries, protected_images = [], []
     # Bulk cleanup also retries failed file removal after an individual dialog was closed.
-    eligible = {'unadopted': set(PICKS)|{'upscale'}, 'finished-bases': {'draft'}, 'unadopted-stills': {'image'}}
+    eligible = {'unadopted': set(PICKS)|{'upscale'}, 'finished-bases': {'draft'}, 'unadopted-stills': {'image'}, **CANCELLED_MODES}
     for job, row in candidates.items():
         prior = receipt(row) if row["status"] == "deleted" else None
         retry_scope = job == target['job'] if kind == 'single' else row['mode'] in eligible[kind]
-        retry = bool(prior and retry_scope and prior.get("pending"))
+        retry = bool(prior and retry_scope and prior.get("pending") and
+                     (kind not in CANCELLED_MODES or prior.get("previous_status") == "cancelled"))
         if job not in selected and not retry:
             continue
         if row['mode'] == 'image' and row['image'] not in (None, '', job+'.png'):
@@ -152,13 +167,13 @@ def plan(c, pid, root, kind, target=None):
             files.append({"path": relative, "size": st.st_size if st else 0, "mtime_ns": st.st_mtime_ns if st else None})
         cut = cuts.get(row["cut"])
         entries.append({"job": job, "cut": row["cut"], "mode": row["mode"], "status": row["status"],
-                        "adopted": bool(cut and cut[ALL_PICKS[row["mode"]]] == job), "archived": bool(cut and cut["archived"]),
+                        "adopted": bool(cut and (cut[ALL_PICKS[row["mode"]]] == job or (row["mode"]=="image" and cut["end_chosen"]==job))), "archived": bool(cut and cut["archived"]),
                         "files": files, "retained_inputs":retained, "retry": retry, "finished": children.get(job, [])})
-    result = {"kind": kind, "entries": entries, "blocked": busy(c,pid), "protected":protected_images,
+    result = {"kind": kind, "include_unpicked": include_unpicked, "entries": entries, "blocked": busy(c,pid), "protected":protected_images,
               "count": len(entries), "bytes": sum(f["size"] for e in entries for f in e["files"])}
     # Picks participate even when a change happens to leave the same deletion set.
     fingerprint = {"project": pid, "plan": result, "target":target,
-                   "picks": [[cut["id"],*[cut[k] for k in ALL_PICKS.values()]] for cut in cuts.values()]}
+                   "picks": [[cut["id"],cut["end_chosen"],*[cut[k] for k in ALL_PICKS.values()]] for cut in cuts.values()]}
     result["token"] = hashlib.sha256(json.dumps(fingerprint,sort_keys=True).encode()).hexdigest()
     return result
 
@@ -172,13 +187,13 @@ def execute(s, pid, body):
     """Commit tombstones first. Interrupted/locked file removal is safely retryable."""
     with s.db() as c:
         s.project(c,pid)
-        prepared = plan(c,pid,s.DATA,body.get("kind"),body.get('target'))
+        prepared = plan(c,pid,s.DATA,body.get("kind"),body.get('target'),include_unpicked=body.get("include_unpicked",False))
         if prepared["blocked"]:
             raise ValueError("生成・予約・書き出しの終了後に削除してください / Wait for queued renders and exports to finish")
         if not body.get("token") or prepared["token"] != body["token"]:
             raise ValueError("採用または動画が変更されました。対象を確認し直してください / Candidates changed; review cleanup again")
         if prepared['kind'] == 'single' and prepared['protected']:
-            raise ValueError("動画の続行に必要な開始画像です / This still is needed to continue an existing rough/pass-1 clip")
+            raise ValueError("動画の続行に必要な開始・終了画像です / This still is needed to continue an existing rough/pass-1 clip")
         for item in prepared["entries"]:
             table = TABLES[item['mode']]
             row = c.execute("SELECT * FROM "+table+" WHERE pid=? AND job=?",(pid,item["job"])).fetchone()
@@ -191,6 +206,8 @@ def execute(s, pid, body):
             c.execute("UPDATE "+table+" SET status='deleted',detail=? WHERE pid=? AND job=?",(json.dumps(record,ensure_ascii=False),pid,item["job"]))
             key = ALL_PICKS[item['mode']]
             c.execute("UPDATE cuts SET "+key+"=NULL WHERE pid=? AND "+key+"=?",(pid,item["job"]))
+            if item["mode"]=="image":
+                c.execute("UPDATE cuts SET end_chosen=NULL WHERE pid=? AND end_chosen=?",(pid,item["job"]))
     result = {"count":len(prepared["entries"]), "deleted_files":0, "freed_bytes":0, "pending":[]}
     with s.db() as c:
         # A newly queued file-upscale/export may have started between transactions.

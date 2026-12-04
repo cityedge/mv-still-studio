@@ -30,9 +30,9 @@ const words = {
   export: ["採用画像を書き出す", "Export chosen"],
   chooseLatest: ["最新画像をまとめて採用", "Adopt latest images"],
   latestChosen: ["シーンで最新画像を採用しました", " scenes updated with their latest still"],
-  empty: ["最初のカット表を読み込む", "Start with a cut sheet"],
-  emptytext: ["工程6のCSVを選ぶと、シーンごとに画像候補を生成・比較できます。", "Import your step 6 CSV to generate and compare stills for each scene."],
-  first: ["カット表を開く", "Open cut sheet"],
+  empty: ["スキルの制作セットから始める", "Start with the skill's planning ZIP"],
+  emptytext: ["ZIPを選ぶとカット表・MV用SRT・シーンの参照画像をまとめて登録できます。", "Load the cut sheet, MV SRT and scene references together."],
+  first: ["初回制作ZIPを読み込む", "Import planning ZIP"],
   count: ["候補数 / シーン", "Takes per scene"],
   selectedrun: ["選択シーンを生成", "Generate selected"],
   allrun: ["全シーンを生成", "Generate all"],
@@ -370,9 +370,10 @@ function draw() {
   $("loaded").hidden = !n;
   $("refs").disabled = !pid;
   $("export").disabled = !choices && !state.cuts.some(s=>s.t2v);
-  $("chooseLatest").disabled = !state.cuts.some(s => !s.t2v && !s.chosen && s.takes.some(x => (x.status === "done" || x.external_path) && x.image));
+  $("chooseLatest").disabled = !state.cuts.some(s => !s.t2v && s.takes.some(x => x.image && (x.status==="done" || x.external_path) &&
+    (x.still_role==="end" ? s.flf2v && !s.end_chosen && x.job!==s.chosen : !s.chosen && x.job!==s.end_chosen)));
   $("allrun").disabled = !state.cuts.some(s=>!s.t2v);
-  if(state.cuts.some(s=>s.t2v)) $("allrun").textContent=tr("I2Vの全シーンを生成","Generate stills for all I2V scenes");
+  if(state.cuts.some(s=>s.t2v)) $("allrun").textContent=tr("画像を使う全シーンを生成","Generate all scenes using stills");
   $("queue").textContent = queued || active ? [active + " " + t("active"), queued + " " + t("queue")].join(" · ") : "";
   $("stop").hidden = !queued;
   $("settings").classList.toggle("online", verified);
@@ -396,7 +397,7 @@ function selection() {
   all.checked = state.cuts.length > 0 && marked.size === state.cuts.length;
   all.indeterminate = marked.size > 0 && !all.checked;
   $("selected").textContent = marked.size + t("picked");
-  $("batch").disabled = !marked.size;
+  $("batch").disabled = !state.cuts.some(s=>marked.has(s.id)&&!s.t2v);
 }
 function sceneRow(s) {
   const mode=videoView(s), video=mode==="video";
@@ -464,7 +465,7 @@ function progressText(detail) {
   if (detail === "prepare") return t("prepare");
   if (detail === "upload") return t("sendRefs");
   const [phase, stage] = (detail || "").split(".");
-  const prefix = phase === "base" ? t("basePhase") : phase === "edit" ? t("editPhase") : "";
+  const prefix = phase === "enhance" ? tr("プロンプトを拡張中", "Enhancing prompt") : phase === "base" ? t("basePhase") : phase === "edit" ? t("editPhase") : "";
   const label = {submitted:"submitted", waiting:"comfyWaiting", running:"comfyRunning", download:"download"}[stage];
   return [prefix, t(label || "running")].filter(Boolean).join(" · ");
 }
@@ -498,7 +499,7 @@ function stillGenerationInfo(tk) {
 
 function tile(s, tk, simple=false) {
   const selected = s.chosen === tk.job,
-    box = el("div", "tile still-card " + (selected ? "chosen " : "") + tk.status);
+    box = el("div", "tile still-card " + (selected || s.end_chosen===tk.job ? "chosen " : "") + tk.status);
   const open=()=>inspect(s,tk);
   if (tk.image) {
     box.append(candidatePreview(simple,t("fullsize"),open,()=>{
@@ -535,7 +536,15 @@ function tile(s, tk, simple=false) {
   if (tk.seed !== null) cap.title = "Seed " + tk.seed;
   if (simple && tk.image) foot.append(box.querySelector(".candidate-open"));
   foot.append(cap);
-  if (tk.image) foot.append(choiceButton(selected, () => pick(s, tk)));
+  if (tk.still_role==="end") cap.append(document.createTextNode(tr(" · 終了候補"," · Last-frame take")));
+  if (tk.image) {
+    const start=choiceButton(selected,()=>pick(s,tk));
+    start.textContent=(selected?"✓ ":"")+tr("開始に採用","Use as first");
+    const end=btn((s.end_chosen===tk.job?"✓ ":"")+tr("終了に採用","Use as last"),()=>pick(s,tk,"end"));
+    if(s.flf2v || s.end_chosen===tk.job)foot.append(start,end);
+    else if(tk.still_role==="end")foot.append(end,stillMenu(tr("採用先","Choose role"),[start]));
+    else foot.append(start,stillMenu(tr("採用先","Choose role"),[end]));
+  }
   box.append(foot);
   for (const text of stillGenerationInfo(tk)) {
     const info = el("small", "still-info", text);
@@ -549,36 +558,47 @@ function tile(s, tk, simple=false) {
   }
   return compactCandidate(box,tk.job,simple?open:null);
 }
-async function pick(s, tk) {
-  const clear = s.chosen === tk.job;
+function stillMenu(label,buttons) {
+  const wrap=el("span","scene-utilities"),menu=el("div","scene-assets"),open=el("button","small","▾");
+  menu.popover="auto";open.type="button";open.title=label;open.setAttribute("aria-label",label);
+  open.popoverTargetElement=menu;menu.append(...buttons);
+  menu.onclick=e=>{if(e.target.closest("button"))menu.hidePopover();};wrap.append(open,menu);return wrap;
+}
+async function pick(s, tk, role="start") {
+  const clear = (role==="end"?s.end_chosen:s.chosen) === tk.job;
   await act("choose", {
-    job: tk.job, clear
+    job: tk.job, clear, role
   });
   await refresh();
   toast(t(clear ? "unchosen" : "restored"));
 }
-async function generate(ids, fixed = null, sceneUpdate = null) {
+async function generate(ids, fixed = null, sceneUpdate = null,role="start",endUpdate=null) {
   const count = fixed ? 1 : Number($("count").value);
   const reply = await act("generate", {
     ids,
     count,
-    fixed, scene_update: sceneUpdate
+    fixed, role, scene_update: sceneUpdate,end_update:endUpdate
   });
   await refresh(true);
   toast(reply.count + t("started"));
 }
 function confirmRun(ids) {
+  if(!ids.length){toast(tr("静止画生成の対象シーンがありません","No scenes require stills"));return;}
   const p = openDlg(t("review"));
-  p.append(el("p", "", ids.length + t("batchConfirm") + $("count").value + " = " + ids.length * Number($("count").value) + " " + t("takes")), el("p", "info", t("queueMore")));
+  const count=Number($("count").value), ends=state.cuts.filter(s=>ids.includes(s.id)&&s.flf2v).length*count;
+  p.append(el("p","",ids.length+tr("シーン · 開始 "," scenes · First ")+ids.length*count+tr("枚、終了 "," · Last ")+ends+tr("枚","")),el("p","info",t("queueMore")));
   const modes = new Map();
   for (const s of state.cuts.filter(s=>ids.includes(s.id) && s.f.image_profile===ANIMA)) {
-    const mode = animaEffective(state.configs[ANIMA]?.anima_defaults, s.anima, s.f.image_method);
+    const defaults = state.configs[ANIMA]?.anima_defaults;
+    const enhancement = s.anima?.enhancer ?? defaults?.enhancer;
+    const mode = animaEffective(defaults, s.anima, s.f.image_method)
+      + (enhancement && enhancement.preset !== "off" ? " · " + enhancerName(ANIMA, enhancement.preset) : "");
     if (!modes.has(mode)) modes.set(mode, []);
     modes.get(mode).push(s.id);
   }
   for (const [mode, cuts] of modes) p.append(el("p","meta","Anima · "+mode+" — "+cuts.join(", ")));
   actions(p, btn(t("cancel"), closeDlg), btn(t("run"), async () => {
-    await generate(ids);
+    await generate(ids,null,null,"batch");
     closeDlg();
   }, "primary"));
 }
@@ -621,21 +641,72 @@ async function inspect(s, tk) {
       if (value) p.append(el("strong", "grouphead", label), el("p", "meta", value));
     }
   }
+  enhancementDetails(p,snap.anima ? ANIMA : QWEN21,snap.anima?.enhancer || snap.enhancer,
+    snap.prompt_enhancement,snap.edit_prompt_enhancement);
   const buttons = [btn(diagnosticName(),()=>diagnosticsDialog(tk.job)),candidateDeleteButton("image",tk)];
-  if (snap.f) buttons.push(btn(t("editTake"), () => edit(s, snap, tk)));
+  if (snap.f) buttons.push(btn(t("editTake"), () => tk.still_role==="end"?endDialog(s,snap,tk):edit(s, snap, tk)));
   if (tk.seed !== null && tk.editseed !== null) buttons.push(btn(t("fixed"), async () => {
-    await generate([s.id], [tk.seed, tk.editseed]);
+    await generate([s.id], [tk.seed, tk.editseed],null,tk.still_role==="end"?"end":"start");
     closeDlg();
   }));
-  if (tk.image) buttons.push(choiceButton(s.chosen === tk.job, async () => {
-    await pick(s, tk);
-    closeDlg();
-  }, "primary"));
+  if (tk.image) for (const [role,key,label] of [["start","chosen",tr("開始に採用","Use as first")],["end","end_chosen",tr("終了に採用","Use as last")]]) {
+    buttons.push(btn((s[key]===tk.job?"✓ ":"")+label,async()=>{await pick(s,tk,role);closeDlg();}));
+  }
   actions(p, ...buttons);
+}
+function frameEditorTabs(panel,s,current,save) {
+  const values=()=>JSON.stringify([...panel.querySelectorAll("input,textarea,select")].map(e=>[e.value,e.checked]));
+  let initial;
+  async function switchFrame(open) {
+    if(initial!==values()){await save();await refresh(true);}
+    open(state.cuts.find(c=>c.id===s.id)||s);
+  }
+  const first=btn(tr("開始画像","First frame"),()=>switchFrame(edit)),last=btn(tr("終了画像","Last frame"),()=>switchFrame(endDialog));
+  (current==="start"?first:last).disabled=true;
+  line(panel,first,last);
+  return ()=>{initial=values();};
+}
+function endDialog(s,snapshot=null,take=null) {
+  const p=openDlg(s.id+" · "+tr("終了画像","Last frame")), saved=s.end_settings||{};
+  const ready=frameEditorTabs(p,s,"end",()=>act("end-settings",update()));
+  const source=field(p,tr("作り方","Method"),"","select");
+  for(const [key,ja,en] of [["start","開始画像を元に描く（Qwen Image 2.1）","Edit the starting still (Qwen Image 2.1)"],
+      ["direct","独立して新規生成","Generate independently"],["with_reference","参照画像から生成","Generate with a reference"]])source.append(option(key,tr(ja,en)));
+  source.value=snapshot?(snapshot.start_source?"start":snapshot.f.image_method):saved.source||"start";
+  const model=field(p,t("profile"),"","select");
+  for(const key of [QWEN21,ANIMA,ORIGINAL,HIDREAM])model.append(option(key,profileName(key)));
+  model.value=snapshot?.config?.profile||saved.profile||(s.f.image_profile==="generic-image"?QWEN21:s.f.image_profile)||QWEN21;
+  const prompt=field(p,tr("終了画像のプロンプト","Last-frame prompt"),snapshot?.f?.image_prompt??saved.prompt??"","textarea");
+  let refs=[...(snapshot?.names||saved.refs||[])];
+  const slots=el("div");p.append(slots);
+  function show(){
+    for(const o of model.options)o.disabled=source.value==="with_reference"&&o.value===ORIGINAL;
+    if(source.value==="with_reference"&&model.value===ORIGINAL)model.value=QWEN21;
+    model.parentElement.hidden=source.value==="start";
+    slots.hidden=source.value!=="with_reference";slots.replaceChildren();if(slots.hidden)return;
+    if(!refs.length)refs.push("");
+    refs.forEach((name,i)=>{
+      const sel=field(slots,tr("参照画像 ","Reference ")+(i+1),"","select");
+      sel.append(option("","—"));for(const n of state.refs)sel.append(option(n,n));
+      sel.value=name;sel.onchange=()=>refs[i]=sel.value;
+      if(refs.length>1)sel.parentElement.append(btn(tr("この参照を外す","Remove this reference"),()=>{refs.splice(i,1);show();},"small"));
+    });
+    if(model.value!==ANIMA&&refs.length<10)slots.append(btn(tr("参照枠を追加","Add reference slot"),()=>{refs.push("");show();}));
+  }
+  source.onchange=show;model.onchange=show;show();
+  const update=()=>({cut:s.id,original:s.end_settings,settings:{source:source.value,profile:source.value==="start"?QWEN21:model.value,
+    prompt:prompt.value,refs:source.value==="with_reference"?refs.filter(Boolean):[]}});
+  const submit=async fixed=>{await generate([s.id],fixed,null,"end",update());closeDlg();};
+  actions(p,btn(t("save"),async()=>{await act("end-settings",update());await refresh(true);closeDlg();}),
+    btn(t("seed"),()=>seedDialog(s,submit,"direct")),
+    ...(take?.seed!=null?[btn(t("saveSame"),()=>submit([take.seed,take.editseed]))]:[]),
+    btn(tr("保存して終了画像を生成","Save and generate last frame"),()=>submit(null),"primary"));
+  ready();
 }
 function edit(s, snapshot = null, take = null) {
   const p = openDlg(s.id + " · " + t("edit")),
     f = snapshot?.f || s.f;
+  const ready=frameEditorTabs(p,s,"start",()=>act("scene",sceneUpdate()));
   const profile = field(p, t("profile"), "", "select");
   const initial = f.image_profile || "generic-image";
   [...new Set([QWEN21, ORIGINAL, ANIMA, HIDREAM, "generic-image", initial])].forEach(key => profile.append(option(key,profileName(key))));
@@ -643,9 +714,15 @@ function edit(s, snapshot = null, take = null) {
   const method = field(p, t("method"), "", "select");
   ["direct", "with_reference", "add_subject", "replace_subject"].forEach(k => method.append(option(k, t(k))));
   method.value = f.image_method;
-  const animaControls = animaSelectionFields(p, snapshot?.anima || s.anima || {}, true);
   const prompt = field(p, t("prompt"), f.image_prompt, "textarea"),
     ep = field(p, t("editPrompt"), f.image_edit_prompt, "textarea");
+  const animaInitial = {...(snapshot?.anima || s.anima)};
+  // A candidate stores resolved generation settings. Scene inheritance belongs to the current scene.
+  if (s.anima?.enhancer) animaInitial.enhancer = s.anima.enhancer;
+  else delete animaInitial.enhancer;
+  const animaControls = animaSelectionFields(p, animaInitial, true);
+  const qwen = enhancerFields(p,QWEN21,s.qwen_enhancer,state.configs[QWEN21]?.enhancer,true);
+  const usesQwen = () => [QWEN21,"generic-image"].includes(profile.value);
   const dialect = el("p", "info", tr(
     "HiDreamはお試し対応です。英語で指示し、参照を image 1 / image 2 の順で説明します。例: Replace the person in image 1 with the person from image 2. Keep the background and pose of image 1. Preserve the face and hairstyle of image 2. Qwen用の文は自動変換しません。",
     "HiDream trial: write instructions in English and describe references as image 1 / image 2 in input order. Example: Replace the person in image 1 with the person from image 2. Keep the background and pose of image 1. Preserve the face and hairstyle of image 2. Qwen prompts are not automatically converted."));
@@ -668,6 +745,7 @@ function edit(s, snapshot = null, take = null) {
   const slotLabel = i => profile.value === ANIMA ? tr("人物参照", "Character reference") : profile.value === HIDREAM ? "image " + i : "<image" + i + ">";
   function slotDraw() {
     animaControls.show(profile.value, method.value);
+    qwen.panel.hidden = !usesQwen();
     ep.parentElement.hidden = !["add_subject", "replace_subject"].includes(method.value);
     panel.replaceChildren();
     panel.hidden = method.value === "direct";
@@ -733,6 +811,7 @@ function edit(s, snapshot = null, take = null) {
       original: s.f,
       fields,
       ...(profile.value === ANIMA ? {anima:animaControls.value(), original_anima:s.anima || {}} : {}),
+      ...(usesQwen() ? {qwen_enhancer:qwen.value(), original_qwen_enhancer:s.qwen_enhancer} : {}),
       refs: bound
     };
   }
@@ -749,6 +828,7 @@ function edit(s, snapshot = null, take = null) {
   if (take?.seed != null && take?.editseed != null) buttons.push(btn(t("saveSame"), () => submit([take.seed, take.editseed])));
   buttons.push(btn(t("saveRoll"), () => submit(null), "primary"));
   actions(p, ...buttons);
+  ready();
 }
 function seedDialog(s, submit, method) {
   const p = openDlg(s.id + " · " + t("seed"));
@@ -858,6 +938,13 @@ function settings(selectedProfile) {
       toast(t("connectedOK"));
     }));
     if (profile === ANIMA && pid) animaProjectControls(modelFields, config);
+    if (profile === QWEN21 && pid) {
+      const qwen=enhancerFields(modelFields,profile,config.enhancer,null,false);
+      actions(modelFields,btn(tr("作品設定を保存","Save project settings"),async()=>{
+        await act("qwen-enhancer",{original:config.enhancer,selection:qwen.value()});
+        await refresh(true);settings(profile);toast(t("saved"));
+      }));
+    }
     workflowControls(modelFields, profile, url, config, () => settings(profile));
   }
   renderer.onchange = showFields;
@@ -879,8 +966,8 @@ function importer() {
   }
   const p = openDlg(t("import"));
   p.append(el("p", "info", t("importInfo")));
-  p.append(el("p","info",tr("初回はcuts.csvの後に、同じセットのMV用SRTを登録します。SRT適用後の通常読み込みでは区切りを変更しません。誤読込の復旧には下の専用操作を使います。",
-    "First import cuts.csv, then the MV SRT from the same set. Normal import keeps an applied SRT's timing. Use the recovery action below to undo a mistaken setup.")));
+  p.append(el("p","info",tr("スキルの初回制作ZIPは工程②でまとめて読み込めます。CSVを単独で読み込む場合は、続けて同じセットのMV用SRTを登録してください。SRT適用後の通常読み込みでは区切りを保持します。",
+    "Import the skill's planning ZIP in step 2. When importing a cut sheet separately, follow it with the matching MV SRT. Normal imports preserve an applied SRT's timing.")));
   actions(p, btn(t("chooseFile"), () => {
     importNew = false;
     $("files").click();
@@ -916,7 +1003,7 @@ $("assets").onchange = () => perform(async () => {
 $("settings").onclick = settings;
 $("new").onclick = newProject;
 $("import").onclick = importer;
-$("start").onclick = ()=>pid?importer():portableNewProject();
+$("start").onclick = ()=>pid?chooseInitialBundle():portableNewProject();
 $("refs").onclick = refsDialog;
 $("lang").onclick = () => {
   en = !en;
@@ -932,7 +1019,7 @@ $("allcheck").onchange = () => {
   marked = $("allcheck").checked ? new Set(state.cuts.map(s => s.id)) : new Set();
   draw();
 };
-$("batch").onclick = () => perform(() => generate([...marked]));
+$("batch").onclick = () => confirmRun([...marked].filter(id=>!state.cuts.find(s=>s.id===id)?.t2v));
 $("allrun").onclick = () => confirmRun(state.cuts.filter(s=>!s.t2v).map(s => s.id));
 $("chooseLatest").onclick = () => perform(async () => {
   const button = $("chooseLatest");

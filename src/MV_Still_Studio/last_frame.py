@@ -9,13 +9,14 @@ import external_media
 import media
 import motion
 import project_store
+import video_format
 
 
 def selection(c,ctx,body):
     cid,job=body["cut"],body["job"]
     if not isinstance(job,str) or not re.fullmatch(r"[0-9a-f]{32}",job):
         raise ValueError("動画候補が不正です / Invalid video candidate")
-    cfg,audio,_=motion.project(c,ctx.id)
+    cfg,audio,_=video_format.read_project(c,ctx.id)
     cuts={r["id"]:json.loads(r["fields"]) for r in c.execute(
         "SELECT id,fields FROM cuts WHERE pid=? AND archived=0 ORDER BY ord,id",(ctx.id,))}
     window=motion.frame_windows(cuts.items(),cfg).get(cid)

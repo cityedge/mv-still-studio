@@ -2,13 +2,10 @@
 import copy
 import json
 import ltx_msr
+from ltx_config import dimensions
 from pathlib import Path
 
 TEMPLATE = json.loads(Path(__file__).with_name("workflow_ltx_i2v.json").read_text("utf-8"))
-
-
-def dimensions(config):
-    return tuple((int(config[k]) // 64) * 64 for k in ("width", "height"))
 
 
 def bind_loras(graph, options, base):
@@ -30,14 +27,15 @@ def bind_loras(graph, options, base):
         graph[guider]["inputs"]["model"] = model
 
 
-def bind_io(graph, image, work, snap, before):
+def bind_io(graph, image, work, snap, before, *, saved_prompt=False):
     fps = snap["config"]["fps"]
     if not snap.get("t2v"):
         graph["925"] = {"class_type": "LoadImage", "inputs": {"image": image}}
     for node, name in (("927", "conditioning.wav"), ("297", "scene.wav")):
         graph[node] = {"class_type": "VHS_LoadAudio", "inputs": {
             "audio_file": str((work / name).resolve()), "seek_seconds": 0, "duration": 0}}
-    graph["231"]["inputs"]["text"] = snap["prompt"]
+    if not saved_prompt:
+        graph["231"]["inputs"]["text"] = snap.get("prompt_enhancement", {}).get("prompt", snap["prompt"])
     graph["181"]["inputs"]["frame_rate"] = float(fps)
     video = graph["273"]["inputs"]
     video["frame_rate"] = float(fps)
@@ -84,7 +82,31 @@ def use_text_input(graph):
         del graph[node]
 
 
-def build(snap, options, image, work, size, before, frames):
+def add_frame_pair(graph, end_image):
+    graph["flf:end"] = {"class_type":"LoadImage","inputs":{"image":end_image}}
+    graph["flf:prepare"] = copy.deepcopy(graph["218:280"])
+    graph["flf:prepare"]["inputs"]["image"] = ["flf:end",0]
+    for index, latent, guider, concat in ((1,"218:183","218:185","218:199"),(2,"219:192","219:188","219:190")):
+        cond = "181"
+        sample = [latent,0]
+        for role, frame, image in (("first",0,"218:280"),("last",-1,"flf:prepare")):
+            node = f"flf:{index}:{role}"
+            graph[node] = {"class_type":"LTXVAddGuide","inputs":{"positive":[cond,0],"negative":[cond,1],
+                "vae":["271:256",0],"latent":sample,"image":[image,0],"frame_idx":frame,"strength":0.7}}
+            cond, sample = node, [node,2]
+        msr = f"msr:guide{index}"
+        if msr in graph:
+            graph[msr]["inputs"].update(positive=[cond,0],negative=[cond,1],latent=sample)
+            cond = msr
+        graph[guider]["inputs"].update(positive=[cond,0],negative=[cond,1])
+        graph[concat]["inputs"]["video_latent"] = [cond,2]
+        crop = "219:903" if index==1 else "flf:crop2"
+        graph[crop] = {"class_type":"LTXVCropGuides","inputs":{"positive":[cond,0],"negative":[cond,1],
+            "latent":["219:220" if index==1 else "236:223",0]}}
+    graph["936"]["inputs"]["samples"] = ["flf:crop2",2]
+
+
+def build(snap, options, image, work, size, before, frames, *, end_image=""):
     graph = copy.deepcopy(TEMPLATE)
     version = str(options["ltx_version"])
     if version not in ("2.3", "2.5"):
@@ -127,7 +149,11 @@ def build(snap, options, image, work, size, before, frames):
     if options.get("workflow_values"):
         from workflow_settings import apply_video_values
         apply_video_values(graph, options)
-    if snap.get("t2v"):
+    if snap.get("end_still"):
+        if version!="2.5":
+            raise ValueError("FLF2VにはLTX 2.5を指定してください / FLF2V requires LTX 2.5")
+        add_frame_pair(graph,end_image)
+    elif snap.get("t2v"):
         use_text_input(graph)
     return graph
 

@@ -1,12 +1,8 @@
 """Optional LTX 2.5 character reference, using the tested MSR two-pass graph."""
-LOADER = "ComfyUILTX25MSRICLoRALoader"
-GUIDE = "ComfyUILTX25MSRMultiReferenceGuide"
-LORA = "LTX-2.5-Licon-MSR-V2.safetensors"
-REPO = "https://github.com/liconstudio/ComfyUI-LTX2.5-MSR"
-MODELS = "https://huggingface.co/LiconStudio/LTX-2.5-Multiple-Subject-Reference"
-GUIDE_STRENGTHS = {"msr_guide1_strength": 0.4, "msr_guide2_strength": 0.6}
-DEFAULTS = {"msr_lora_name": LORA, "msr_lora_strength": 1.0,
-            **GUIDE_STRENGTHS}
+from ltx_config import (MSR_LOADER as LOADER, MSR_GUIDE as GUIDE, MSR_LORA as LORA,
+                        MSR_REPO as REPO, MSR_MODELS as MODELS, MSR_DEFAULTS as DEFAULTS,
+                        GUIDE_STRENGTHS, guide_strengths)
+
 FIELDS = {"msr_lora_name": ["msr:loader", "lora_name"],
           "msr_lora_strength": ["msr:loader", "strength_model"],
           "msr_guide1_strength": ["msr:guide1", "strength"],
@@ -14,7 +10,7 @@ FIELDS = {"msr_lora_name": ["msr:loader", "lora_name"],
 
 
 def availability(info, options):
-    from ltx import choices_from_info
+    from comfy import choices_from_info
     missing = [kind for kind in (LOADER, GUIDE) if kind not in info]
     name = options.get("msr_lora_name", LORA)
     if LOADER in info and name not in choices_from_info(info, LOADER, "lora_name"):
@@ -30,10 +26,6 @@ def require(info, options):
                          "ComfyUI-LTX2.5-MSRとLoRAを導入してComfyUIを再起動してください / "
                          "Character reference MSR is unavailable. Disable the scene reference or install "
                          "ComfyUI-LTX2.5-MSR and its LoRA, then restart ComfyUI.\n" + "\n".join(result["missing"]))
-
-
-def guide_strengths(options, reference):
-    return {key: reference.get(key, options.get(key, DEFAULTS[key])) for key in GUIDE_STRENGTHS}
 
 
 def add(graph, options, reference=None):

@@ -7,9 +7,11 @@ function workflowSummary(data) {
   const count=fn=>cuts.filter(fn).length;
   const video=(mode,picked=false)=>count(s=>(s.clips||[]).some(x=>done(x)&&x.mode===mode&&(!picked||x.job===s[mode])));
   const referenceScenes=cuts.filter(s=>!s.t2v&&s.f.image_method&&s.f.image_method!=="direct");
-  const referenceReady=referenceScenes.filter(s=>(s.refs||[]).some(Boolean)&&(s.refs||[]).every(r=>!r||(data.refs||[]).includes(r))).length;
+  const unresolvedReferences=referenceScenes.filter(s=>!s.refs?.length||s.refs.some(r=>!(data.refs||[]).includes(r)));
+  const referenceReady=referenceScenes.length-unresolvedReferences.length;
   return {total,audio:!!data.video?.audioKey,srt:!!data.video?.revision,referenceTotal:referenceScenes.length,referenceReady,
-    images:count(s=>still(s).length>0),chosenImages:count(s=>still(s).some(x=>x.job===s.chosen)),textScenes:count(s=>s.t2v),
+    unresolvedReferences,images:count(s=>still(s).length>0),chosenImages:count(s=>still(s).some(x=>x.job===s.chosen)&&
+      (!s.flf2v||still(s).some(x=>x.job===s.end_chosen))),textScenes:count(s=>s.t2v),
     prompts:count(s=>s.video_prompt_ready===true),pending:cuts.filter(s=>s.video_prompt_ready!==true),
     reviewed:count(s=>s.reviewed),rough:video("rough"),draft:video("draft"),final:video("final"),chosenFinal:video("final",true),
     upscales:count(s=>(s.upscales||[]).some(done)),chosenUpscales:count(s=>(s.upscales||[]).some(x=>done(x)&&x.job===s.upscaled)),
@@ -69,12 +71,12 @@ class WorkflowGuide {
   open(index) {
     const p=openDlg((index+1)+". "+this.titles()[index]);
     const descriptions=[
-      ["まずplan-music-videoスキルで、歌詞・原歌詞SRT・曲尺（音源があれば音源も）から企画とカット割りを作ります。開始画像と仮動画の両プロンプト、cuts.csv・MV用SRT・企画書を受け取ります。",
-       "Start in the plan-music-video skill with lyrics, the original lyric SRT and exact song duration (plus audio if available). Receive still and provisional video prompts, cuts.csv, the MV SRT and the plan."],
-      ["プロジェクトを作成し、cuts.csv → 同じセットのMV用SRT → 音源・参照画像の順で登録します。原歌詞SRTを映像の区切りに使わないでください。画像生成設定と、LTX 2.3／2.5の既定モデルも確認します。",
-       "Create a project, then import cuts.csv, the matching MV SRT, audio and references. Do not use the original lyric SRT for scene timing. Check image settings and the LTX 2.3 / 2.5 project default."],
-      ["シーンごとに開始画像を生成・比較して採用します。開始画像を使わないシーンは左端の「T2V」を選ぶと、動画の文から試写できます。難しいシーンはスキルにその番号だけ別案を依頼し、updates.jsonで変更項目だけを取り込めます。",
-       "Generate, compare and adopt a starting still. To generate a scene from its video prompt, choose T2V on its scene card. Ask the skill for an alternative to a difficult scene and import the changed fields through updates.json."],
+      ["plan-music-videoスキルに歌詞・原歌詞SRT・曲尺を渡して企画とカット割りを作り、初回制作ZIPを受け取ります。",
+       "Give the plan-music-video skill your lyrics, original lyric SRT and song duration. Agree on a plan and receive the planning ZIP."],
+      ["スキルから受け取った初回制作ZIPをそのまま選びます。カット表・MV用SRT・参照画像が一緒に入り、参照は指定されたシーンに割り当てられます。次に原曲を登録し、画像・動画の生成設定を確認します。",
+       "Choose the planning ZIP from the skill. Studio reads the cut sheet and MV SRT and assigns the included references to their scenes. Then add your song and check your image and video settings."],
+      ["開始画像を生成・比較して採用します。左端の入力方式でFLF2Vを選んだシーンは終了画像も採用します。T2Vでは動画の文から試写できます。難しいシーンはスキルにその番号だけ別案を依頼し、updates.jsonで変更項目だけを取り込めます。",
+       "Generate, compare and adopt a first frame. Select FLF2V on a scene card to also choose its last frame, or T2V to render from text. Ask the skill for an alternative to a difficult scene and import the changed fields through updates.json."],
       ["動作する動画プロンプトが全シーンにあれば準備OKです。工程6の仮案も含みます。採用画像を書き出してスキルへ渡し、構図・口元・動きを照合してください。返答のupdates.jsonだけを読み込めば、画像プロンプトを戻さず更新できます。",
        "This stage is ready when every scene has an executable video prompt, including provisional prompts from skill step 6. Export adopted stills for the skill to check framing, mouths and motion. Import only its updates.json to preserve your still-prompt edits."],
       ["ラフ → 1パス → 2パスを試し、好きな描写を段階ごとに採用します。採用ラフは画像・Seedを、採用1パスは潜在データを次へ引き継ぎます。シーンのLTXボタンでモデルと生成倍率を、追加フレームで前後の余白を変更できます。新しい文や倍率を反映するには1パスから生成し直します。",
@@ -86,11 +88,12 @@ class WorkflowGuide {
     const node=el("div","workflow-detail-progress");node.setAttribute("role","status");p.append(node);
     const help=el("p","info",tr("進捗はこのプロジェクトの記録から表示しています。どの工程の操作も、ほかの工程の完了を待つ必要はありません。","Progress reflects this project's records. You can work in any stage without completing the others first."));p.append(help);
     const actionsBox=el("div","actions workflow-actions");p.append(actionsBox);
-    const add=(ja,eng,fn,needsProject=false)=>{const b=btn(tr(ja,eng),fn);b.disabled=needsProject&&!pid;actionsBox.append(b);};
+    const add=(ja,eng,fn,needsProject=false)=>{const b=btn(tr(ja,eng),fn);b.disabled=needsProject&&!pid;actionsBox.append(b);return b;};
+    const planningZip=()=>{const b=add("初回制作ZIPを読み込む","Import planning ZIP",chooseInitialBundle,true);if(this.data.project?.readonly)b.disabled=true;};
     const control=(ja,eng,id)=>add(ja,eng,()=>{closeDlg();$(id).click();},true);
     const board=mode=>{closeDlg();changeView(mode);$("rows").focus();};
-    if(index===0){add("新規プロジェクト","New project",newProject);add("カット表を読み込む","Import cut sheet",importer);}
-    if(index===1){add("プロンプトを読み込む","Import prompts",importer);add("音源・MV用SRT","Audio & MV SRT",()=>videoSettings("assets"),true);control("参照画像","References","refs");control("画像生成設定","Image settings","settings");add("動画生成設定","Video settings",()=>videoSettings("model"),true);}
+    if(index===0){add("新規プロジェクト","New project",newProject);planningZip();}
+    if(index===1){planningZip();if(!pid)add("新規プロジェクト","New project",newProject);add("音源・MV用SRT","Audio & MV SRT",()=>videoSettings("assets"),true);control("参照画像","References","refs");control("画像生成設定","Image settings","settings");add("動画生成設定","Video settings",()=>videoSettings("model"),true);add("CSV・JSONを個別に読み込む","Import individual CSV / JSON",importer,true);}
     if(index===2){add("静止画ボードへ","Go to stills",()=>board("image"),true);add("差分を読み込む","Import updates",importer,true);}
     if(index===3){const b=btn(tr("スキル用セットを書き出す","Export handoff for the skill"),()=>{closeDlg();$("export").click();});b.disabled=!(this.progress.chosenImages||this.progress.textScenes);actionsBox.append(b);add("updates.jsonを読み込む","Import updates.json",importer,true);add("動画ボードへ","Go to video",()=>board("video"),true);}
     if(index===4){add("動画ボードへ","Go to video",()=>board("video"),true);add("動画生成設定","Video settings",()=>videoSettings("model"),true);}

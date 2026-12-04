@@ -13,7 +13,9 @@ import zipfile
 
 import comfy
 import gpu
-import ltx
+import ltx_config
+import prompt_enhancer
+import video_format
 import media
 import motion
 import vocal_stems
@@ -27,8 +29,6 @@ import video_padding
 import scene_color
 import scene_transition
 import video_models
-import ltx_graph
-import ltx_msr
 import video_reference
 
 
@@ -107,6 +107,7 @@ def post(s,h,path,query,raw):
             motion.take_audio(s,pid,name,raw)
             return {}
         ctx=project_store.current()
+        initial=q.get("initial")==["1"]
         created=[]
         try:
             if q.get("preview")==["1"]:
@@ -115,22 +116,20 @@ def post(s,h,path,query,raw):
                 with closing(sqlite3.connect(":memory:")) as trial:
                     trial.row_factory=sqlite3.Row
                     with ctx.connection() as source: source.backup(trial)
-                    return motion.bundle(s,trial,pid,raw,preview=True)
-            with s.db() as c:
+                    return motion.bundle(s,trial,pid,raw,preview=True,initial=initial)
+            with s.db(created_files=created) as c:
                 if not pid:
                     if project_store.MANAGER: raise ValueError("先にプロジェクトを新規作成してください / Create a project first")
                     pid=s.uid()
                     c.execute("INSERT INTO projects VALUES(?,?)",(pid,name or "MV"))
                 else:
                     s.project(c,pid)
-                result=motion.bundle(s,c,pid,raw,confirmation=q.get("confirmation",[None])[0],created=created)
+                result=motion.bundle(s,c,pid,raw,confirmation=q.get("confirmation",[None])[0],created=created,initial=initial)
                 saved=project_store.preserve_input(name or "MV_stills.zip",raw,"handoff/incoming")
                 if saved: created.append(ctx.paths.resolve(saved))
                 return result
-        except BaseException as exc:
-            for target in created: target.unlink(missing_ok=True)
-            if isinstance(exc,zipfile.BadZipFile): raise ValueError("Invalid ZIP") from exc
-            raise
+        except zipfile.BadZipFile as exc:
+            raise ValueError("Invalid ZIP") from exc
     body=json.loads(raw)
     pid=body.get("pid","")
     op=path.rsplit("/",1)[-1]
@@ -138,15 +137,17 @@ def post(s,h,path,query,raw):
         return vocal_stems.start(s,pid,body.get("audio"))
     if op=="vocal-status":
         with s.db() as c:
-            _,audio,_=motion.project(c,s.project(c,pid))
+            _,audio,_=video_format.read_project(c,s.project(c,pid))
             return vocal_stems.status(c,pid,audio,s.DATA)
     if op == "face-repair":
         import face_repair
         return face_repair.operation(s,pid,body)
     if op=="recover-clip":
+        video_models.require_ltx()
         import clip_recovery
         return clip_recovery.recover(s,pid,body["job"])
     if op=="msr-status":
+        ltx_msr = video_models.require_ltx().ltx_msr
         with s.db() as c:
             s.project(c,pid)
             cfg=video_models.effective(motion.project(c,pid)[0],"2.5")
@@ -157,7 +158,7 @@ def post(s,h,path,query,raw):
     if op=="cleanup-plan":
         with s.db() as c:
             s.project(c,pid)
-            return video_cleanup.plan(c,pid,s.DATA,body.get("kind"),body.get('target'))
+            return video_cleanup.plan(c,pid,s.DATA,body.get("kind"),body.get('target'),include_unpicked=body.get("include_unpicked",False))
     if op=="cleanup":
         return video_cleanup.execute(s,pid,body)
     if op.startswith("file-post-"):
@@ -180,25 +181,29 @@ def post(s,h,path,query,raw):
     if op=="assemble":
         return motion.assemble(s,pid,body["mode"],body)
     if op=="ltx-models":
-        return ltx.model_catalog(comfy.normalize_url(body["url"]), body.get("options", {}))
+        return video_models.require_ltx().model_catalog(comfy.normalize_url(body["url"]), body.get("options", {}))
     if op=="gguf-models":
         server = comfy.normalize_url(body["url"])
-        return {"models":[name for name in ltx.gguf_models(server) if "ltx" in name.casefold()]}
+        return {"models":[name for name in video_models.require_ltx().gguf_models(server) if "ltx" in name.casefold()]}
     resolved_models = {}
     if op in ("render","render-plan"):
+        ltx = video_models.require_ltx()
         with s.db() as c:
             plan=motion.generation_plan(c,s.project(c,pid),body,s.DATA)
         if op=="render-plan":return motion.generation_summary(plan)
         motion.confirm_generation(plan,body)
         body={**body,"plan_token":plan["token"]}
-        infos={};checked={}
+        infos={};checked={};enhancer_servers=set()
         for item in plan["entries"]:
             snap=item["snap"];cfg=snap["config"];url=cfg["url"]
             mode=item["mode"]
             if url not in infos:infos[url]=comfy.api(url,"/object_info")
             info=infos[url]
+            if item['route'] != 'draft' and cfg.get('enhancer') and url not in enhancer_servers:
+                prompt_enhancer.check_server(url, cfg['enhancer'])
+                enhancer_servers.add(url)
             if snap.get('video_reference',{}).get('enabled'):
-                ltx_msr.require(info,cfg['options'])
+                ltx.ltx_msr.require(info,cfg['options'])
             needed=[] if mode in ('rough','direct') else ['MVStudioNextSaveAV'] if item['route']!='draft' else []
             if mode=='final':needed.append('MVStudioNextLoadAV')
             if any(kind not in info for kind in needed):
@@ -206,17 +211,17 @@ def post(s,h,path,query,raw):
             if item['route']=='draft':
                 full=json.loads((s.DATA/'jobs'/item['source']/'full.json').read_text('utf-8'))
                 if full.get('530',{}).get('class_type')!='ImageFromBatch':
-                    full=ltx_graph.convert_saved_draft(full,'',s.DATA/'jobs',snap,0)
+                    full=ltx.ltx_graph.convert_saved_draft(full,'',s.DATA/'jobs',snap,0)
                 strength=snap.get('video_reference',{}).get('msr_guide2_strength')
                 ltx.check_graph(url,ltx.stage(full,'final','preflight','preflight',pass2_strength=strength,
                                               pass2_seed=snap["pass2_seed"]),info)
             else:
-                key=json.dumps([mode,cfg,bool(snap.get('t2v')),bool(snap.get('video_reference',{}).get('enabled'))],sort_keys=True)
+                key=json.dumps([mode,cfg,bool(snap.get('t2v')),bool(snap.get('end_still')),bool(snap.get('video_reference',{}).get('enabled'))],sort_keys=True)
                 if key not in checked:
-                    opts=ltx.model_options(cfg['options'])
+                    opts=ltx_config.model_options(cfg['options'])
                     model=ltx.resolve_gguf(url,opts,info)
                     if model:opts['unet_name']=model
-                    full=ltx_graph.build(snap,opts,'',s.DATA/'jobs',snap.get('render_size') or ltx.pass1_dimensions(cfg),0,9)
+                    full=ltx.ltx_graph.build(snap,opts,'',s.DATA/'jobs',snap.get('render_size') or ltx.pass1_dimensions(cfg),0,9)
                     stages=('draft','final') if mode=='final' else (mode,)
                     for stage in stages:ltx.check_graph(url,ltx.stage(full,stage,'preflight','preflight',pass2_seed=snap.get("pass2_seed")),info)
                     checked[key]=model
@@ -261,12 +266,24 @@ def post(s,h,path,query,raw):
             else:
                 raise ValueError("Unknown postprocess command")
             return {}
-        cfg,audio,name=motion.project(c,pid)
-        if op=="scene-t2v":
+        if op=="scene-input":
+            row=s.record(c,pid,body["cut"])
+            current="flf2v" if motion.first_last(row) else "t2v" if motion.text_input(row) else "i2v"
+            mode=body["mode"]
+            if mode not in ("i2v","t2v","flf2v") or current!=body.get("original"):
+                raise ValueError("入力方式を開き直してください / Reopen input settings")
+            if row["archived"] or (mode=="t2v" and row["chosen"]!=body.get("chosen",row["chosen"])):
+                raise ValueError("シーンの採用状態が変わりました / Scene selection changed")
+            if mode=="flf2v" and video_models.config_version(video_models.scene_config(motion.project(c,pid)[0],row))!="2.5":
+                raise ValueError("FLF2VにはLTX 2.5を指定してください / Select LTX 2.5 for FLF2V")
+            c.execute("""UPDATE cuts SET t2v=?,flf2v=?,input_mode_set=1,
+                         chosen=CASE WHEN ? THEN NULL ELSE chosen END WHERE pid=? AND id=?""",
+                      (int(mode=="t2v"),int(mode=="flf2v"),mode=="t2v",pid,body["cut"]))
+        elif op=="scene-t2v":
             enabled=body.get("enabled")
             if type(enabled) is not bool:
                 raise ValueError("Invalid T2V selection")
-            changed=c.execute("UPDATE cuts SET t2v=?,input_mode_set=1,chosen=NULL WHERE pid=? AND id=? AND archived=0 AND t2v=? AND chosen IS ?",
+            changed=c.execute("UPDATE cuts SET t2v=?,flf2v=0,input_mode_set=1,chosen=NULL WHERE pid=? AND id=? AND archived=0 AND t2v=? AND chosen IS ?",
                               (int(enabled),pid,body["cut"],int(not enabled),body.get("chosen"))).rowcount
             if not changed:
                 raise ValueError("シーンの選択が変わりました。再読み込みしてください / Scene selection changed. Refresh the board.")
@@ -275,13 +292,19 @@ def post(s,h,path,query,raw):
         elif op=="scene-color":
             scene_color.save(c,pid,body['cut'],body['color'],body.get('original'))
         elif op=="scene-transition":
+            cfg,_,_=video_format.read_project(c,pid)
             cues,_,revision,_=motion.timeline.load(c,pid)
             scene_transition.save(c,pid,body,cues,revision,cfg["fps"])
         elif op=="boundary-shift":
+            cfg,audio,_=video_format.read_project(c,pid)
             motion.boundary_timing.shift(c,pid,body,cfg,audio)
         elif op=="scene-model":
+            cfg,audio,_=motion.project(c,pid)
             video_models.save_scene(c,pid,body['cut'],body['model'],body.get('original'),
                                     scale=body.get("scale"),original_scale=body.get("original_scale"),cfg=cfg)
+            if "ltx_enhancer" in body:
+                prompt_enhancer.save_scene(c,pid,body["cut"],"ltx_enhancer",prompt_enhancer.LTX,
+                                           body["ltx_enhancer"],body.get("original_ltx_enhancer"))
             if "use_vocals" in body:
                 enabled,original=body["use_vocals"],body.get("original_vocals")
                 if type(enabled) is not bool or type(original) is not bool or audio!=body.get("audio"):
@@ -294,22 +317,28 @@ def post(s,h,path,query,raw):
         elif op=="scene-reference":
             video_reference.save(c,pid,body['cut'],body['reference'],body.get('original'))
         elif op=="settings":
+            cfg,audio,name=motion.project(c,pid)
             # The UI edits options via fixed workflow forms. Retain the existing
             # settings API for scripted callers, updating only the named bundle.
-            common={k:body[k] for k in ltx.DEFAULTS if k in body and k!='options'}
+            common={k:body[k] for k in ltx_config.DEFAULTS if k in body and k!='options'}
             if 'url' in body:
                 common['url'] = project_store.requested_endpoint(body['url'])
-            updated = {**cfg,**ltx.settings({**cfg,**common})}
+            updated = {**cfg,**ltx_config.settings({**cfg,**common})}
+            if "ltx_enhancer" in body:
+                if cfg.get("ltx_enhancer") != body.get("original_ltx_enhancer"):
+                    raise ValueError("作品設定が更新されています / Reopen the project settings")
+                updated["ltx_enhancer"] = prompt_enhancer.selection(prompt_enhancer.LTX, body["ltx_enhancer"])
             if 'default_finish' in body:
                 updated['default_finish'] = body['default_finish']
             if (updated["width"], updated["height"]) != (cfg["width"], cfg["height"]):
-                if (updated["width"], updated["height"]) not in ltx.PRESET_MAX:
+                if (updated["width"], updated["height"]) not in ltx_config.PRESET_MAX:
                     raise ValueError("動画生成の解像度をプリセットから選んでください / Choose a video generation resolution preset")
                 updated["video_size_manual"] = True
+                updated["canvas_size"] = [updated["width"], updated["height"]]
             selected=body.get('default_model',cfg['default_model'])
             if 'options' in body:
                 if not isinstance(body['options'],dict):raise ValueError('LTX settings must be a JSON object')
-                options=ltx.model_options(body['options'])
+                options=ltx_config.model_options(body['options'])
                 updated=video_models.update_bundle(updated,options['ltx_version'],{'options':options})
                 selected=body.get('default_model',options['ltx_version'])
             updated = video_models.select_default(updated,selected)
@@ -379,7 +408,7 @@ def post(s,h,path,query,raw):
                     if not job:
                         continue
                     try:
-                        seed=ltx.saved_pass2_seed(s.DATA/"jobs"/job/filename)
+                        seed=ltx_config.saved_pass2_seed(s.DATA/"jobs"/job/filename)
                     except (OSError,ValueError):
                         continue
                     if seed is not None:

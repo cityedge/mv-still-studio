@@ -7,6 +7,59 @@ function animaEffective(defaults, local, method) {
   return preset ? preset.name + " · " + preset.strength : tr("LoRAなし", "No LoRA");
 }
 
+function enhancerName(profile, preset) {
+  if (!preset || preset === "off") return tr("オフ", "Off");
+  if (preset === "custom") return tr("自由な指示", "Custom instruction");
+  const entry = state.enhancer_presets?.[profile]?.[preset];
+  return entry ? tr(entry[0], entry[1]) : preset;
+}
+
+function enhancerFields(parent, profile, initial, inherited, isScene) {
+  const presets = state.enhancer_presets?.[profile] || {};
+  const panel = el("div");
+  parent.append(panel);
+  const mode = field(panel, tr("プロンプトエンハンサー", "Prompt enhancer"), "", "select");
+  if (isScene) mode.append(option("", tr("作品設定を使う", "Use project setting") + " (" + enhancerName(profile, inherited?.preset) + ")"));
+  for (const key of ["off", ...Object.keys(presets), "custom"]) mode.append(option(key, enhancerName(profile, key)));
+  mode.value = initial?.preset || (isScene ? "" : "off");
+  const instruction = field(panel, tr("エンハンサーへの指示", "Enhancer instruction"), "", "textarea");
+  const drafts = new Map();
+  if (initial?.instruction) drafts.set(initial.preset, initial.instruction);
+  function refreshInstruction() {
+    const key = mode.value;
+    const effective = key || inherited?.preset || "off";
+    instruction.parentElement.hidden = effective === "off";
+    instruction.readOnly = !key;
+    instruction.value = key ? drafts.get(key) ?? presets[key]?.[2] ?? ""
+      : inherited?.instruction ?? presets[effective]?.[2] ?? "";
+  }
+  instruction.oninput = () => drafts.set(mode.value, instruction.value);
+  mode.onchange = refreshInstruction;
+  refreshInstruction();
+  return {panel, value() {
+    if (!mode.value) return null;
+    if (mode.value === "off") return {preset:"off"};
+    if (!instruction.value.trim()) throw Error(tr("エンハンサーへの指示を入力してください", "Enter an enhancer instruction"));
+    return {preset:mode.value, instruction:instruction.value.trim()};
+  }};
+}
+
+function enhancementDetails(parent, profile, setting, result, editResult) {
+  if (!setting) return;
+  parent.append(el("strong","grouphead",tr("プロンプトエンハンサー","Prompt enhancer")+" · "+enhancerName(profile,setting.preset)),
+    el("p","meta",setting.instruction));
+  for (const [text, label] of [[result, tr("生成に使ったプロンプト","Prompt used for generation")],
+                              [editResult, tr("編集に使ったプロンプト","Prompt used for editing")]]) {
+    if (!text) continue;
+    parent.append(el("strong","grouphead",label),el("p","meta",text.prompt));
+    if (text.status === "original") {
+      const reasons = {empty:tr("空の応答","Empty response"), format:tr("応答の形式","Invalid response format"),
+        echo:tr("元文の反復","Repeated original"), reference:tr("参照番号の変更","Changed reference labels")};
+      parent.append(el("p","info",tr("元文を使用","Used original prompt")+" · "+(reasons[text.reason] || text.reason)));
+    }
+  }
+}
+
 function animaSelectionFields(parent, initial, isScene) {
   const defaults = state.configs?.[ANIMA]?.anima_defaults || {};
   const adapter = field(parent, tr("人物参照の方式", "Reference adapter"), "", "select");
@@ -26,15 +79,19 @@ function animaSelectionFields(parent, initial, isScene) {
     lora.append(option(id, preset.name + " · " + preset.strength + saved));
   }
   lora.value = initial.lora?.id || (isScene && !Object.hasOwn(initial,"lora") ? "" : "none");
+  const enhancer = enhancerFields(parent, ANIMA, initial.enhancer, defaults.enhancer, isScene);
   return {
     show(profile,method) {
       adapter.parentElement.hidden = profile !== ANIMA || method !== "with_reference";
       lora.parentElement.hidden = profile !== ANIMA || method !== "direct";
+      enhancer.panel.hidden = profile !== ANIMA;
     },
     value() {
       const result = {};
       if (adapter.value) result.adapter = adapter.value;
       if (lora.value) result.lora = lora.value === "none" ? null : {...library[lora.value], id:lora.value};
+      const selected = enhancer.value();
+      if (selected) result.enhancer = selected;
       return result;
     }
   };

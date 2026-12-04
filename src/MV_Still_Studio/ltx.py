@@ -6,13 +6,16 @@ import re
 import hashlib
 import uuid
 import tempfile
-from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlencode
 
 import comfy
+from comfy import choices_from_info
 import ltx_graph
-from ltx_graph import dimensions
+from ltx_config import (DEFAULTS, MODEL_DEFAULTS, MODEL_DEFAULTS_25, MODEL_FIELDS, VERSIONS,
+                        WIDE, CLASSIC, PANORAMA, RESOLUTION_PRESETS, PRESET_MAX, MAX_PIXELS, max_dimensions, dimensions,
+                        pass1_dimensions, rough_dimensions, render_scales, settings, model_options, saved_pass2_seed)
+from video_format import frame, stamp
 import media
 import vocal_stems
 import external_media
@@ -27,87 +30,6 @@ FIRST = "218:206"
 SECOND = "219:207"
 SAVE = "99001"
 LOAD = "99002"
-MODEL_DEFAULTS = {"ltx_version":"2.3", "use_gguf_model":True,
-    "unet_name":"",
-    "clip_name1":"gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition.safetensors",
-    "clip_name2":"ltx-2.3_text_projection_bf16.safetensors", "vae_name":"LTX23_video_vae_bf16.safetensors",
-    "audio_vae_name":"LTX23_audio_vae_bf16.safetensors", "upscale_model_name":"ltx-2.3-spatial-upscaler-x2-1.1.safetensors"}
-MODEL_DEFAULTS_25 = {"ltx_version":"2.5", "use_gguf_model":False, **ltx_msr.GUIDE_STRENGTHS,
-    "diffusion_model_name":"ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
-    "clip_name1":"gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
-    "vae_name":"ltx-2.5-video-vae-conv-bf16.safetensors",
-    "audio_vae_name":"ltx-2.5-audio-vae-bf16.safetensors",
-    "upscale_model_name":"ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors"}
-VERSIONS = ("2.3", "2.5")
-DEFAULTS = {"url": comfy.DEFAULT_URL, "width":768, "height":384, "fps":24, "pre_frames":0,
-            "tail_loss_frames":0, "options":MODEL_DEFAULTS}
-
-
-WIDE = ((576,320), (896,512), (1024,576), (1344,768), (1920,1088))
-CLASSIC = ((512,384), (768,576), (1024,768), (1536,1152))
-PANORAMA = ((768,384), (1024,512), (1536,768), (1920,960))
-RESOLUTION_PRESETS = {
-    "16:9": WIDE, "9:16": tuple((h,w) for w,h in WIDE),
-    "1:1": tuple((n,n) for n in (512,640,704,768,1024,1408)),
-    "4:3": CLASSIC, "3:4": tuple((h,w) for w,h in CLASSIC),
-    "2:1": PANORAMA, "1:2": tuple((h,w) for w,h in PANORAMA),
-}
-PRESET_MAX = {size:group[-1] for group in RESOLUTION_PRESETS.values() for size in group}
-MAX_PIXELS = 1920 * 1088
-
-
-@lru_cache(maxsize=128)
-def max_dimensions(w, h):
-    if (w,h) in PRESET_MAX:
-        return PRESET_MAX[w,h]
-    # Legacy canvases can have any aspect. Stay within 1% and never shrink an axis.
-    candidates = ((a,b) for a in range(w, MAX_PIXELS // h + 1, 64)
-                  for b in range(h, MAX_PIXELS // a + 1, 64)
-                  if 100 * abs(a*h-b*w) <= b*w)
-    return max(candidates, key=lambda p:(p[0]*p[1], -abs(p[0]/p[1]-w/h)), default=(w,h))
-
-
-def render_scales(config):
-    w,h = dimensions(config)
-    maximum = max_dimensions(w,h)
-    scales = [1]
-    for scale in (1.5, 2):
-        if scale == 1.5 and any(int(config[k]) % 128 for k in ("width","height")):
-            continue
-        if w*h*scale**2 <= MAX_PIXELS:
-            scales.append(scale)
-    if maximum != (w,h):
-        scales.append("max")
-    return scales
-
-
-def pass1_dimensions(config):
-    scale = config.get("render_scale", 1)
-    if scale == "max":
-        size = config.get("render_pass1_size")
-        if size:
-            return tuple(size)
-        return tuple(n // 2 for n in max_dimensions(*dimensions(config)))
-    # Existing checkpoints may predate the generation pixel limit.
-    if scale not in (1, 1.5, 2):
-        raise ValueError("この作品サイズでは指定した生成倍率を使えません / Unsupported generation scale for this canvas")
-    return tuple(int(n * scale / 2) for n in dimensions(config))
-
-
-def rough_dimensions(config):
-    """Choose a small, 32-aligned canvas close to the actual final aspect."""
-    w,h = dimensions(config)
-    long_cap = min(256,max(w,h)//2)
-    short_cap = min(160,min(w,h)//2)
-    aspect = max(w,h)/min(w,h)
-    min_short = min(96,short_cap,max(32,32*int(long_cap/aspect/32)))
-    pairs = [(a,b) for b in range(min_short,short_cap+1,32)
-             for a in range(b,long_cap+1,32)]
-    a,b = min(pairs,key=lambda pair: (abs(math.log(pair[0]/pair[1]/aspect)),
-                                      abs(pair[1]-128),pair[0]*pair[1]))
-    return (a,b) if w>=h else (b,a)
-
-
 def rough_schedule(graph):
     """Keep the endpoints of the installed first-pass schedule in at most four steps."""
     sigmas_link = graph[FIRST]["inputs"]["sigmas"]
@@ -121,51 +43,6 @@ def rough_schedule(graph):
         values = [values[round(i*(len(values)-1)/4)] for i in range(5)]
     node["inputs"]["sigmas"] = ", ".join(values)
     return len(values)-1
-
-
-def frame(ms, fps):
-    return round(int(ms) * int(fps) / 1000)
-
-
-def stamp(ms):
-    seconds, ms = divmod(int(ms), 1000)
-    minutes, seconds = divmod(seconds, 60)
-    hours, minutes = divmod(minutes, 60)
-    return f"{hours:02}:{minutes:02}:{seconds:02},{ms:03}"
-
-
-def settings(raw):
-    cfg = {**DEFAULTS, **{k:raw[k] for k in DEFAULTS if k in raw}}
-    cfg["url"] = comfy.normalize_url(cfg["url"])
-    for k, lo, hi in [("width",64,4096),("height",64,4096),("fps",1,120),("pre_frames",0,250),("tail_loss_frames",0,250)]:
-        cfg[k] = int(cfg[k])
-        if not lo <= cfg[k] <= hi:
-            raise ValueError("Invalid " + k)
-    if not isinstance(cfg["options"], dict):
-        raise ValueError("LTX settings must be a JSON object")
-    return cfg
-
-
-def model_options(options):
-    version = str(options.get("ltx_version", "2.3"))
-    if version not in VERSIONS:
-        raise ValueError("動画モデルはLTX 2.3／2.5を選択してください / Select LTX 2.3 or 2.5")
-    if version == "2.5" and options.get("use_gguf_model"):
-        raise ValueError("LTX 2.5はSafetensors設定を使用します / LTX 2.5 uses Safetensors settings")
-    opts = {k:v for k,v in options.items() if k in (
-        "ltx_version","use_gguf_model","unet_name","diffusion_model_name","clip_name1","clip_name2",
-        "vae_name","audio_vae_name","upscale_model_name","use_sage_attention","enable_fp16_accumulation",
-        "use_custom_loras","lora_count","workflow_values") or k in ltx_msr.DEFAULTS or k.startswith(("pass1_", "pass2_", "lora_", "first_pass_strength_", "second_pass_strength_"))}
-    if "use_loras" in options:
-        opts["use_custom_loras"] = bool(options["use_loras"])
-    slots = options.get("loras") or []
-    if slots:
-        opts.setdefault("lora_count", len(slots))
-    for i,lora in enumerate(slots,1):
-        opts["lora_"+str(i)] = lora.get("name") or "[none]"
-        for key in ("first_pass_strength","second_pass_strength"):
-            opts[key+"_"+str(i)] = lora.get(key,lora.get("strength",1))
-    return {**(MODEL_DEFAULTS_25 if version == "2.5" else MODEL_DEFAULTS), **opts, "ltx_version":version}
 
 
 def gguf_models(server):
@@ -197,30 +74,6 @@ def resolve_gguf(server, options, info=None):
                      f"指定 / Requested: {name or 'Auto'}\nLTX: {', '.join(models) or '—'}\n"
                      "素材・動画設定 → 設定ワークフローを書き出す → ComfyUIで選択・保存 → 読み込み / "
                      "Assets & video settings → Export settings workflow → select in ComfyUI, save and import")
-
-
-# Model fields in a graph and their corresponding project option.
-MODEL_FIELDS = {
-    "UnetLoaderGGUF": {"unet_name": "unet_name"},
-    "DiffusionModelLoaderKJ": {"model_name": "diffusion_model_name"},
-    "UNETLoader": {"unet_name": "diffusion_model_name"},
-    "DualCLIPLoaderGGUF": {"clip_name1": "clip_name1", "clip_name2": "clip_name2"},
-    "CLIPLoader": {"clip_name": "clip_name1"},
-    "VAELoaderKJ": {"vae_name": "vae_name"},
-    "VAELoader": {"vae_name": "vae_name"},
-    ltx_msr.LOADER: {"lora_name": "msr_lora_name"},
-    "LatentUpscaleModelLoader": {"model_name": "upscale_model_name"},
-    "LoraLoaderModelOnly": {"lora_name": "lora_name"},
-}
-
-
-def choices_from_info(info, kind, field):
-    spec = info.get(kind, {}).get("input", {}).get("required", {}).get(field, [])
-    if spec and isinstance(spec[0], list):
-        return spec[0]
-    if len(spec) > 1 and spec[0] == "COMBO":
-        return spec[1].get("options", [])
-    return []
 
 
 def model_catalog(server, options):
@@ -263,11 +116,6 @@ def project_pass2_seed(options):
                                                 ltx_graph.TEMPLATE["219:189"]["inputs"]["noise_seed"])
 
 
-def saved_pass2_seed(path):
-    graph = json.loads(path.read_text(encoding="utf-8"))
-    return graph.get("219:189", {}).get("inputs", {}).get("noise_seed")
-
-
 def stage(full, mode, key, job, *, pass2_strength=None, pass2_seed=None):
     graph = copy.deepcopy(full)
     expected = {FIRST:"SamplerCustomAdvanced", SECOND:"SamplerCustomAdvanced", SPLIT:"LTXVSeparateAVLatent",
@@ -285,7 +133,7 @@ def stage(full, mode, key, job, *, pass2_strength=None, pass2_seed=None):
             graph["218:209"]["inputs"]["sigmas"] = ltx_graph.TEMPLATE["218:209"]["inputs"]["sigmas"]
         if "delivery_resize" in graph:
             video["images"] = graph["delivery_resize"]["inputs"]["image"]
-        clean_video = ["219:903",2] if msr else [SPLIT,0]
+        clean_video = ["219:903",2] if msr or "flf:end" in graph else [SPLIT,0]
         graph["936"]["inputs"]["samples"] = clean_video
         if mode=="draft":
             graph[SAVE] = {"class_type":"MVStudioNextSaveAV","inputs":{"key":key,"video":clean_video,"audio":[SPLIT,1]}}
@@ -293,9 +141,9 @@ def stage(full, mode, key, job, *, pass2_strength=None, pass2_seed=None):
     else:
         if pass2_seed is not None:
             graph["219:189"]["inputs"]["noise_seed"] = pass2_seed
-        if msr:
+        if msr or "flf:end" in graph:
             ltx_msr.resume_clean_video(graph, LOAD)
-            if pass2_strength is not None:
+            if msr and pass2_strength is not None:
                 graph["msr:guide2"]["inputs"]["strength"] = pass2_strength
         for n in graph.values():
             for name,link in n["inputs"].items():
@@ -365,7 +213,7 @@ def collect_handles(graph, root, job, size, fetch):
     return handles
 
 
-def execute(root, job, mode, parent, snap, progress, server=None):
+def execute(root, job, mode, parent, snap, progress, server=None, *, on_enhanced=None):
     result_snapshot=snap
     progress("生成素材を準備 / Preparing generation inputs")
     diagnostics.record("event","video_prepare",mode=mode,parent=parent)
@@ -379,10 +227,30 @@ def execute(root, job, mode, parent, snap, progress, server=None):
     graph_path = work/"full.json"
     full = json.loads(graph_path.read_text("utf-8")) if mode == "final" else None
     legacy = full is not None and full.get("530", {}).get("class_type") != "ImageFromBatch"
-    image = ""
-    if not snap.get("t2v"):
-        still = external_media.material_path(root,snap["image_external"],"image") if snap.get("image_external") else root/"images"/snap["image"]
-        image = comfy.upload(server, still, hashlib.sha256(still.read_bytes()).hexdigest())
+    def upload_guide(key):
+        path = external_media.frame_guide(root, snap, key, parent if mode=="final" else None)
+        if mode=="draft" and snap.get("end_still") and snap.get(key+"_external"):
+            # The project directly references imported files. Freeze the actual guide
+            # used here so an external edit cannot change a saved pass-one checkpoint.
+            frozen = external_media.frame_guide(root, snap, key, job)
+            frozen.write_bytes(external_media.png_bytes(path))
+            path = frozen
+        return comfy.upload(server, path, hashlib.sha256(path.read_bytes()).hexdigest())
+    image = "" if snap.get("t2v") else upload_guide("image")
+    end_image = upload_guide("end_image") if snap.get("end_still") else ""
+    if mode != "final" and cfg.get("enhancer") and not snap.get("prompt_enhancement"):
+        import prompt_enhancer
+        progress("動画プロンプトを強化 / Enhancing the video prompt")
+        settings = cfg["enhancer"]
+        if end_image:
+            settings = {**settings,"rules":settings["rules"]+" The two supplied frames fix the opening and ending. Describe a transition consistent with both."}
+        reply = prompt_enhancer.generate_text(server, settings, snap["prompt"],
+            lambda _: progress("エンハンサー受付済み / Prompt enhancer submitted"),
+            lambda stage: progress("プロンプトエンハンサー / Prompt enhancer · " + stage), image=[image,end_image] if end_image else image or None)
+        result = prompt_enhancer.combine(snap["prompt"], reply, rewrite=True)
+        snap["prompt_enhancement"] = result_snapshot["prompt_enhancement"] = result
+        if on_enhanced:
+            on_enhanced()
     before, frames = media.ltx_window(snap["a"],snap["b"],cfg["pre_frames"],cfg["tail_loss_frames"])
     if full is None or legacy:
         if legacy:
@@ -394,12 +262,14 @@ def execute(root, job, mode, parent, snap, progress, server=None):
             size = snap["render_size"] if mode in ("rough","direct") else pass1_dimensions(cfg)
             if reference.get("enabled"):
                 snap = {**snap, "video_reference": video_reference.clip_reference(snap, mode)}
-            full = ltx_graph.build(snap, options, image, work, size, before, frames)
+            full = ltx_graph.build(snap, options, image, work, size, before, frames, end_image=end_image)
             if mode == "draft":
                 graph_path.write_text(json.dumps(full, ensure_ascii=False), encoding="utf-8")
     if mode=="final" and not legacy:
         # Rebind every local/uploaded input after a folder move or ComfyUI restart.
-        ltx_graph.bind_io(full,image,work,snap,before)
+        ltx_graph.bind_io(full,image,work,snap,before,saved_prompt=True)
+        if end_image:
+            full["flf:end"]["inputs"]["image"]=end_image
     if "msr:reference" in full:
         source = root/"refs"/reference["blob"]
         full["msr:reference"]["inputs"]["image"] = comfy.upload(server, source, source.stem)
@@ -455,19 +325,7 @@ def execute(root, job, mode, parent, snap, progress, server=None):
 
 
 def history_video(rec, ticket, output_node="273"):
-    status = rec.get("status",{})
-    if status.get("status_str")=="error":
-        for kind, detail in status.get("messages",[]):
-            if kind=="execution_error":
-                raise RuntimeError(f"ComfyUI {detail.get('node_type','')} ({detail.get('node_id','')}): "
-                                   +str(detail.get('exception_message','Generation failed'))[:2800])
-        raise RuntimeError(str(status.get("messages",[]))[-3000:])
-    out = rec.get("outputs",{})
-    files = [item for values in out.get(output_node,{}).values() if isinstance(values,list) for item in values
-             if isinstance(item,dict) and str(item.get("filename","")).lower().endswith(".mp4")]
-    if not files:
-        raise RuntimeError("No MP4 in ComfyUI history: "+ticket)
-    return files[-1]
+    return comfy.history_video(rec, ticket, output_node)
 
 
 def download_video(server, item):

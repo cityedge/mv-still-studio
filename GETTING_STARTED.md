@@ -1,6 +1,6 @@
 # ZIPから最初の1シーンを作る
 
-対象は **MV Still Studio 2.0.0**（Windows 64ビット版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。[T2Vの操作](docs/user-manual/04-video.md) · [開発・検証環境](docs/user-manual/02-environment.md)
+対象は **MV Still Studio 2.1.0**（Windows 64ビット版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。制作スキルと相談して開始・終了画像を両方使う場合は、初回制作ZIPを読み込んでFLF2Vの手順に進んでください。[FLF2Vの手順](docs/user-manual/04-video.md#開始と終了を描き分けるflf2v) · [T2Vの操作](docs/user-manual/04-video.md) · [開発・検証環境](docs/user-manual/02-environment.md)
 
 これからPCを用意する方は、[環境構築　最小構成から標準構成まで](docs/user-manual/00-installation.md)から始めてください。この試運転では、同梱のカット表を使って朝の窓辺をQwen Image 2.1で描き、カーテンが揺れる4秒の動画をLTX 2.5で作ります。第1パスで動きを確認し、第2パスで768×384に仕上げ、音声付きの本番MP4を保存します。RTX 5060 Ti 16GBを基準にしています。
 
@@ -59,7 +59,7 @@ ffprobe -version
 4. **「素材 → 原曲・SRT・画像セット → MV用SRTファイルを選ぶ」** から [quickstart/mv.srt](quickstart/mv.srt) を選びます。対応確認が出たら `0:00–0:04` が `C001` に割り当たっていることを確認して適用します。同じ画面の **「原曲を選ぶ」** で `quickstart/test.wav` を登録します。
 5. カット表の横長指定により、開始画像は1024×576、動画は896×512になります。この試運転では **「生成設定 → 動画生成設定」** でLTX 2.5を選び、画面比を **2:1** にしてから本番サイズ **768×384**、24 fpsを選び、「保存」を押します。画像・動画のComfyUI URL欄は空欄で既定の接続先を使います。開始画像の寸法は「生成設定 → 画像生成設定」で変更できます。
 
-**自分の曲で始める場合**は、別配布の `plan-music-video` スキルに音源・歌詞・元の歌詞SRTと曲の長さを渡し、「Qwen Image 2.1、LTX 2.5で制作。開始画像と仮の動画プロンプトを含めて」と伝えます。戻ってきたセットを展開し、上の3、4で **その作品の `cuts.csv` → 同じセットのMV用SRT → 実際の原曲** の順に登録します。画像参照を使うシーンは「素材 → 参照画像」で登録し、シーンの「画像の文・参照」で割り当てます。試運転のC001は参照なしで描けます。
+**自分の曲で始める場合**は、別配布の `plan-music-video` スキルに音源・歌詞・元の歌詞SRTと曲の長さを渡し、「Qwen Image 2.1、LTX 2.5で制作。開始画像と仮の動画プロンプトを含めて」と伝えます。工程②「制作準備 → 初回制作ZIPを読み込む」でスキルから届いたZIPを選び、続いて原曲を登録します。同梱の参照画像は各シーンに自動で割り当てられます。試運転のC001は参照なしで描けます。
 
 スキルで決めた横長・縦長・正方形は、初回の `cuts.csv` を通して開始画像・動画・超解像の向きに反映されます。たとえば正方形なら開始画像768×768、動画640×640、超解像1440×1440から始まり、超解像は960×960にも変更できます。開始画像には27種類のプリセットとカスタム入力があります。
 
@@ -108,7 +108,7 @@ For face repair, run **Install_Face_Repair.cmd** and select the ComfyUI folder u
 
 The four-second exercise below uses image-to-video. To try text-to-video instead, import the same cut sheet, MV SRT and audio, choose **T2V** on the scene, and describe the setting, subject, framing and motion in the video prompt. Queue pass 1 from the T2V card and finish that candidate as in step 5. T2V alone needs the LTX video components. In **Installed environment**, download the [model inventory for AI](docs/user-manual/MODEL_INVENTORY.md) for exact filenames and relative paths.
 
-For your own MV, open the separately distributed `plan-music-video` skill in your chat. Provide section-tagged lyrics, the original lyric SRT and the exact song length, including the outro. Agree on the framing, sections and shots, then request the still and provisional video prompts for your chosen models. In step 3, use the returned `cuts.csv`, its matching **MV** SRT, and your song. After choosing stills, use **Export → Export chosen** and give that ZIP to the skill for review. Import the returned `updates.json` via **Assets → Import prompts**, then finish and choose a final clip for each scene. For the four-second setup exercise, use the supplied files below.
+For your own MV, open the separately distributed `plan-music-video` skill in your chat. Provide section-tagged lyrics, the original lyric SRT and the exact song length, including the outro. Agree on the framing, sections and shots, then request the still and provisional video prompts for your chosen models. In Studio step 2, choose **Import planning ZIP** and select the ZIP from the skill. This imports the cut sheet, MV SRT and scene references together. Then add your song. After choosing stills, use **Export → Export chosen** and give that ZIP to the skill for review. Import the returned `updates.json` via **Assets → Import prompts**, then finish and choose a final clip for each scene. For the four-second setup exercise, use the supplied files below.
 
 For your own song, choose landscape, portrait or square with the planner. Importing the first cut sheet sets the still, video and upscale sizes. You can then change each independently. Stills have 27 presets and custom dimensions. Square upscales offer 1440×1440 and 960×960.
 

@@ -1,7 +1,8 @@
 """The two LTX model bundles, project defaults and independent scene overrides."""
 import copy
 
-import ltx
+import ltx_config
+import prompt_enhancer
 
 
 # The cut sheet describes framing. Pixel sizes are editable project defaults.
@@ -12,8 +13,22 @@ CANVAS_PRESETS = {
 }
 
 
+class LtxUnavailable(ValueError):
+    pass
+
+
+def require_ltx():
+    """Resolve the execution engine only for an operation which needs its workflow."""
+    try:
+        import ltx
+    except (ModuleNotFoundError, FileNotFoundError) as error:
+        raise LtxUnavailable("LTX動画生成エンジンを読み込めません。Studioの配布ファイルを確認してください。"
+                         " / LTX generation is unavailable. Check the Studio installation.") from error
+    return ltx
+
+
 def version(value):
-    if value not in ltx.VERSIONS:
+    if value not in ltx_config.VERSIONS:
         raise ValueError("動画モデルはLTX 2.3／2.5を選択してください / Select LTX 2.3 or 2.5")
     return value
 
@@ -30,17 +45,17 @@ def normalize(cfg):
     """
     cfg = copy.deepcopy(cfg)
     models = cfg.get("models", {})
-    if not isinstance(models, dict) or set(models) - set(ltx.VERSIONS):
+    if not isinstance(models, dict) or set(models) - set(ltx_config.VERSIONS):
         raise ValueError("Invalid LTX model settings")
-    models = {v: copy.deepcopy(models.get(v, {"options": ltx.model_options({"ltx_version":v})})) for v in ltx.VERSIONS}
+    models = {v: copy.deepcopy(models.get(v, {"options": ltx_config.model_options({"ltx_version":v})})) for v in ltx_config.VERSIONS}
     active = config_version(cfg)
-    models[active] = {"options": ltx.model_options(cfg.get("options", {}))}
+    models[active] = {"options": ltx_config.model_options(cfg.get("options", {}))}
     if cfg.get("workflow_settings"):
         models[active]["workflow_settings"] = cfg["workflow_settings"]
     for v, settings in models.items():
         if config_version(settings) != v:
             raise ValueError("LTX model settings belong to another version")
-        settings["options"] = ltx.model_options(settings["options"])
+        settings["options"] = ltx_config.model_options(settings["options"])
     default = version(cfg.get("default_model", active))
     finish = cfg.get("default_finish", "final")
     if finish not in ("final", "direct"):
@@ -54,8 +69,8 @@ def normalize(cfg):
 
 def new_config():
     still, (width, height) = CANVAS_PRESETS["landscape"]
-    return normalize({**ltx.DEFAULTS, "width": width, "height": height, "still_size": list(still),
-                      "options":copy.deepcopy(ltx.MODEL_DEFAULTS_25)})
+    return normalize({**ltx_config.DEFAULTS, "width": width, "height": height, "canvas_size": [width, height], "still_size": list(still),
+                      "options":copy.deepcopy(ltx_config.MODEL_DEFAULTS_25)})
 
 
 def effective(cfg, selected=None):
@@ -109,10 +124,16 @@ def saved_scale(row):
 
 def scene_config(cfg, row, model=None):
     config = effective(cfg, model or override(row))
+    default = config.pop("ltx_enhancer", None)
+    if config_version(config) == "2.5":
+        selection = prompt_enhancer.scene_value(row, "ltx_enhancer") or default
+        enhancement = prompt_enhancer.plan(prompt_enhancer.LTX, selection)
+        if enhancement:
+            config["enhancer"] = enhancement
     scale = saved_scale(row)
-    config["render_scale"] = scale if scale in ltx.render_scales(config) else 1
+    config["render_scale"] = scale if scale in ltx_config.render_scales(config) else 1
     if config["render_scale"] == "max":
-        config["render_pass1_size"] = list(ltx.pass1_dimensions(config))
+        config["render_pass1_size"] = list(ltx_config.pass1_dimensions(config))
     return config
 
 
@@ -122,7 +143,7 @@ def save_scene(c, pid, cid, selected, original, *, scale=None, original_scale=No
     if not row: raise ValueError("Unknown active scene")
     if override(row) != original or (scale is not None and saved_scale(row) != original_scale):
         raise ValueError("モデルまたは生成倍率が更新済みです。開き直してください / Scene selection changed. Reopen the dialog.")
-    if scale is not None and (isinstance(scale, bool) or scale not in ltx.render_scales(cfg)):
+    if scale is not None and (isinstance(scale, bool) or scale not in ltx_config.render_scales(cfg)):
         raise ValueError("この作品サイズで選べる生成倍率を指定してください / Invalid scale for this project resolution")
     ensure_schema(c)
     c.execute("UPDATE cuts SET video_model=?,video_scale=? WHERE pid=? AND id=?",

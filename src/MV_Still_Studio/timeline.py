@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 import project_store
 
-from ltx import stamp
+from video_format import stamp
 
 TIME = r"(\d{1,3}):([0-5]\d):([0-5]\d)[,.](\d{3})"
 

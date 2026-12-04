@@ -7,7 +7,8 @@ import external_media
 def source(scene):
     stills=[] if scene.get("t2v") else list(reversed(scene.get("takes",[])))
     stills.sort(key=lambda item:item["job"]!=scene.get("chosen"))
-    still=next((item for item in stills if item.get("image")),None)
+    still=next((item for item in stills if item.get("image") and (item["job"]==scene.get("chosen") or
+                (item.get("still_role")!="end" and item["job"]!=scene.get("end_chosen")))),None)
     image="/img/"+still["image"] if still else ""
     # Candidate arrays are newest first. Finish stage outranks creation time;
     # within each stage an adopted completed candidate outranks newer alternatives.

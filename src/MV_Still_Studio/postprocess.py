@@ -9,6 +9,7 @@ import upscale
 import kandinsky_sr
 import external_media
 import media
+import video_format
 import tempfile
 import project_store
 import diagnostics
@@ -52,9 +53,7 @@ def settings(c,pid):
             "audio_mode":row[2] if row else "keep", "models":[],
             "server":project_store.endpoint_settings(project_store.MANAGER.runtime if project_store.MANAGER else {})["default"]}
     if pid:
-        import motion
-        import ltx
-        dims = ltx.dimensions(motion.project(c,pid)[0])
+        dims = video_format.project_size(video_format.read_project(c,pid)[0])
         result["factor_sizes"] = {key:upscale.scaled_size(dims,key) for key in upscale.FACTORS}
         result["double_size"] = result["factor_sizes"][upscale.DOUBLE]
         result["output_size"] = result["factor_sizes"][result["size"]] if isinstance(result["size"],str) else result["size"]
@@ -108,7 +107,7 @@ def source_candidate(c,pid,cut,root,source=None):
     """The adopted final, then newest usable final. Never promote rough/pass 1 here."""
     import motion
     if cut['archived']:return None
-    cfg,audio,_=motion.project(c,pid)
+    cfg,audio,_=video_format.read_project(c,pid)
     rows=c.execute("SELECT * FROM clips WHERE pid=? AND cut=? AND mode='final' AND status='done' "
                    "ORDER BY CASE WHEN job=? THEN 0 ELSE 1 END,n DESC",(pid,cut['id'],cut['final_pick'])).fetchall()
     for row in rows:
@@ -156,11 +155,10 @@ def timing_changed(parent,settings,fields,cfg,audio):
 
 def valid_result(c,pid,row,root=None):
     """A completed result stays usable when the source choice changes."""
-    import motion
     cut=c.execute('SELECT * FROM cuts WHERE pid=? AND id=? AND archived=0',(pid,row['cut'])).fetchone()
     parent=source_snapshot(c,pid,row)
     if not cut or not parent or row['status']!='done':return False
-    cfg,audio,_=motion.project(c,pid)
+    cfg,audio,_=video_format.read_project(c,pid)
     fields=json.loads(cut["fields"])
     original=boundary_timing.origin_fields(fields,boundary_timing.fit(row,fields,cfg,audio))
     if timing_changed(parent,json.loads(row['snap']),original,cfg,audio):return False
@@ -181,7 +179,7 @@ def enqueue(s,c,pid,entries):
     config=settings(c,pid)
     engine=engine_settings(config)
     scale=upscale.FACTORS.get(config["size"]) if isinstance(config["size"],str) else None
-    cfg,audio,_=motion.project(c,pid)
+    cfg,audio,_=video_format.read_project(c,pid)
     if not isinstance(entries,list) or not entries:
         raise ValueError("2パス動画のあるシーンを選択してください / Select scenes with final clips")
     added=0; seen=set()
@@ -307,8 +305,7 @@ def choose_latest(c,pid,root=None,ids=None):
 
 
 def decorate(c,pid,cuts,root):
-    import motion
-    cfg,audio,_=motion.project(c,pid)
+    cfg,audio,_=video_format.read_project(c,pid)
     lookup={cut["id"]:cut for cut in cuts}
     for row in c.execute("SELECT id,upscale_pick FROM cuts WHERE pid=?",(pid,)):
         if row["id"] in lookup:

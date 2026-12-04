@@ -5,7 +5,7 @@ import uuid
 import wave
 from fractions import Fraction
 
-import ltx
+from video_format import frame as time_to_frame
 import media
 import timeline
 import vocal_stems
@@ -18,7 +18,7 @@ def ensure_schema(c):
 
 
 def window(fields,fps):
-    return [ltx.frame(fields[k],fps) for k in ("start_ms","end_ms")]
+    return [time_to_frame(fields[k],fps) for k in ("start_ms","end_ms")]
 
 
 def fit(row,fields,cfg,audio):
@@ -85,7 +85,7 @@ def shift(c,pid,body,cfg,audio):
                if (l["id"],r["id"])==(body.get("cut"),body.get("next"))),None)
     if not pair:raise ValueError("隣接するシーンを選択してください / Select adjacent scenes")
     i,left,right=pair
-    a,edge,start,b=(ltx.frame(n,fps) for n in (left["start"],left["end"],right["start"],right["end"]))
+    a,edge,start,b=(time_to_frame(n,fps) for n in (left["start"],left["end"],right["start"],right["end"]))
     frame=body.get("frame")
     if type(frame) is not int or edge!=start or not a<frame<b:
         raise ValueError("両側に1フレーム以上残してください / Keep at least one frame on each side of a shared boundary")

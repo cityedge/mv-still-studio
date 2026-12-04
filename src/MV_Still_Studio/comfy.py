@@ -63,6 +63,15 @@ def normalize_url(value):
         path = path[:-len("/index.html")]
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
+def choices_from_info(info, kind, field):
+    spec = info.get(kind, {}).get("input", {}).get("required", {}).get(field, [])
+    if spec and isinstance(spec[0], list):
+        return spec[0]
+    if len(spec) > 1 and spec[0] == "COMBO":
+        return spec[1].get("options", [])
+    return []
+
+
 def model_choices(server, kind, field):
     raw = request(server, "/object_info/" + kind, timeout=8)
     try:
@@ -150,12 +159,31 @@ def queue_stage(server, job_id):
 class RenderFailure(RuntimeError):
     pass
 
-def history_image(record):
+def history_video(rec, ticket, output_node):
+    status = rec.get("status",{})
+    if status.get("status_str")=="error":
+        for kind, detail in status.get("messages",[]):
+            if kind=="execution_error":
+                raise RuntimeError(f"ComfyUI {detail.get('node_type','')} ({detail.get('node_id','')}): "
+                                   +str(detail.get('exception_message','Generation failed'))[:2800])
+        raise RuntimeError(str(status.get("messages",[]))[-3000:])
+    out = rec.get("outputs",{})
+    files = [item for values in out.get(output_node,{}).values() if isinstance(values,list) for item in values
+             if isinstance(item,dict) and str(item.get("filename","")).lower().endswith(".mp4")]
+    if not files:
+        raise RuntimeError("No MP4 in ComfyUI history: "+ticket)
+    return files[-1]
+
+
+def check_execution(record):
     status = record.get("status", {})
     if status.get("status_str") == "error":
         messages = [d.get("exception_message", k) for k,d in status.get("messages", [])
                     if k in ("execution_error", "execution_interrupted")]
         raise RenderFailure("; ".join(str(m) for m in messages) or "ComfyUI render failed")
+
+def history_image(record):
+    check_execution(record)
     images = record.get("outputs", {}).get("14", {}).get("images", [])
     if len(images) != 1:
         raise RenderFailure("Expected one saved image from output node 14.")
@@ -288,7 +316,7 @@ def graph(template, text, seed, inputs, canvas, tag, negative=""):
     return graph
 
 
-def generate(server, nodes, submitted, progress):
+def run_prompt(server, nodes, submitted, progress):
     ticket = api(server, "/prompt", {"prompt":nodes,"client_id":str(uuid.uuid4())})["prompt_id"]
     submitted(ticket)
     missing = None
@@ -296,13 +324,8 @@ def generate(server, nodes, submitted, progress):
     while True:
         item = history(server, ticket)
         if item is not None:
-            entry = history_image(item)
-            progress("download")
-            query = urllib.parse.urlencode({k:entry[k] for k in ("filename","subfolder","type") if k in entry})
-            data = request(server, "/view?" + query)
-            if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-                raise ValueError("PNG output expected / PNG画像を取得できません")
-            return data
+            check_execution(item)
+            return item
         stage = queue_stage(server, ticket)
         if stage:
             if stage != last_stage:
@@ -314,3 +337,13 @@ def generate(server, nodes, submitted, progress):
         elif time.monotonic()-missing > 35:
             raise RuntimeError("ComfyUI job disappeared / 実行履歴を確認してください: " + ticket)
         time.sleep(1)
+
+
+def generate(server, nodes, submitted, progress):
+    entry = history_image(run_prompt(server, nodes, submitted, progress))
+    progress("download")
+    query = urllib.parse.urlencode({k:entry[k] for k in ("filename","subfolder","type") if k in entry})
+    data = request(server, "/view?" + query)
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("PNG output expected / PNG画像を取得できません")
+    return data

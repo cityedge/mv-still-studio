@@ -31,14 +31,14 @@ function visibleCandidates(scene,mode,sort,filter) {
     const stage=item.kind==="upscale"?"upscale":item.mode;
     if(filter==="adopted"||filter==="unadopted") {
       const pick=mode==="image"?scene.chosen:stage==="upscale"?scene.upscaled:scene[stage];
-      return (pick===item.job)===(filter==="adopted");
+      return (pick===item.job||(mode==="image"&&scene.end_chosen===item.job))===(filter==="adopted");
     }
     return stage===filter;
   });
 }
 function previewSource(scene) {
   if(scene.preview_source)return scene.preview_source;
-  const still=!scene.t2v&&orderedStills(scene).find(x=>x.image);
+  const still=!scene.t2v&&orderedStills(scene).find(x=>x.image&&(x.job===scene.chosen||(x.still_role!=="end"&&x.job!==scene.end_chosen)));
   const image=still?"/img/"+still.image:"";
   for(const mode of ["upscale","final","draft","rough"]) {
     const items=(mode==="upscale"?scene.upscales||[]:(scene.clips||[]).filter(x=>x.mode===mode)).filter(x=>x.status==="done"&&!x.missing_file&&!(x.stale&&(x.external||x.imported_source)));
@@ -58,7 +58,7 @@ function previewPlan(cuts,fps=24) {
     if(s.f.start_ms==null||s.f.end_ms==null||s.f.start_ms===""||s.f.end_ms===""||!Number.isFinite(a)||!Number.isFinite(b)||a<0||b<=a) {invalid.push(s.id);continue;}
     const start=frame(a)/fps,end=frame(b)/fps;
     if(end<=start) {invalid.push(s.id);continue;}
-    const still=!s.t2v&&orderedStills(s).find(x=>x.image);
+    const still=!s.t2v&&orderedStills(s).find(x=>x.image&&(x.job===s.chosen||(x.still_role!=="end"&&x.job!==s.end_chosen)));
     const source=previewSource(s);
     let thumbnail="";
     if(still) thumbnail="/thumb/"+still.image;

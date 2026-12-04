@@ -3,7 +3,7 @@ import copy
 import json
 
 import comfy
-import ltx
+import ltx_config
 import motion
 import workflow_settings as forms
 import project_store
@@ -45,7 +45,7 @@ def post(s, path, body):
     operation = path.rsplit("/", 1)[-1]
     if operation == "catalog":
         saved = config.get("workflow_settings", {})
-        options = ltx.model_options(config["options"]) if target in forms.VIDEOS else {}
+        options = ltx_config.model_options(config["options"]) if target in forms.VIDEOS else {}
         return {"variants": forms.catalog(target), "revision": revision,
                 "variant": saved.get("variant", "gguf" if options.get("use_gguf_model") else "standard"),
                 "lora_count": options.get("lora_count", 0) if options.get("use_custom_loras") else 0,

@@ -4,10 +4,25 @@ import json
 import threading
 import uuid
 from pathlib import Path
+import prompt_enhancer
 
 PROFILE = "anima-comfy"
 ADAPTER = "anima_ref_adapter_v2_r64.safetensors"
 SNAPREF = "snapref_v2a.safetensors"
+ENHANCER = {
+    "rules": ("You write an addition to an Anima anime still prompt. Return only one or two concise English "
+              "sentences of visual description. The original tags and scene will remain in the final prompt. "
+              "Do not repeat them, add a new subject, change identity, clothing, shot or action, invent reference "
+              "labels or LoRA triggers, or supply negative prompts, reasoning, headings or instructions."),
+    "presets": {
+        "detail": ("描写を詳細化", "Enrich visual detail",
+                   "Add concrete, drawable details about visible surfaces, materials and depth that suit this anime still."),
+        "background": ("背景美術を充実", "Enrich the background",
+                       "Enrich only the existing background with a few spatially coherent details, textures or light."),
+        "light": ("光と色を演出", "Shape light and color",
+                  "Describe motivated lighting, reflected light and subtle color relationships in this composition."),
+    },
+}
 _registry_lock = threading.Lock()
 TEMPLATE = json.loads((Path(__file__).parent / "workflow_anima.json").read_text("utf-8"))
 TRIAL_PROMPT = (
@@ -86,9 +101,11 @@ def update_registry(path, body):
 
 def selection(value):
     """Absent keys inherit; an explicit null LoRA selects the base model."""
-    if not isinstance(value, dict) or set(value) - {"adapter", "lora"}:
+    if not isinstance(value, dict) or set(value) - {"adapter", "lora", "enhancer"}:
         raise ValueError("Animaの設定を確認 / Invalid Anima selection")
     selected = {}
+    if "enhancer" in value:
+        selected["enhancer"] = prompt_enhancer.selection(ENHANCER, value["enhancer"])
     if "adapter" in value:
         if value["adapter"] not in ("ref_adapter", "snapref"):
             raise ValueError("参照方式を確認 / Invalid Anima reference adapter")
@@ -107,12 +124,14 @@ def scene_selection(row):
 
 def effective(config, overrides, method, entries):
     settings = {**config.get("anima_defaults", {}), **overrides}
+    enhancement = prompt_enhancer.plan(ENHANCER, settings.get("enhancer"))
+    options = {"enhancer": enhancement} if enhancement else {}
     if method == "with_reference":
-        return {"adapter": settings.get("adapter", "ref_adapter")}
+        return {**options, "adapter": settings.get("adapter", "ref_adapter")}
     item = settings.get("lora")
     if item:
         item = {"id": item["id"], **entries.get(item["id"], item)}
-    return {"lora": item}
+    return {**options, "lora": item}
 
 
 def render_graph(template, text, seed, inputs, tag, negative="", options=None):

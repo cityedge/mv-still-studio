@@ -14,8 +14,8 @@ from pathlib import Path
 
 import comfy
 import gpu
-import ltx
-import ltx_msr
+import ltx_config
+import video_format
 import media
 import external_media
 import face_repair
@@ -28,6 +28,7 @@ import scene_color
 import scene_transition
 import boundary_timing
 import video_models
+import prompt_enhancer
 import video_reference
 import vocal_stems
 
@@ -46,7 +47,8 @@ def init(c,root):
     c.execute("""INSERT OR IGNORE INTO gpu_state VALUES(1,'{"pending":[],"blocked":false}')""")
     columns = {r[1] for r in c.execute("PRAGMA table_info(cuts)")}
     for name,typ in (("archived","INTEGER DEFAULT 0"),("draft_pick","TEXT"),("final_pick","TEXT"),("rough_pick","TEXT"),
-                     ("t2v","INTEGER NOT NULL DEFAULT 0"),("input_mode_set","INTEGER NOT NULL DEFAULT 0")):
+                     ("t2v","INTEGER NOT NULL DEFAULT 0"),("flf2v","INTEGER NOT NULL DEFAULT 0"),
+                     ("input_mode_set","INTEGER NOT NULL DEFAULT 0")):
         if name not in columns:
             c.execute("ALTER TABLE cuts ADD COLUMN "+name+" "+typ)
     if "created" not in {r[1] for r in c.execute("PRAGMA table_info(takes)")}:
@@ -68,9 +70,8 @@ def init(c,root):
 
 
 def project(c,pid):
-    row=c.execute("SELECT * FROM motion_projects WHERE pid=?",(pid,)).fetchone()
-    cfg,audio,name=(json.loads(row["config"]),row["audio"],row["name"]) if row else (dict(ltx.DEFAULTS),"","")
-    return video_models.normalize(project_store.runtime_config({**ltx.DEFAULTS, **cfg}, "video")),audio,name
+    cfg,audio,name=video_format.read_project(c,pid)
+    return video_models.normalize(project_store.runtime_config({**ltx_config.DEFAULTS, **cfg}, "video")),audio,name
 
 
 def store_project(c,pid,cfg,audio,name):
@@ -98,15 +99,15 @@ def import_canvas(c, pid, rows):
         still, (width, height) = video_models.CANVAS_PRESETS[ratio]
         if not cfg.get("still_size_manual"):
             cfg["still_size"] = list(still)
-        if not cfg.get("video_size_manual") and (cfg["width"],cfg["height"]) in ltx.PRESET_MAX:
-            cfg.update(width=width, height=height)
+        if not cfg.get("video_size_manual") and (cfg["width"],cfg["height"]) in ltx_config.PRESET_MAX:
+            cfg.update(width=width, height=height, canvas_size=[width,height])
         postprocess.initialize_output_size(c, pid, ratio)
     cfg["cut_aspect_ratio"] = ratio
     store_project(c, pid, cfg, audio, name)
 
 
 def interval(f,cfg):
-    return [ltx.frame(f[k],cfg["fps"]) for k in ("start_ms","end_ms")]
+    return [video_format.frame(f[k],cfg["fps"]) for k in ("start_ms","end_ms")]
 
 
 def frame_windows(scenes,cfg):
@@ -154,7 +155,7 @@ def project_finish_mode(c, pid, cfg, row, entry):
     if entry.get("draft") or cfg["default_finish"] == "final":
         return "final"
     model = video_models.override(row) or cfg["default_model"]
-    rough = entry.get("rough") or (row["rough_pick"] if "still" not in entry and not entry.get("restart") else None)
+    rough = entry.get("rough") or (row["rough_pick"] if "still" not in entry and "end_still" not in entry and not entry.get("restart") else None)
     if rough:
         saved = c.execute("SELECT snap FROM clips WHERE pid=? AND cut=? AND job=? AND mode='rough' AND status='done'",
                           (pid, row["id"], rough)).fetchone()
@@ -182,10 +183,12 @@ def validate_request(c, pid, body, cfg):
         row = c.execute("SELECT * FROM cuts WHERE pid=? AND id=? AND archived=0", (pid, cid)).fetchone()
         if not row:
             raise ValueError("Unknown active cut: " + cid)
+        if "end_still" in entry and (not first_last(row) or entry.get("draft") or entry.get("rough")):
+            raise ValueError(cid+"：終了候補はFLF2Vの新規生成で選んでください / Choose a last-frame candidate for a new FLF2V render")
         mode = project_finish_mode(c, pid, cfg, row, entry) if requested == "project_final" else requested
         modes.append(mode)
         if mode == "final":
-            explicit = entry.get("restart") or any(k in entry for k in ("still", "rough"))
+            explicit = entry.get("restart") or any(k in entry for k in ("still","end_still","rough"))
             parent = entry.get("draft") or (None if explicit else row["draft_pick"])
             draft = c.execute("SELECT snap FROM clips WHERE pid=? AND cut=? AND job=? AND mode='draft'",
                               (pid, cid, parent)).fetchone()
@@ -211,9 +214,9 @@ def stale(snap,f,cfg,audio):
 def context_changed(snap,f,cfg):
     old=snap["config"]
     # Effective guide strengths are compared per stage, after scene overrides.
-    model_keys=(old["options"].keys() | cfg["options"].keys()).difference(ltx_msr.GUIDE_STRENGTHS)
+    model_keys=(old["options"].keys() | cfg["options"].keys()).difference(ltx_config.GUIDE_STRENGTHS)
     if snap.get("generation_method") == "direct":
-        size_changed = ltx.dimensions(old) != ltx.dimensions(cfg)
+        size_changed = ltx_config.dimensions(old) != ltx_config.dimensions(cfg)
         model_keys = {key for key in model_keys if not key.startswith(("pass2_", "second_pass_strength_"))
                       and key not in ("pass1_sigmas", "upscale_model_name", "workflow_values")}
         def direct_workflow_values(options):
@@ -221,11 +224,11 @@ def context_changed(snap,f,cfg):
         if direct_workflow_values(old["options"]) != direct_workflow_values(cfg["options"]):
             return True
     elif "render_size" in snap:
-        size_changed = list(ltx.rough_dimensions(cfg)) != snap["render_size"]
+        size_changed = list(ltx_config.rough_dimensions(cfg)) != snap["render_size"]
     else:
-        size_changed = (ltx.dimensions(old) != ltx.dimensions(cfg)
+        size_changed = (ltx_config.dimensions(old) != ltx_config.dimensions(cfg)
                         or old.get("render_scale", 1) != cfg.get("render_scale", 1))
-    return (snap["prompt"]!=f.get("video_prompt","") or size_changed
+    return (snap["prompt"]!=f.get("video_prompt","") or size_changed or old.get("enhancer") != cfg.get("enhancer")
             or (snap.get("video_profile") or "ltx2-i2v") != ((f.get("video_profile") or "").strip() or "ltx2-i2v")
             or snap.get("video_controls", "") != (f.get("video_controls") or "").strip()
             or any(old[k]!=cfg[k] for k in ("pre_frames","tail_loss_frames","url"))
@@ -242,6 +245,21 @@ def reviewed_source(cid, job, snapshot, fields):
 def text_input(row):
     # A read-only project from before T2V may not have been opened for migration yet.
     return "t2v" in row.keys() and bool(row["t2v"])
+
+
+def first_last(row):
+    return "flf2v" in row.keys() and int(row["flf2v"] or 0)==1 and not text_input(row)
+
+
+def check_saved_images(root,snap,cid,draft_job=None):
+    for key,label in (("image","開始 / First"),("end_image","終了 / Last")):
+        name=snap.get(key)
+        if not name:
+            continue
+        relative=snap.get(key+"_external")
+        path=external_media.frame_guide(root,snap,key,draft_job)
+        if not path.is_file():
+            raise ValueError(f"{cid}：保存時の画像が見つかりません / Missing saved image ({label}): {relative or name}")
 
 
 def plan_token(plan):
@@ -277,7 +295,7 @@ def generation_plan(c,pid,body,root):
         a,b=interval(f,scene_cfg)
         if a>=b or b>total:
             raise ValueError(cid+"：音源の範囲・尺を確認 / Cue outside audio or shorter than one frame")
-        explicit=entry.get("restart") or any(k in entry for k in ("still","rough"))
+        explicit=entry.get("restart") or any(k in entry for k in ("still","end_still","rough"))
         parent=(entry.get("draft") or (None if explicit else row["draft_pick"])) if mode=="final" else None
         if parent:
             draft=c.execute("SELECT * FROM clips WHERE pid=? AND cut=? AND job=? AND mode='draft' AND status='done'",(pid,cid,parent)).fetchone()
@@ -288,6 +306,8 @@ def generation_plan(c,pid,body,root):
             if not draft or not draft["cache"] or not project_store.asset_path(root,draft["cache"]).is_file() or not (root/"jobs"/parent/"full.json").is_file():
                 raise ValueError(cid+"：採用した1パスの中間データがありません。1パスを作り直すか採用を解除してください / Select a draft with a saved checkpoint, or clear its choice")
             snap=json.loads(draft["snap"]);snap.update(video_spec(snap,cid))
+            if not snap.get("t2v"):
+                check_saved_images(root,snap,cid,parent)
             snap["config"]=project_store.runtime_config(snap["config"],"video")
             fit=boundary_timing.fit(draft,f,cfg,audio)
             if stale(snap,boundary_timing.origin_fields(f,fit),cfg,audio):
@@ -297,25 +317,31 @@ def generation_plan(c,pid,body,root):
             if reference.get("enabled"):
                 snap["video_reference"]=video_reference.finish_reference(
                     reference,video_reference.settings(row),cfg["models"]["2.5"]["options"])
-            saved_seed=ltx.saved_pass2_seed(root/"jobs"/parent/"full.json")
-            snap["pass2_seed"]=saved_seed if saved_seed is not None else ltx.project_pass2_seed(snap["config"]["options"])
+            saved_seed=ltx_config.saved_pass2_seed(root/"jobs"/parent/"full.json")
+            snap["pass2_seed"]=saved_seed if saved_seed is not None else video_models.require_ltx().project_pass2_seed(snap["config"]["options"])
             saved_cfg=snap["config"]
             guide_changed=vocal_stems.guide_changed(snap,vocal_stems.selected(row),stem_state)
             scale_changed=(saved_cfg.get("render_scale",1)!=scene_cfg["render_scale"]
-                           or ltx.dimensions(saved_cfg)!=ltx.dimensions(scene_cfg)
-                           or ltx.pass1_dimensions(saved_cfg)!=ltx.pass1_dimensions(scene_cfg))
+                           or ltx_config.dimensions(saved_cfg)!=ltx_config.dimensions(scene_cfg)
+                           or ltx_config.pass1_dimensions(saved_cfg)!=ltx_config.pass1_dimensions(scene_cfg))
             snap.pop("handles",None)
             entries.append({"id":cid,"mode":mode,"route":"draft","source":parent,"snap":snap,"timing_fit":fit,"current_reference":video_reference.effective(current_reference,scene_cfg),"current_padding":video_padding.values(scene_cfg),"scale_changed":scale_changed,"guide_changed":guide_changed,"requested_model":requested_model,"current_t2v":text_input(row)})
+            entries[-1]["pair_changed"] = bool(snap.get("end_still") or first_last(row)) and (
+                bool(snap.get("end_still"))!=first_last(row) or snap.get("end_still")!=row["end_chosen"] or snap["still"]!=row["chosen"])
             continue
         rough_id=(entry.get("rough") or (None if explicit else row["rough_pick"])) if mode in ("draft","final","direct") else None
         still=entry.get("still") or row["chosen"];seed=None
         t2v=text_input(row) and not entry.get("still")
+        flf=first_last(row)
+        end=entry.get("end_still",row["end_chosen"]) if flf else None
         if rough_id:
             rough=c.execute("SELECT snap FROM clips WHERE pid=? AND cut=? AND job=? AND mode='rough' AND status='done'",(pid,cid,rough_id)).fetchone()
             if not rough:raise ValueError(cid+"：完成したラフを選択してください / Choose a completed rough clip")
             original=json.loads(rough["snap"])
             still,seed=original["still"],original["seed"]
             t2v=original.get("t2v",False)
+            end=original.get("end_still")
+            flf=bool(end)
             scene_cfg=video_padding.effective(video_models.scene_config(cfg,row,video_models.config_version(original["config"])),row)
         if mode == "direct":
             if video_models.config_version(scene_cfg) != "2.5":
@@ -333,24 +359,36 @@ def generation_plan(c,pid,body,root):
             still_snapshot=json.loads(take["snapshot"])
         snap={"config":scene_cfg,"audio":audio,"start":int(f["start_ms"]),"end":int(f["end_ms"]),"a":a,"b":b,
               "seed":seed,"prompt":f["video_prompt"],"t2v":t2v,"still":still,"image":image,**video_spec(f,cid)}
+        if flf:
+            if video_models.config_version(scene_cfg)!="2.5":
+                raise ValueError(cid+"：FLF2VにはLTX 2.5を指定してください / FLF2V requires LTX 2.5")
+            last=c.execute("SELECT image,snapshot FROM takes WHERE pid=? AND cut=? AND job=? AND status IN ('done','imported')",(pid,cid,end)).fetchone()
+            if not last or not last["image"]:
+                raise ValueError(cid+"：終了画像を採用してください / Choose a last frame")
+            snap.update(end_still=end,end_image=last["image"])
+            imported_end=json.loads(last["snapshot"]).get("external")
+            if imported_end: snap["end_image_external"]=imported_end["path"]
         video_reference.check(current_reference,scene_cfg,root,cid)
         if vocal_stems.selected(row):
             snap["vocal_stem"]=vocal_stems.require_stem(stem_state,cid)
         imported=still_snapshot.get("external")
         if imported: snap["image_external"]=imported["path"]
+        if flf: check_saved_images(root,snap,cid)
         snap["video_reference"]=video_reference.for_stage(current_reference,mode)
         source=reviewed_source(cid,still,still_snapshot,f)
         snap.update(video_source_image=source,reviewed=bool(source),video_direction_ja=f.get("video_direction_ja",""))
         if rough_id:snap["source_rough"]=rough_id
         if mode == "direct":
-            snap.update(generation_method="direct", render_size=list(ltx.dimensions(scene_cfg)), steps=8)
+            snap.update(generation_method="direct", render_size=list(ltx_config.dimensions(scene_cfg)), steps=8)
         if mode=="rough":
             scene_cfg["render_scale"]=1
             scene_cfg.pop("render_pass1_size",None)
-            snap["render_size"]=list(ltx.rough_dimensions(scene_cfg))
+            snap["render_size"]=list(ltx_config.rough_dimensions(scene_cfg))
         entries.append({"id":cid,"mode":mode,"route":"rough" if rough_id else "new","source":rough_id or "","snap":snap,"requested_model":requested_model,"current_t2v":text_input(row)})
+        if rough_id:
+            entries[-1]["pair_changed"] = (flf!=first_last(row) or (flf and (end!=row["end_chosen"] or still!=row["chosen"])))
         if mode=="final":
-            snap["pass2_seed"]=ltx.project_pass2_seed(scene_cfg["options"])
+            snap["pass2_seed"]=video_models.require_ltx().project_pass2_seed(scene_cfg["options"])
             unused=[r["job"] for r in c.execute("SELECT job,snap FROM clips WHERE pid=? AND cut=? AND mode='draft' AND status='done' ORDER BY n",(pid,cid))
                     if not stale(json.loads(r["snap"]),f,cfg,audio)]
             if unused:warnings.append({"id":cid,"drafts":unused})
@@ -379,9 +417,10 @@ def generation_summary(plan):
                         "model":video_models.config_version(x['snap']['config']),"requested_model":x['requested_model'],
                         "model_changed":video_models.config_version(x['snap']['config'])!=x['requested_model'],
                         "scale":x["snap"]["config"].get("render_scale",1),
-                        "size":ltx.dimensions(x["snap"]["config"]),
+                        "size":ltx_config.dimensions(x["snap"]["config"]),
                         "scale_changed":x.get("scale_changed",False),
                         "t2v":bool(x['snap'].get('t2v')),
+                        "flf2v":bool(x['snap'].get('end_still')), "pair_changed":x.get("pair_changed",False),
                         "input_changed":x['route'] in ('rough','draft') and bool(x['snap'].get('t2v'))!=x['current_t2v'],
                         "reference":video_reference.clip_reference(x['snap'],x['mode']),
                         "reference_changed":x['route']=='draft' and x['current_reference']!=video_reference.clip_reference(x['snap'],'final'),
@@ -423,6 +462,7 @@ def decorate(c,pid,cuts,root):
         s['color']=scene_color.read(r)
         s['boundary']=boundaries.get(s['id'])
         s['video_model']={'override':video_models.override(r),'effective':video_models.config_version(configs[s['id']])}
+        s['ltx_enhancer']=prompt_enhancer.scene_value(r,"ltx_enhancer")
         s["video_scale"]=configs[s["id"]]["render_scale"]
         s["saved_video_scale"]=video_models.saved_scale(r)
         s['video_reference']=video_reference.settings(r)
@@ -455,6 +495,7 @@ def decorate(c,pid,cuts,root):
         reference=video_reference.clip_reference(snap,stage)
         s["clips"].append({**card,"parent":r["parent"],"detail":r["detail"],
                            "seed":snap["seed"],"source":snap["still"],"t2v":bool(snap.get("t2v")),"stale":not fit and stale(snap,s["f"],cfg,audio),
+                           "end_still":snap.get("end_still"),
                            "source_rough":snap.get("source_rough",""),
                            "generation_method":snap.get("generation_method"),
                            "size":snap.get("render_size"),"steps":snap.get("steps"),"elapsed_ms":r["elapsed_ms"],
@@ -479,9 +520,9 @@ def decorate(c,pid,cuts,root):
     for scene in cuts:
         scene["frame_window"]=windows.get(scene["id"])
         scene["preview_source"]=preview_selection.source(scene)
-    pass1_sizes={scale:ltx.pass1_dimensions({**cfg,"render_scale":scale}) for scale in ltx.render_scales(cfg)}
+    pass1_sizes={scale:ltx_config.pass1_dimensions({**cfg,"render_scale":scale}) for scale in ltx_config.render_scales(cfg)}
     last_shift=c.execute("SELECT json_extract(previous,'$.moves[#-1]') FROM timelines WHERE pid=?",(pid,)).fetchone() if undo else None
-    return {"cfg":cfg,"resolutionPresets":ltx.RESOLUTION_PRESETS,"pass1Sizes":pass1_sizes,"roughSize":ltx.rough_dimensions(cfg),"audio":name,"audioKey":audio,"revision":rev,"srtPath":path,"undo":undo,"undoBoundary":json.loads(last_shift[0])[:2] if last_shift and last_shift[0] else None,"exports":exports,"final_output":final_output,"gpu":gpu.status(c),
+    return {"cfg":cfg,"resolutionPresets":ltx_config.RESOLUTION_PRESETS,"pass1Sizes":pass1_sizes,"roughSize":ltx_config.rough_dimensions(cfg),"audio":name,"audioKey":audio,"revision":rev,"srtPath":path,"undo":undo,"undoBoundary":json.loads(last_shift[0])[:2] if last_shift and last_shift[0] else None,"exports":exports,"final_output":final_output,"gpu":gpu.status(c),
             "postprocess":post,"vocals":stem_state,"faceRepairPrompts":face_repair.prompt_defaults()}
 
 
@@ -520,13 +561,20 @@ def render(s,row,server=None):
     stage=snap.get("generation_method",row["mode"])
     if stage=="final":
         with s.db(read_only=True) as c:
-            parent=c.execute("SELECT status FROM clips WHERE pid=? AND job=?",(row["pid"],row["parent"])).fetchone()
+            parent=c.execute("SELECT status,snap FROM clips WHERE pid=? AND job=?",(row["pid"],row["parent"])).fetchone()
         if not parent or parent[0]!="done":
             raise ValueError("元の1パス生成が完了していません / The source pass-1 generation did not complete")
+        inherited = json.loads(parent[1]).get("prompt_enhancement")
+        if inherited:
+            snap["prompt_enhancement"] = inherited
+            s.update_job("clips", row["job"], snap=json.dumps(snap,ensure_ascii=False))
     started=time.monotonic()
     def report(msg):
         s.update_job("clips", row["job"], detail=msg)
-    temp,cache,steps=ltx.execute(s.DATA,row["job"],stage,row["parent"],snap,report,server)
+    flags = {}
+    if snap["config"].get("enhancer") and stage != "final":
+        flags["on_enhanced"] = lambda: s.update_job("clips", row["job"], snap=json.dumps(snap,ensure_ascii=False))
+    temp,cache,steps=video_models.require_ltx().execute(s.DATA,row["job"],stage,row["parent"],snap,report,server,**flags)
     if cache and project_store.MANAGER:
         cache=project_store.current().paths.relative(cache)
     if row["mode"]=="rough":
@@ -542,9 +590,9 @@ def verify_clip(path, mode, snap):
     if mode == "rough":
         size = snap["render_size"]
     elif mode == "draft":
-        size = ltx.pass1_dimensions(snap["config"])
+        size = ltx_config.pass1_dimensions(snap["config"])
     else:
-        size = ltx.dimensions(snap["config"])
+        size = ltx_config.dimensions(snap["config"])
     expected = (*size, snap["b"] - snap["a"])
     actual = media.inspect_clip(path)
     if actual != expected:
@@ -573,7 +621,7 @@ def choose_latest(c,pid,mode,root,ids=None):
             raise ValueError("対象シーンを確認 / Select active scenes in this project")
         cuts={cid:cuts[cid] for cid in dict.fromkeys(ids)}
     pending={cid:r for cid,r in cuts.items() if not r[key]}
-    cfg,audio,_=project(c,pid)
+    cfg,audio,_=video_format.read_project(c,pid)
     chosen=[]
     for clip in c.execute("SELECT * FROM clips WHERE pid=? AND mode=? AND status='done' ORDER BY n DESC",(pid,mode)).fetchall():
         row=pending.get(clip["cut"])
@@ -617,15 +665,18 @@ def bundle_choices(z, prefix, rows, max_seed):
         raise ValueError("choices.json：生成履歴を読み取れません / Invalid generation history") from exc
     if not isinstance(records, list):
         raise ValueError("choices.json：履歴の配列が必要です / Expected a history list")
-    selected = {row["cut_id"]: row.get("selected_image", "") for row in rows}
+    selected = {(row["cut_id"],field): row.get(field,"") for row in rows
+                for field in adopted_image_fields(row)}
     choices = {}
     for record in records:
         if not isinstance(record, dict):
             raise ValueError("choices.json：履歴の形式が不正です / Invalid history entry")
-        cid, image = record.get("cut_id"), record.get("selected_image")
-        if (not isinstance(cid, str) or cid not in selected or cid in choices
+        field = "selected_end_image" if "selected_end_image" in record else "selected_image"
+        cid, image = record.get("cut_id"), record.get(field)
+        if (not isinstance(cid, str) or (cid,field) not in selected or (cid,field) in choices
+                or (field=="selected_end_image" and "selected_image" in record)
                 or not isinstance(image, str) or not image
-                or image.replace("\\", "/") != selected[cid].replace("\\", "/")):
+                or image.replace("\\", "/") != selected[cid,field].replace("\\", "/")):
             raise ValueError(f"choices.json：カット・採用画像の対応が不正です / Invalid cut/image binding: {cid}")
         for key in ("seed", "edit_seed"):
             seed = record.get(key)
@@ -642,11 +693,41 @@ def bundle_choices(z, prefix, rows, max_seed):
             if key in record and (not isinstance(record[key], list)
                                   or not all(isinstance(v, str) for v in record[key])):
                 raise ValueError(f"choices.json {cid}: Invalid {key}")
-        choices[cid] = record
+        choices[cid,field] = record
     return choices
 
 
-def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None):
+def bundle_references(s,c,pid,archive,prefix,preview,created):
+    from PIL import Image, UnidentifiedImageError
+    formats={".png":"PNG",".jpg":"JPEG",".jpeg":"JPEG",".webp":"WEBP"}
+    names=set()
+    for member in archive.infolist():
+        if not member.filename.startswith(prefix+"refs/") or member.is_dir():
+            continue
+        name=member.filename.rsplit("/",1)[-1]
+        expected=formats.get(Path(name).suffix.lower())
+        if not expected or name.startswith("._"):
+            continue
+        if name in names or Path(name).name!=name or "\\" in name:
+            raise ValueError("参照画像名を一意にしてください / Ambiguous reference filename: "+name)
+        data=archive.read(member)
+        try:
+            with Image.open(io.BytesIO(data)) as im:
+                if im.format!=expected:
+                    raise ValueError("参照画像の拡張子と形式が異なります / Reference format mismatch: "+name)
+                im.verify()
+        except (UnidentifiedImageError,OSError,SyntaxError) as exc:
+            raise ValueError("参照画像を開けません / Invalid reference image: "+name) from exc
+        s.asset(c,pid,name,data,preview=preview,created=created,keep_existing=True)
+        names.add(name)
+    return len(names)
+
+
+def adopted_image_fields(row):
+    return ("selected_image","selected_end_image") if row.get("video_input_mode")=="flf2v" else ("selected_image",)
+
+
+def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=False):
     """Preview uses a disposable database. Apply uses the caller's project transaction."""
     from PIL import Image
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -656,20 +737,29 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None):
         if len(files)!=1:
             raise ValueError("ZIP: cuts.csv が1つ必要です / Expected one cuts.csv")
         prefix=files[0][:-8]
-        rows=s.parse_input(z.read(files[0]).decode("utf-8-sig"))
+        completed=not initial and prefix+"choices.json" in z.NameToInfo
+        rows=s.parse_input(z.read(files[0]).decode("utf-8-sig"),completed=completed)
         choices = bundle_choices(z, prefix, rows, s.MAX_SEED)
         def count(table,condition="1"):
             return c.execute(f"SELECT count(*) FROM {table} WHERE pid=? AND {condition}",(pid,)).fetchone()[0]
         current={"scenes":count("cuts"), "images":count("takes","status!='deleted'"),
                  "videos":count("clips","status!='deleted'"), "upscales":count("post_jobs","kind='clip' AND status!='deleted'")}
         replacing=bool(current["scenes"])
+        supplement=initial and replacing
+        images=[(r,field,r[field]) for r in rows for field in adopted_image_fields(r) if r.get(field)]
+        if initial and images:
+            raise ValueError("採用画像を含むZIPは「完成画像セットZIPを開く」で読み込めます / Use Open cut bundle ZIP for adopted stills")
+        if supplement:
+            existing={r[0] for r in c.execute("SELECT id FROM cuts WHERE pid=?",(pid,))}
+            if existing!={r["cut_id"] for r in rows}:
+                raise ValueError("ZIPと作品のシーンIDが一致しません / Scene IDs differ from the project")
         token=None
         if preview or confirmation is not None:
             revision=c.execute("SELECT revision FROM project_meta WHERE id=1").fetchone()[0]
             token=hashlib.sha256(f"{pid}:{revision}:".encode()+hashlib.sha256(raw).digest()).hexdigest()
         if confirmation is not None and confirmation!=token:
             raise ValueError("確認後に作品またはZIPが変わりました。もう一度ZIPを選択してください / Project or ZIP changed; review it again")
-        if replacing:
+        if replacing and not supplement:
             if not preview and confirmation is None:
                 raise ValueError("現在のシーンの置き換えを先に確認してください / Review replacement first")
             timeline.require_idle(c,pid)
@@ -678,11 +768,22 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None):
             for table in ("takes","clips","exports","timelines","cuts"):
                 c.execute("DELETE FROM "+table+" WHERE pid=?",(pid,))
             c.execute("DELETE FROM post_jobs WHERE pid=? AND kind='clip'",(pid,))
-        s.merge(c,pid,rows,initialize_canvas=not replacing,preview=preview)
-        for f in rows:
-            name=f.get("selected_image")
-            if not name:
-                continue
+        references=bundle_references(s,c,pid,z,prefix,preview,created)
+        planned=rows
+        if supplement:
+            # Fill untouched cues if the SRT was imported before the planning ZIP.
+            ready=timeline.production_scene_ids(c,pid)
+            planned=[r for r in rows if r["cut_id"] not in ready] if timeline.load(c,pid)[2] else []
+        if planned:
+            if initial:
+                names={r[0] for r in c.execute("SELECT name FROM refs WHERE pid=?",(pid,))}
+                for row in planned:
+                    if row.get("video_input_mode")=="flf2v":
+                        for name in json.loads(row.get("end_reference_assets") or "[]"):
+                            if name not in names:
+                                raise ValueError(f"{row['cut_id']}：終了画像の参照素材がありません / Missing last-frame reference: {name}")
+            s.merge(c,pid,planned,initialize_canvas=not replacing,preview=preview,completed=completed)
+        for f,field,name in images:
             member=prefix+name.replace("\\","/")
             if member not in z.NameToInfo:
                 raise ValueError("ZIP内に画像がありません / Missing image: "+name)
@@ -697,32 +798,41 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None):
                 if created is not None:
                     created.extend((target,target.with_suffix(".part")))
                 s.atomic_image(target,data)
-            choice = choices.get(f["cut_id"], {})
+            choice = choices.get((f["cut_id"],field), {})
             snapshot = {key: value for key, value in choice.items()
-                        if key not in ("cut_id", "selected_image", "seed", "edit_seed")}
+                        if key not in ("cut_id", "selected_image", "selected_end_image", "seed", "edit_seed")}
             snapshot.pop("external",None)  # ZIP stills own their extracted PNG.
             snapshot["source"] = name
+            if field=="selected_end_image":
+                snapshot.setdefault("still_role","end")
             elapsed = snapshot.pop("elapsed_ms", None)
             if type(elapsed) is not int or not 0 <= elapsed < 2**63:
                 elapsed = None
             c.execute("INSERT INTO takes(pid,cut,job,status,snapshot,image,seed,editseed,elapsed_ms) VALUES(?,?,?,'imported',?,?,?,?,?)",
                       (pid,f["cut_id"],job,s.dump(snapshot),job+".png",choice.get("seed"),choice.get("edit_seed"),elapsed))
-            c.execute("UPDATE cuts SET chosen=?,t2v=0 WHERE pid=? AND id=?",(job,pid,f["cut_id"]))
-        if prefix+"mv.srt" in z.namelist():
+            column="end_chosen" if field=="selected_end_image" else "chosen"
+            c.execute(f"UPDATE cuts SET {column}=?,t2v=0 WHERE pid=? AND id=?",(job,pid,f["cut_id"]))
+        if prefix+"mv.srt" in z.namelist() and not (supplement and timeline.load(c,pid)[2]):
             cues=timeline.parse(z.read(prefix+"mv.srt").decode("utf-8-sig"))
             diff=timeline.examine(c,pid,cues)
             if diff["structural"]:
                 raise ValueError("同梱SRTとカット表の順序・時刻が不一致 / Bundle timing mismatch")
             timeline.apply(c,pid,cues,"",diff["revision"],diff["mapping"])
         if preview:
-            return {"current":current,"count":len(rows),"images":sum(bool(r.get("selected_image")) for r in rows),
+            return {"current":current,"count":len(rows),"images":len(images),
                     "srt":prefix+"mv.srt" in z.namelist(),"confirmation":token}
-        return {"pid":pid,"count":len(rows)}
+        if initial and not supplement:
+            for name in ("mv_plan.md","jizura.srt"):
+                if prefix+name in z.NameToInfo:
+                    saved=project_store.preserve_input(name,z.read(prefix+name),"inputs")
+                    if saved and created is not None:
+                        created.append(project_store.current().paths.resolve(saved))
+        return {"pid":pid,"count":len(rows),"references":references,"supplement":supplement}
 
 
 def scene_audio_plan(s, c, body):
     pid = s.project(c, body["pid"])
-    cfg, audio, _ = project(c, pid)
+    cfg, audio, _ = video_format.read_project(c, pid)
     cues, _, revision, _ = timeline.load(c, pid)
     master = s.DATA / "audio" / audio
     if not cues or not audio or not master.is_file():
@@ -739,7 +849,7 @@ def scene_audio_plan(s, c, body):
         cues = [cue for cue in cues if cue["id"] in chosen]
     fps = cfg["fps"]
     intervals = [(f"{cue['num']:03d}_{cue['id']}.wav",
-                  ltx.frame(cue["start"], fps), ltx.frame(cue["end"], fps)) for cue in cues]
+                  video_format.frame(cue["start"], fps), video_format.frame(cue["end"], fps)) for cue in cues]
     return master, fps, intervals
 
 
@@ -765,7 +875,7 @@ def final_export_source(s,c,pid,row,cfg,audio,use_upscaled):
 
 def plan_export(s,c,pid,mode,options=None):
     options=options or {}
-    cfg,audio,_=project(c,pid)
+    cfg,audio,_=video_format.read_project(c,pid)
     cues=timeline.load(c,pid)[0]
     if not audio or not cues or mode not in ("preview","final"):
         raise ValueError("原曲・SRTを確認 / Set the song and timeline")
@@ -779,7 +889,7 @@ def plan_export(s,c,pid,mode,options=None):
     head=0
     missing=[]
     use_upscaled=mode=="final" and bool(options.get("upscaled",False))
-    size=postprocess.settings(c,pid)["output_size"] if use_upscaled else ltx.dimensions(cfg)
+    size=postprocess.settings(c,pid)["output_size"] if use_upscaled else video_format.project_size(cfg)
     reference={}
     if encoding=="match":
         cid=options.get("reference_scene")

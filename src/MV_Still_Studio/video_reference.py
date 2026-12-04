@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import PureWindowsPath
 
-import ltx_msr
+import ltx_config
 
 OFF = {"enabled": False, "name": ""}
 
@@ -14,14 +14,14 @@ def ensure_schema(c):
 
 
 def validate(data):
-    if not isinstance(data, dict) or set(data) - {"enabled", "name", *ltx_msr.GUIDE_STRENGTHS}:
+    if not isinstance(data, dict) or set(data) - {"enabled", "name", *ltx_config.GUIDE_STRENGTHS}:
         raise ValueError("人物参照の設定が不正です / Invalid character reference")
     value = {**OFF, **data}
     if type(value["enabled"]) is not bool or not isinstance(value["name"], str):
         raise ValueError("人物参照の設定が不正です / Invalid character reference")
     if value["enabled"] and not value["name"]:
         raise ValueError("参照画像を選択してください / Select a reference image")
-    for key in ltx_msr.GUIDE_STRENGTHS:
+    for key in ltx_config.GUIDE_STRENGTHS:
         if key in value and (type(value[key]) not in (float, int) or not 0 <= value[key] <= 1):
             raise ValueError("Guide強度は0〜1の数値を指定してください / Guide strength must be a number from 0 to 1")
     return value
@@ -30,7 +30,7 @@ def validate(data):
 def effective(reference, cfg):
     if not reference.get("enabled"):
         return dict(OFF)
-    return {**reference, **ltx_msr.guide_strengths(cfg.get("options", {}), reference)}
+    return {**reference, **ltx_config.guide_strengths(cfg.get("options", {}), reference)}
 
 
 def for_stage(values, mode):
@@ -46,13 +46,13 @@ def clip_reference(snap, mode):
         return dict(OFF)
     # Older snapshots omitted inherited strengths when they defaulted to 1.0.
     options = snap["config"].get("options", {})
-    strengths = {key: options.get(key, 1.0) for key in ltx_msr.GUIDE_STRENGTHS}
+    strengths = {key: options.get(key, 1.0) for key in ltx_config.GUIDE_STRENGTHS}
     return for_stage({**strengths, **reference}, mode)
 
 
 def finish_reference(original, scene, project_options):
     # Keep the checkpoint's identity and first guide; bind only the new pass.
-    strength = ltx_msr.guide_strengths(project_options, scene)["msr_guide2_strength"]
+    strength = ltx_config.guide_strengths(project_options, scene)["msr_guide2_strength"]
     return {**original, "msr_guide2_strength": strength}
 
 
@@ -60,13 +60,13 @@ def settings(row):
     return validate(json.loads(row["video_reference"]) if "video_reference" in row.keys() else {})
 
 
-def validate_filename(name, cid):
+def validate_filename(name, cid, field="video_msr_reference"):
     if name == "":
         return
     path = PureWindowsPath(name) if isinstance(name, str) else None
     if (not path or re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or path.is_reserved()
             or path.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp")):
-        raise ValueError(f"{cid}：video_msr_reference には参照画像のファイル名を指定してください / Expected a reference image filename")
+        raise ValueError(f"{cid}：{field} には参照画像のファイル名を指定してください / Expected a reference image filename")
 
 
 def snapshot(c, pid, row):

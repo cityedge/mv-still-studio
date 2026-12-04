@@ -1,4 +1,4 @@
-# MV Still Studio 2.0.0
+# MV Still Studio 2.1.0
 
 曲・歌詞・字幕からシーンごとに開始画像と動画を作り、1本のMVに仕上げるローカルアプリです。このソースにはStudioのブラウザ画面、Pythonサーバー、設定用ワークフロー、Studio用ComfyUIノードが含まれます。制作スキルとサンプル作品は別配布です。
 
@@ -9,28 +9,27 @@
 https://github.com/user-attachments/assets/20ffd2d1-3634-433b-b8f7-c92e9c2195b9
 
 1. [「星屑のダイアリー」サンプルZIP（55.4 MB）](https://github.com/cityedge/mv-still-studio/releases/download/v1.1.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) をダウンロードし、好きな場所にフォルダーごと展開します。
-2. Studioを起動します。初めての方は[Studio本体ZIP](https://github.com/cityedge/mv-still-studio/releases/download/v2.0.0/MV-Still-Studio-2.0.0-source.zip)も展開し、`Setup.cmd`、`Start.cmd` の順に開きます。再生だけなら、セットアップ中のLTXノード導入は `N` でスキップできます。
+2. Studioを起動します。初めての方は[Studio本体ZIP](https://github.com/cityedge/mv-still-studio/releases/download/v2.1.0/MV-Still-Studio-2.1.0-source.zip)も展開し、`Setup.cmd`、`Start.cmd` の順に開きます。再生だけなら、セットアップ中のLTXノード導入は `N` でスキップできます。
 3. Studioのホームで **「プロジェクトを開く」** を選び、展開先の `hoshikuzu-diary-sample/星屑のダイアリー.mvproj` を開きます。
 4. タイムラインの **▶ 再生** を押すと、曲に合わせて全編を試写できます。シーンごとの「静止画」「動画」を切り替えると、開始画像と完成クリップも見比べられます。
 
-## 2.0.0の主な変更
+## 2.1.0の主な変更
 
-- **歌に合わせてシーンの境界を動かす**　原曲または分離ボーカルの波形を見ながら境界の前後を試聴し、1フレーム単位でタイミングを調整できます。生成時に保存した前後の追加フレームも利用します。[境界を調整する手順](docs/user-manual/05-upscale-and-export.md#歌い出しや語尾に合わせて境界を移す)
-- **カットにクロスフェードやワイプを入れる**　前のシーンの「次の境界」から、切り替え方と長さを指定できます。タイムラインで見た効果が確認用MP4と本番MP4にも反映されます。[切り替え効果の設定](docs/user-manual/05-upscale-and-export.md#切り替え効果を設定する)
-- **LTX 2.5の完成方式を作品ごとに選ぶ**　2パス（8＋3ステップ）とフル解像度8ステップのどちらを普段使うか設定でき、個別の生成時にも切り替えられます。[動画の生成方法](docs/user-manual/04-video.md#顔が小さく映るシーンを作品サイズで直接完成させる)
-- **Animaの参照方式と画風LoRAを選ぶ**　人物参照にはRef-Adapter v2とSnapRef v2a、参照なしのシーンには登録した画風LoRAを使えます。作品の既定値をシーンごとに上書きできます。[Animaの設定](docs/user-manual/03-stills-and-preview.md#animaの参照方式と画風lora)
+- **描写やカメラの動きを豊かにする**　プロンプトエンハンサーが、Qwen Image 2.1・Animaでは静止画の描写を補い、LTX 2.5では動画の演出文を書き直します。作品の既定とシーンごとの例外を設定でき、生成した候補で元の文と使った文を見比べられます。[静止画の設定](docs/user-manual/03-stills-and-preview.md#qwen-image-21で描写を増やす) · [動画の設定](docs/user-manual/04-video.md#ltx-25の演出文を強化する)
+- **開始と終了の2枚で動きを指定する（FLF2V）**　制作スキルと相談して決めたシーンは、企画ZIPを読み込むと両端の画像プロンプトと、その間の動きを表す動画プロンプトが入ります。2枚を一括生成し、それぞれ採用すると、LTX 2.5で動かせます。[FLF2Vの手順](docs/user-manual/04-video.md#開始と終了を描き分けるflf2v)
+- **取り消した予約をまとめて片付ける**　シーンボード上部の「取り消しを削除…」で対象と件数を確認できます。動画タブでは超解像も対象で、まだ採用のないシーンでも使えます。[候補の整理](docs/user-manual/06-handoff-and-recovery.md#候補を整理する)
 
 ## 自分の曲でMVを作る
 
-LTX 2.3／2.5では、開始画像から動かすI2Vと、文章から場面を生成するT2Vをシーンごとに選べます。LTX 2.5では人物参照も使えます。導入するモデルを決めるときは、ホームの「導入環境」からモデル配置一覧を保存し、生成AIに渡して相談できます。
+LTX 2.3／2.5では、開始画像から動かすI2Vと、文章から場面を生成するT2Vをシーンごとに選べます。LTX 2.5ではFLF2Vや人物参照も使えます。導入するモデルを決めるときは、ホームの「導入環境」からモデル配置一覧を保存し、生成AIに渡して相談できます。
 
-MV Still Studio 2.0.0はWindows 64ビット向けの正式リリースです。開発基準はWindows 11 Home、RTX 5060 Ti 16 GBです。VRAM 8〜12 GBでのローカル生成は未検証です。外部で用意した動画を取り込んで結合する場合は、StudioとFFmpeg／ffprobeで制作できます。[開発機の詳細と用途別の必要環境](docs/user-manual/02-environment.md)
+MV Still Studio 2.1.0はWindows 64ビット向けの正式リリースです。開発基準はWindows 11 Home、RTX 5060 Ti 16 GBです。VRAM 8〜12 GBでのローカル生成は未検証です。外部で用意した動画を取り込んで結合する場合は、StudioとFFmpeg／ffprobeで制作できます。[開発機の詳細と用途別の必要環境](docs/user-manual/02-environment.md)
 
-**自分の曲で始める方へ**　[2.0.0の制作スキルZIP](https://github.com/cityedge/mv-still-studio/releases/download/v2.0.0/plan-music-video.zip) を入手してください。まずChatGPTまたはCodexに「MV制作プランナー」を追加し、歌詞・歌詞SRT・正確な曲尺を渡します。4秒の試運転には本体ZIPだけで使えるカット表が入っています。[スキルの追加手順と最初の依頼例](docs/user-manual/quick-guide.md)
+**自分の曲で始める方へ**　[2.1.0の制作スキルZIP](https://github.com/cityedge/mv-still-studio/releases/download/v2.1.0/plan-music-video.zip) を入手してください。まずChatGPTまたはCodexに「MV制作プランナー」を追加し、歌詞・歌詞SRT・正確な曲尺を渡します。4秒の試運転には本体ZIPだけで使えるカット表が入っています。[スキルの追加手順と最初の依頼例](docs/user-manual/quick-guide.md)
 
 ## ZIPから起動する
 
-本体はリリースの **Assets → MV-Still-Studio-2.0.0-source.zip** です。Windows用の64ビット版Python 3.10以上を用意し、ZIPをすべて展開します。最初に **Setup.cmd**、続いて **Start.cmd** を開いてください。Studioがブラウザの `http://127.0.0.1:8196` に開きます。2回目からはStart.cmdだけで起動できます。
+本体はリリースの **Assets → MV-Still-Studio-2.1.0-source.zip** です。Windows用の64ビット版Python 3.10以上を用意し、ZIPをすべて展開します。最初に **Setup.cmd**、続いて **Start.cmd** を開いてください。Studioがブラウザの `http://127.0.0.1:8196` に開きます。2回目からはStart.cmdだけで起動できます。
 
 旧版から更新する場合は、Studioを終了し、新しいZIPを別フォルダーに展開してセットアップします。「プロジェクトを開く」から既存作品の `.mvproj` を選んでください。モデルは同じComfyUIのものを引き続き使えます。
 
@@ -64,7 +63,7 @@ LTX動画テンプレートにはVRGameDevGirl AI Video Builderのノード接�
 
 **Try a finished music video first.** [Watch *Hoshikuzu Diary* with sound (32 seconds)](#まず完成したmvを試す). To explore its five scenes in Studio, extract the [sample ZIP (55.4 MB)](https://github.com/cityedge/mv-still-studio/releases/download/v1.1.0/Hoshikuzu_Diary_MV_Studio_Sample.zip), choose **Open project**, and select `hoshikuzu-diary-sample/星屑のダイアリー.mvproj`. Playback works without ComfyUI or any generation models.
 
-In **2.0.0**, listen to either side of a scene boundary and adjust it frame by frame, or add a crossfade or directional wipe. Choose the default LTX 2.5 rendering method per project. For Anima stills, choose Ref-Adapter or SnapRef for a character reference, or a registered style LoRA for text-to-image. [Release notes](CHANGELOG.md)
+In **2.1.0**, enhance prompts for Qwen Image 2.1, Anima and LTX 2.5. Plan an LTX 2.5 shot with first and last frames (FLF2V), import the planner ZIP, then generate and adopt both stills in Studio. Use **Delete cancelled…** on the scene board to clear cancelled candidates, including scene upscales. [Release notes](CHANGELOG.md)
 
 For your own song, download **plan-music-video.zip** from **Assets** on the same GitHub release. In ChatGPT, upload the ZIP via **Plugins → Skills → Create → Upload from your computer**, then select the planner with **@**. In Codex, extract the included folder into your workspace’s `.agents/skills/` and start your request with `$plan-music-video`. The planner ships with its own copy of the MIT License. [First project and handoff](GETTING_STARTED.md#english-quick-start)
 

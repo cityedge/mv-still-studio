@@ -11,7 +11,6 @@ import time
 
 import comfy
 import external_media
-import ltx
 import media
 import project_store
 import video_models
@@ -37,8 +36,13 @@ LEGACY_FACE_SWAP_PROMPT = (
 
 @lru_cache(maxsize=1)
 def prompt_defaults():
-    graph = json.loads(TEMPLATE.read_text(encoding="utf-8"))
-    repair = graph["11"]["inputs"]["prompt"]
+    try:
+        graph = json.loads(TEMPLATE.read_text(encoding="utf-8"))
+        repair = graph["11"]["inputs"]["prompt"]
+    except FileNotFoundError:
+        # The board also shows historical repair recipes on an editing-only installation.
+        repair = ("Redraw the entire face as a detailed, beautiful natural portrait. Restore coherent eyes, lips and teeth. "
+                  "Follow the head angle, expression, gaze, mouth opening, framing and lighting of this moment.")
     return {"repair": repair, "reference": repair + REFERENCE_INSTRUCTION}
 
 
@@ -197,7 +201,7 @@ def operation(s, pid, body):
         snap = recipe(s, c, pid, body)
     config = project_store.runtime_config(snap["config"],"video")
     try:
-        ltx.check_graph(config["url"], workflow(config["options"], snap["face_repair"]))
+        video_models.require_ltx().check_graph(config["url"], workflow(config["options"], snap["face_repair"]))
     except ValueError as exc:
         raise ValueError(f"{exc}\n顔補修の導入先を確認 / Check the video server: {INSTALL}") from exc
     job = s.uid()
@@ -211,6 +215,7 @@ def operation(s, pid, body):
 
 
 def render(s,row,server):
+    ltx = video_models.require_ltx()
     snap = json.loads(row["snap"])
     job = row["job"]
     started = time.monotonic()

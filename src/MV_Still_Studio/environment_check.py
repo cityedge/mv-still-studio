@@ -9,11 +9,11 @@ from pathlib import Path
 
 import comfy
 import diagnostics
+import prompt_enhancer
 import face_repair
 import install_demucs
-import ltx
-import ltx_graph
-import ltx_msr
+import ltx_config
+import video_models
 import project_store
 import upscale
 import kandinsky_sr
@@ -21,7 +21,7 @@ import kandinsky_sr
 MODEL_FOLDERS = {"unet_name": "diffusion_models", "clip_name": "text_encoders",
                  "clip_name1": "text_encoders", "clip_name2": "text_encoders",
                  "vae_name": "vae", "lora_name": "loras", "ckpt_name": "checkpoints", "model_name": "diffusion_models"}
-MODEL_FIELDS = {**ltx.MODEL_FIELDS, "CheckpointLoaderSimple": {"ckpt_name": ""},
+MODEL_FIELDS = {**ltx_config.MODEL_FIELDS, "CheckpointLoaderSimple": {"ckpt_name": ""},
                 "AnimaRefAdapter": {"lora_name": ""}}
 PACKAGES = {
     "DiffusionModelLoaderKJ": ("ComfyUI-KJNodes", "https://github.com/kijai/ComfyUI-KJNodes"),
@@ -29,8 +29,8 @@ PACKAGES = {
     "UnetLoaderGGUF": ("ComfyUI-GGUF", "https://github.com/city96/ComfyUI-GGUF"),
     "DualCLIPLoaderGGUF": ("ComfyUI-GGUF", "https://github.com/city96/ComfyUI-GGUF"),
     "AnimaRefAdapter": ("ComfyUI-Anima-Ref-Adapter", "https://github.com/ArcAnima/ComfyUI-Anima-Ref-Adapter"),
-    ltx_msr.LOADER: ("ComfyUI-LTX2.5-MSR", ltx_msr.REPO),
-    ltx_msr.GUIDE: ("ComfyUI-LTX2.5-MSR", ltx_msr.REPO),
+    ltx_config.MSR_LOADER: ("ComfyUI-LTX2.5-MSR", ltx_config.MSR_REPO),
+    ltx_config.MSR_GUIDE: ("ComfyUI-LTX2.5-MSR", ltx_config.MSR_REPO),
 }
 
 
@@ -79,13 +79,39 @@ def bundles():
                            "subtitle": ["任意構成・拡散モデルのみGGUF", "Optional · GGUF diffusion model only"],
                            "graph": graph, "patterns": {("UnetLoaderGGUF", "unet_name"): comfy.QWEN_GGUF_PATTERNS[profile]},
                            "expected": "Qwen Image 2.1 GGUF" if profile == comfy.QWEN21 else "Qwen Image GGUF"})
+    result.extend(ltx_bundles())
+    for key, label, profile, preset in (("anima","Anima",comfy.anima.ENHANCER,"detail"),
+                                        ("qwen21","Qwen Image 2.1",prompt_enhancer.QWEN,"detail"),
+                                        ("ltx25","LTX 2.5",prompt_enhancer.LTX,"mild")):
+        result.append({"id": key+"-prompt-enhancer", "group":"optional", "label": label+" · Prompt enhancer",
+                       "subtitle":["生成プロンプトの強化","Enhance generation prompts"],
+                       "setup_note":["生成先のComfyUIにQwen Image 2.1と共通のテキストエンコーダーを配置します。",
+                                     "Place the shared Qwen Image 2.1 text encoder on the generation server."],
+                       "graph":prompt_enhancer.graph(prompt_enhancer.plan(profile, {"preset":preset}), "")})
+    result.append({"id": "ltx-trial-node", "group": "optional", "label": "Studio · ComfyUI",
+                   "subtitle": ["設定用のお試し生成ノード", "Settings trial node"],
+                   "graph": {"trial": {"class_type": "MVStudioNextTrialVideo", "inputs": {}}}})
+    result.append({"id":kandinsky_sr.MODEL, "group":"optional", "label":"Kandinsky Video SR · INT8 / Triton",
+                   "subtitle":["高速版の動画超解像（2倍・2.25倍・4倍）","Fast video upscaling (2×, 2.25×, 4×)"],
+                   "graph":{}, "media":True,
+                   "setup_note":["既定の接続先にノード・動画用モデル4個・Tritonを導入します。配置と手順は「AIに渡すモデル配置一覧」。Tritonの自動確認には新版のStudio用LTXノードを使います。",
+                                 "Install the node pack, four video weights and Triton on the default server. See the model inventory for paths and instructions. Updated Studio LTX nodes enable automatic Triton detection."]})
+    return result
+
+
+def ltx_bundles():
+    try:
+        ltx = video_models.require_ltx()
+    except video_models.LtxUnavailable as error:
+        return [{"id": "ltx-engine", "group": "video", "label": "LTX", "unavailable": str(error)}]
+    result = []
     for version in ltx.VERSIONS:
         options = ltx.model_options({"ltx_version": version})
         if version == "2.3":
             options["unet_name"] = "ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf"
         config = {**ltx.DEFAULTS, "options": options}
         snap = {"config": config, "seed": 1, "prompt": "", "a": 0, "b": 96}
-        graph = ltx_graph.build(snap, options, "", Path("."), (384, 192), 0, 97)
+        graph = ltx.ltx_graph.build(snap, options, "", Path("."), (384, 192), 0, 97)
         for stage, title in (("draft", ["1パス生成", "Pass 1"]), ("final", ["2パス・保存から再開", "Pass 2 / resume"])):
             # Finishing from scratch uses both stages. A first pass alone needs no upscaler.
             required = ltx.stage(graph, "draft", "check", "check")
@@ -98,7 +124,7 @@ def bundles():
                                   expected="LTX 2.3 distilled 1.1 · GGUF")
         if version == "2.5":
             snap["video_reference"] = {"enabled": True}
-            graph = ltx_graph.build(snap, options, "", Path("."), (384, 192), 0, 97)
+            graph = ltx.ltx_graph.build(snap, options, "", Path("."), (384, 192), 0, 97)
             required = ltx.stage(graph, "draft", "check", "check")
             required.update(ltx.stage(graph, "final", "check", "check"))
             result.append({"id": "ltx25-msr", "group": "optional", "label": "LTX 2.5 · MSR",
@@ -109,14 +135,6 @@ def bundles():
                    "setup_note": ["動画生成用のComfyUIにQwenとLTXのモデル、VideoHelperSuite、ComfyUI-LTXVideo、OpenCVを用意します。インストーラーが単独ノードと顔検出器を配置します。ComfyUIを再起動して再確認してください。検出器ファイルの照合はインストール時に行います。",
                                   "Install the Qwen and LTX models, VideoHelperSuite, ComfyUI-LTXVideo and OpenCV on the video server. The installer places the standalone nodes and verifies the face detectors. Restart that ComfyUI server and check again."],
                    "graph":face_repair.workflow(ltx.model_options({"ltx_version":"2.5"}))})
-    result.append({"id": "ltx-trial-node", "group": "optional", "label": "Studio · ComfyUI",
-                   "subtitle": ["設定用のお試し生成ノード", "Settings trial node"],
-                   "graph": {"trial": {"class_type": "MVStudioNextTrialVideo", "inputs": {}}}})
-    result.append({"id":kandinsky_sr.MODEL, "group":"optional", "label":"Kandinsky Video SR · INT8 / Triton",
-                   "subtitle":["高速版の動画超解像（2倍・2.25倍・4倍）","Fast video upscaling (2×, 2.25×, 4×)"],
-                   "graph":{}, "media":True,
-                   "setup_note":["既定の接続先にノード・動画用モデル4個・Tritonを導入します。配置と手順は「AIに渡すモデル配置一覧」。Tritonの自動確認には新版のStudio用LTXノードを使います。",
-                                 "Install the node pack, four video weights and Triton on the default server. See the model inventory for paths and instructions. Updated Studio LTX nodes enable automatic Triton detection."]})
     return result
 
 
@@ -126,7 +144,7 @@ def graph_requirements(bundle, info):
     checked = info is not None
     info = info or {}
     rows = {}
-    for node in bundle["graph"].values():
+    for node_id, node in bundle["graph"].items():
         kind = node["class_type"]
         package, link = node_package(kind)
         rows[("node", kind)] = {"kind": "node", "name": kind, "package": package, "url": link,
@@ -137,16 +155,16 @@ def graph_requirements(bundle, info):
                 rows[("node", kind)].update(name="AnimaRefAdapter (SnapRef)", status="missing")
         for field in MODEL_FIELDS.get(kind, {}):
             value = node["inputs"][field]
-            choices = ltx.choices_from_info(info, kind, field)
+            choices = comfy.choices_from_info(info, kind, field)
             if kind == "AnimaRefAdapter":
-                installed = set(ltx.choices_from_info(info, "LoraLoaderModelOnly", field))
+                installed = set(comfy.choices_from_info(info, "LoraLoaderModelOnly", field))
                 choices = [name for name in choices if name in installed]
             pattern = bundle.get("patterns", {}).get((kind, field))
             matches = [name for name in choices if isinstance(name, str) and (
                 re.fullmatch(pattern, name.replace('\\', '/').rsplit('/', 1)[-1], re.I) if pattern else
                 name.replace('\\', '/').rsplit('/', 1)[-1] == value.replace('\\', '/').rsplit('/', 1)[-1])]
             # LTX requires exact file names (except its automatic GGUF selection).
-            if bundle["group"] != "image" and not pattern:
+            if bundle["group"] != "image" and node_id != "pe_model" and not pattern:
                 matches = [value] if value in choices else []
             elif not pattern:
                 # Match production's image resolver: an exact name wins, otherwise
@@ -218,6 +236,11 @@ def check(runtime, urls=None):
     local = local_features(runtime)
     features = []
     for bundle in bundles():
+        if "unavailable" in bundle:
+            features.append({"id": bundle["id"], "group": bundle["group"], "label": bundle["label"],
+                             "status": "needs_setup",
+                             "requirements": [{"kind": "tool", "name": bundle["unavailable"], "status": "missing"}]})
+            continue
         checks = []
         for server in servers:
             runtime_info = (kandinsky_sr.runtime_info(server['url']) if bundle["id"]==kandinsky_sr.MODEL

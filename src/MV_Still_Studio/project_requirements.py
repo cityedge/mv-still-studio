@@ -12,10 +12,9 @@ from pathlib import Path
 
 import comfy
 import environment_check as env
-import ltx
-import ltx_graph
 import motion
 import project_store
+import prompt_enhancer
 import upscale
 import kandinsky_sr
 import video_models
@@ -37,9 +36,11 @@ def video_label(config, reference):
     return 'LTX '+video_models.config_version(config)+(' · MSR' if reference.get('enabled') else '')
 
 
-def video_graph(config, reference, t2v=False):
+def video_graph(config, reference, t2v=False, flf2v=False):
     snap = {'config': config, 'video_reference': reference, 't2v': t2v, 'seed': 1, 'prompt': '', 'a': 0, 'b': 96}
-    return ltx_graph.build(snap, ltx.model_options(config['options']), '', Path('.'), ltx.pass1_dimensions(config), 0, 97)
+    if flf2v: snap['end_still'] = 'inventory'
+    ltx = video_models.require_ltx()
+    return ltx.ltx_graph.build(snap, ltx.model_options(config['options']), '', Path('.'), ltx.pass1_dimensions(config), 0, 97)
 
 
 def collect(studio, c, pid, root, runtime):
@@ -66,7 +67,14 @@ def collect(studio, c, pid, root, runtime):
         scene = cut['id']
         fields = json.loads(cut['fields'])
         t2v = motion.text_input(cut)
-        if not t2v:
+        stills = [] if t2v else [fields]
+        flf2v = motion.first_last(cut)
+        if flf2v:
+            end = prompt_enhancer.scene_value(cut, 'end_settings') or {}
+            source = end.get('source', 'start')
+            stills.append({**fields,'image_profile':comfy.QWEN21 if source=='start' else end.get('profile') or fields.get('image_profile'),
+                           'image_method':'with_reference' if source=='start' else source})
+        for fields in stills:
             graph, issues, notes, url = {}, [], [], ''
             label = fields.get('image_profile') or 'generic-image'
             method = fields.get('image_method', 'direct')
@@ -87,12 +95,20 @@ def collect(studio, c, pid, root, runtime):
                         label += ' · ' + ('SnapRef' if opts['adapter'] == 'snapref' else 'Ref-Adapter')
                     elif opts.get('lora'):
                         label += ' · ' + opts['lora']['name']
+                    if opts.get('enhancer'):
+                        graph.update(prompt_enhancer.graph(opts['enhancer'], ''))
+                        label += ' · Prompt enhancer'
                 else:
                     if method in studio.TWO or method == 'direct':
                         graph.update(comfy.graph(template, '', 1, [], True, 'inventory'))
                     if method != 'direct':
                         graph.update(comfy.graph(template, '', 1, ['reference.png'], method not in studio.TWO, 'inventory'))
                     for node in comfy.model_keys(template).values(): graph[node] = template[node]
+                    if profile == comfy.QWEN21:
+                        enabled = studio.qwen_enhancement(cut, config)
+                        if enabled:
+                            graph.update(prompt_enhancer.graph(enabled, ''))
+                            label += ' · Prompt enhancer'
             except (ValueError, KeyError, TypeError) as error:
                 issues.append(str(error))
             add('image', label, graph, url, scene, method=method, notes=notes, issues=issues)
@@ -102,18 +118,22 @@ def collect(studio, c, pid, root, runtime):
         try:
             config = video_models.scene_config(cfg, cut)
             reference = video_reference.snapshot(c, pid, cut)
-            label = video_label(config, reference) + (' · T2V' if t2v else '')
+            label = video_label(config, reference) + (' · FLF2V' if flf2v else ' · T2V' if t2v else '')
             if vocal_stems.selected(cut):
                 label += ' · Demucs'
                 if not stem_state['stem']:
                     issues.append('現在の原曲に対応する分離WAVがありません / No isolated vocal track for this song')
             if reference.get('enabled') and video_models.config_version(config) != '2.5':
                 issues.append('MSRはLTX 2.5専用です / MSR requires LTX 2.5')
-            full = video_graph(config, reference, t2v)
+            ltx = video_models.require_ltx()
+            full = video_graph(config, reference, t2v, flf2v)
             graph = ltx.stage(full, 'draft', 'inventory', 'inventory')
             final = ltx.stage(full, 'final', 'inventory', 'inventory')
             current[scene] = {'signature': signature(final), 'reference': video_reference.for_stage(video_reference.effective(reference, config), 'draft'), 'label': label}
             graph.update(final)
+            if config.get('enhancer'):
+                graph.update(prompt_enhancer.graph(config['enhancer'], ''))
+                label += ' · Prompt enhancer'
             options = ltx.model_options(config['options'])
         except (ValueError, KeyError, TypeError) as error:
             issues.append(str(error)); options = None
@@ -127,16 +147,17 @@ def collect(studio, c, pid, root, runtime):
         source = root/'jobs'/clip['job']/'full.json'
         try:
             snap = json.loads(clip['snap'])
-            label = video_label(snap['config'], snap.get('video_reference', {})) + (' · T2V' if snap.get('t2v') else '')
+            label = video_label(snap['config'], snap.get('video_reference', {})) + (' · FLF2V' if snap.get('end_still') else ' · T2V' if snap.get('t2v') else '')
             if snap.get('vocal_stem'):
                 label += ' · Demucs'
             if not clip['cache'] or not project_store.asset_path(root, clip['cache']).is_file():
                 issues.append('保存済みlatentがありません。1パスの作り直しが必要です / Saved latent missing; regenerate pass 1')
             if not source.is_file():
                 raise ValueError('保存済みワークフローがありません。再開構成は特定できません / Saved workflow missing; resume dependencies unknown')
+            ltx = video_models.require_ltx()
             full = json.loads(source.read_text('utf-8'))
             if full.get('530', {}).get('class_type') != 'ImageFromBatch':
-                full = ltx_graph.convert_saved_draft(full, '', Path('.'), snap, 0)
+                full = ltx.ltx_graph.convert_saved_draft(full, '', Path('.'), snap, 0)
             graph = ltx.stage(full, 'final', 'inventory', 'inventory')
         except (OSError, ValueError, KeyError, TypeError) as error:
             issues.append(str(error))
@@ -194,7 +215,7 @@ def report(snapshot, check_environment=False):
         resolver_error = None
         if options and options['use_gguf_model'] and options['ltx_version'] == '2.3' and info is not None:
             try:
-                resolved = ltx.resolve_gguf(row['url'], options, info)
+                resolved = video_models.require_ltx().resolve_gguf(row['url'], options, info)
                 for node in graph.values():
                     if node['class_type'] == 'UnetLoaderGGUF': node['inputs']['unet_name'] = resolved
             except ValueError as error:

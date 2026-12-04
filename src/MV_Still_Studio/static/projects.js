@@ -210,6 +210,7 @@ function projectHeader() {
     projectRequirements:tr("必要なモデル・機能…","Required models & features…")};
   Object.entries(labels).forEach(([id,label])=>$(id).textContent=label);
   $("projectSave").disabled=!p||readonly;
+  $("start").disabled=readonly;
   for(const id of ["projectSaveAs","projectClose","projectFolderShow","projectRequirements"])$(id).disabled=!p;
   $("projectSaveAs").disabled=!p||readonly;
   $("projectMaterials").disabled=!p||readonly;
