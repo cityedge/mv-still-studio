@@ -23,8 +23,7 @@ class BoundaryPreview {
   reset(){this.releasePlates();this.edges=[];}
   configure(scenes,cfg){
     this.reset();this.fps=Number(cfg.fps)||24;
-    this.width=Math.max(64,Math.floor((cfg.width||896)/64)*64);
-    this.height=Math.max(64,Math.floor((cfg.height||512)/64)*64);
+    [this.width,this.height]=cfg.canvas_size||[cfg.width||896,cfg.height||512].map(n=>Math.floor(n/64)*64);
     for(let i=0;i+1<scenes.length;i++){
       const left=scenes[i],right=scenes[i+1],b=left.boundary;
       if(!b||b.effect==="cut"||b.to!==right.id||left.end!==right.start)continue;
@@ -81,9 +80,10 @@ class BoundaryPreview {
     const frame=Math.floor(player.position*this.fps+1e-8);
     // Warm the next boundary during ordinary playback and after direct seeks.
     const edge=this.edges.find(e=>e.end>frame&&e.start<=frame+this.fps);
+    const dip=edge?.effect==="fade_white"||edge?.effect==="fade_black";
     if(this.edge!==edge){
       this.releasePlates();this.edge=edge;
-      if(edge){
+      if(edge&&!dip){
         this.plates=[this.plate(edge.left),this.plate(edge.right)];
         this.plates[0].update((edge.at+.5)/this.fps,false);
         this.plates[1].update((edge.start+.5)/this.fps,false);
@@ -91,10 +91,10 @@ class BoundaryPreview {
     }
     if(!edge||frame<edge.start||!(player.expanded||!player.collapsed)){this.canvas.hidden=true;return;}
     const outgoing=frame<edge.at,plate=this.plates[outgoing?1:0];
-    plate.update((frame+.5)/this.fps,player.running&&!player.buffering);
-    const m=plate.media;
+    plate?.update((frame+.5)/this.fps,player.running&&!player.buffering);
+    const m=plate?.media;
     const live=(!player.image.hidden?player.image:player.active);
-    const still=plate.grade&&!plate.grade.canvas.hidden?plate.grade.canvas:m;
+    const still=plate?.grade&&!plate.grade.canvas.hidden?plate.grade.canvas:m;
     const moving=player.colorView.canvas.hidden?live:player.colorView.canvas;
     const native=this.stage.classList.contains("native-size");
     const scale=native?Math.min((live?.videoWidth||live?.naturalWidth||this.width)/this.width,
@@ -106,8 +106,8 @@ class BoundaryPreview {
        (live&&!live.error&&(live.seeking||live.readyState<2||live.tagName==="IMG"&&!live.naturalWidth))){
       this.lastKey="";return;
     }
-    const key=[frame,w,h,native,plate.grade?.revision,player.colorView.revision,
-      !!plate.grade?.canvas.hidden,player.colorView.canvas.hidden,live?.currentTime,m?.currentTime].join("/");
+    const key=[frame,w,h,native,plate?.grade?.revision,player.colorView.revision,
+      !!plate?.grade?.canvas.hidden,player.colorView.canvas.hidden,live?.currentTime,m?.currentTime].join("/");
     if(key===this.lastKey&&!this.canvas.hidden)return;
     this.lastKey=key;
     if(native){
@@ -115,12 +115,35 @@ class BoundaryPreview {
     }else if(this.canvas.style.width)this.canvas.removeAttribute("style");
     for(const c of [this.canvas,this.foreground]){if(c.width!==w)c.width=w;if(c.height!==h)c.height=h;}
     const ctx=this.canvas.getContext("2d"),p=(frame-edge.start+.5)/(edge.end-edge.start);
+    const peak=outgoing?(frame-edge.start+.5)/(edge.at-edge.start+.5):1-(frame-edge.at)/(edge.end-edge.at-.5);
+    if(dip){
+      this.paintSource(this.canvas,moving);
+      ctx.save();ctx.globalAlpha=peak;ctx.fillStyle=edge.effect==="fade_white"?"white":"black";
+      ctx.fillRect(0,0,w,h);ctx.restore();this.canvas.hidden=false;return;
+    }
     this.paintSource(this.canvas,outgoing?moving:still);
     this.paintSource(this.foreground,outgoing?still:moving);
     ctx.save();
-    if(edge.effect==="fade")ctx.globalAlpha=p;
-    else{ctx.beginPath();ctx.rect(edge.effect==="wipe_left"?(1-p)*w:0,0,p*w,h);ctx.clip();}
+    if(edge.effect==="fade"||edge.effect==="fade_blur")ctx.globalAlpha=p;
+    else if(edge.effect==="center_open"){ctx.beginPath();ctx.rect((1-p)*w/2,0,p*w,h);ctx.clip();}
+    else{
+      const [kind,direction]=edge.effect.split("_"),remaining=1-p;
+      const x=direction==="left"?w*remaining:direction==="right"?-w*remaining:0;
+      const y=direction==="up"?h*remaining:direction==="down"?-h*remaining:0;
+      if(kind==="wipe"){ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();}
+      else if(kind==="push"){
+        // Use one integer seam for both pictures so they stay edge to edge.
+        const dx=Math.round(x),dy=Math.round(y);
+        const exitX=dx+(direction==="left"?-w:direction==="right"?w:0);
+        const exitY=dy+(direction==="up"?-h:direction==="down"?h:0);
+        ctx.drawImage(this.canvas,exitX,exitY);ctx.translate(dx,dy);
+      }else ctx.translate(x,y);
+    }
     ctx.drawImage(this.foreground,0,0);ctx.restore();
+    if(edge.effect==="fade_blur"){
+      this.blur??=new SoftFocus();
+      ctx.drawImage(this.blur.render(this.canvas,w,h,w,h,peak,.018*Math.min(w,h)),0,0);
+    }
     this.canvas.hidden=false;
   }
 }
@@ -224,7 +247,7 @@ class TimelinePreview {
   }
   apply(data) {
     const cfg=data.video?.cfg||{}, plan=previewPlan(data.cuts,cfg.fps||24);
-    const signature=JSON.stringify([plan,cfg.fps,cfg.width,cfg.height]);
+    const signature=JSON.stringify([plan,cfg.fps,cfg.width,cfg.height,cfg.canvas_size]);
     if(signature!==this.signature) {
       this.signature=signature;this.scenes=plan.scenes;this.invalid=plan.invalid;
       this.transitions.configure(this.scenes,cfg);

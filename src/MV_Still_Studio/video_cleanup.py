@@ -78,11 +78,7 @@ def plan(c, pid, root, kind, target=None, *, include_unpicked=False):
         single = groups[target["type"]][target["job"]]
         if single["status"] in ("queued", "running"):
             raise ValueError("予約・生成中の候補は削除できません / Cannot delete a queued or running candidate")
-    # A user may have registered a generated MP4 as a standalone-upscale input.
-    # Keep that input file so project portability and missing-material checks hold.
-    protected = {project_store.asset_path(root,r[0]).resolve() for r in c.execute("SELECT source FROM post_jobs WHERE kind='file'")}
-
-    protected.update(imported_paths(c,pid,root))
+    protected = input_paths(c,pid,root)
 
     def completed(row):
         if row and row["status"] in ("done","imported"):
@@ -169,18 +165,21 @@ def plan(c, pid, root, kind, target=None, *, include_unpicked=False):
         entries.append({"job": job, "cut": row["cut"], "mode": row["mode"], "status": row["status"],
                         "adopted": bool(cut and (cut[ALL_PICKS[row["mode"]]] == job or (row["mode"]=="image" and cut["end_chosen"]==job))), "archived": bool(cut and cut["archived"]),
                         "files": files, "retained_inputs":retained, "retry": retry, "finished": children.get(job, [])})
-    result = {"kind": kind, "include_unpicked": include_unpicked, "entries": entries, "blocked": busy(c,pid), "protected":protected_images,
+    result = {"kind": kind, "include_unpicked": include_unpicked, "entries": entries, "blocked": kind not in CANCELLED_MODES and busy(c,pid), "protected":protected_images,
               "count": len(entries), "bytes": sum(f["size"] for e in entries for f in e["files"])}
-    # Picks participate even when a change happens to leave the same deletion set.
-    fingerprint = {"project": pid, "plan": result, "target":target,
-                   "picks": [[cut["id"],cut["end_chosen"],*[cut[k] for k in ALL_PICKS.values()]] for cut in cuts.values()]}
+    fingerprint = {"project": pid, "plan": result, "target":target}
+    if kind not in CANCELLED_MODES:
+        fingerprint["picks"] = [[cut["id"],cut["end_chosen"],*[cut[k] for k in ALL_PICKS.values()]] for cut in cuts.values()]
     result["token"] = hashlib.sha256(json.dumps(fingerprint,sort_keys=True).encode()).hexdigest()
     return result
 
 
-def imported_paths(c,pid,root):
-    return {external_media.material_path(root,asset["path"],kind)
-            for kind in ("image","video") for _,asset in external_media.entries(c,pid,kind)}
+def input_paths(c,pid,root):
+    protected = {external_media.material_path(root,asset["path"],kind)
+                 for kind in ("image","video") for _,asset in external_media.entries(c,pid,kind)}
+    protected.update(project_store.asset_path(root,r[0]).resolve()
+                     for r in c.execute("SELECT source FROM post_jobs WHERE kind='file'"))
+    return protected
 
 
 def execute(s, pid, body):
@@ -211,8 +210,8 @@ def execute(s, pid, body):
     result = {"count":len(prepared["entries"]), "deleted_files":0, "freed_bytes":0, "pending":[]}
     with s.db() as c:
         # A newly queued file-upscale/export may have started between transactions.
-        deferred = busy(c,pid)
-        preserved = imported_paths(c,pid,s.DATA)
+        deferred = prepared["kind"] not in CANCELLED_MODES and busy(c,pid)
+        preserved = input_paths(c,pid,s.DATA)
         for item in prepared["entries"]:
             table = TABLES[item['mode']]
             row = c.execute("SELECT * FROM "+table+" WHERE pid=? AND job=? AND status='deleted'",(pid,item["job"])).fetchone()

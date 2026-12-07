@@ -261,7 +261,7 @@ def fit_video(path, info, frames, fps, fit, work, label, timing=None, *, offset=
 def color_encoding(plan, fps, transitioning=()):
     """Use an untouched clip as the target for graded segments, regardless of scene order."""
     for i,(path,kind,frames) in enumerate(plan["segments"]):
-        if kind!="video" or frames<=0 or i in transitioning or plan["segment_options"].get(str(i),{}).get("color"):
+        if kind!="video" or frames<=0 or i in transitioning or plan.get("segment_options",{}).get(str(i),{}).get("color"):
             continue
         info=video_info(path)
         return encoding_like(path,info,fps)
@@ -331,13 +331,74 @@ def check_join_reference(info,label):
 
 
 def transition_margins(edges,index):
-    incoming=edges.get(index-1,{}).get("frames",0)
-    outgoing=edges.get(index,{}).get("frames",0)
+    def neighbour_frames(edge):
+        return edge["frames"] if edge and edge["effect"] not in ("fade_white","fade_black") else 0
+    incoming=neighbour_frames(edges.get(index-1))
+    outgoing=neighbour_frames(edges.get(index))
     return incoming//2,outgoing-outgoing//2
 
 
-def render_transitions(work, renders, edges, fps, encoding, sar, frame_tags, report):
+def transition_peak(incoming, start, count, fps):
+    # A single frame at the cut reaches full white, black or blur, even for an even duration.
+    before=count//2
+    frame=f"(round(T*{fps})-({start}))"
+    if incoming:
+        return f"(1-({frame}-{before})/{count-before-.5})"
+    return f"(({frame}+0.5)/{before+.5})"
+
+
+def dip_transition(current, output, color, peak, active, fps, size, tags):
+    w,h=size
+    # Scale to the delivery range and pixel depth, including full-range reference clips.
+    return (f"color=c={color}:s={w}x{h}:r={fps},scale={w}:{h}:in_range=tv:out_range={tags.get('color_range','tv')},"
+            f"format={tags.get('pix_fmt','yuv420p')}[{output}_solid];"
+            f"[{current}][{output}_solid]blend=all_expr='A*(1-{peak})+B*{peak}':shortest=1:enable='{active}'[{output}]")
+
+
+def blur_transition(mix, output, peak, active, size, pix_fmt):
+    sigma=.018*min(size)
+    # Match the displayed blur radius across luma and subsampled chroma planes.
+    sx=sigma/2 if "420" in pix_fmt or "422" in pix_fmt else sigma
+    sy=sigma/2 if "420" in pix_fmt else sigma
+    return (f"{mix},split[{output}_sharp][{output}_copy];"
+            f"[{output}_copy]gblur=sigma={sigma}:planes=1:steps=4:enable='{active}',"
+            f"gblur=sigma={sx}:sigmaV={sy}:planes=6:steps=4:enable='{active}'[{output}_soft];"
+            f"[{output}_sharp][{output}_soft]blend=all_expr='A*(1-{peak})+B*{peak}':enable='{active}'[{output}]")
+
+
+def transition_mix(current, neighbour, effect, incoming, start, count, fps):
+    # Each half uses the centre of the same output frame on the song timeline.
+    if effect.startswith(("slide_","push_")):
+        previous, following = (neighbour, current) if incoming else (current, neighbour)
+        remaining = f"clip(1-(round(t*{fps})-({start})+0.5)/{count},0,1)"
+        direction = effect.split("_")[1]
+        if effect.startswith("push_"):
+            forward=direction in ("left","up")
+            pair=f"[{previous}][{following}]" if forward else f"[{following}][{previous}]"
+            offset=f"(1-{remaining})" if forward else remaining
+            if direction in ("left","right"):
+                return f"{pair}hstack=shortest=1,crop=w=iw/2:h=ih:x='round(ow*{offset})':y=0"
+            return f"{pair}vstack=shortest=1,crop=w=iw:h=ih/2:x=0:y='round(oh*{offset})'"
+        x = {"left": f"W*{remaining}", "right": f"-W*{remaining}"}.get(direction, "0")
+        y = {"up": f"H*{remaining}", "down": f"-H*{remaining}"}.get(direction, "0")
+        return f"[{previous}][{following}]overlay=x='{x}':y='{y}':format=auto:shortest=1"
+
+    previous, following = ("B","A") if incoming else ("A","B")
+    p = f"((round(T*{fps})-({start})+0.5)/{count})"
+    if effect in ("fade","fade_blur"):
+        expr = f"{previous}*(1-{p})+{following}*{p}"
+    elif effect == "center_open":
+        expr = f"if(lt(abs(2*(X+0.5)/W-1),{p}),{following},{previous})"
+    else:
+        axis = "(X+0.5)/W" if effect in ("wipe_left","wipe_right") else "(Y+0.5)/H"
+        revealed = f"gte({axis},1-{p})" if effect in ("wipe_left","wipe_up") else f"lt({axis},{p})"
+        expr = f"if({revealed},{following},{previous})"
+    return f"[{current}][{neighbour}]blend=all_expr='{expr}':enable='between(n,{start},{start+count-1})'"
+
+
+def render_transitions(work, renders, edges, fps, encoding, sar, tags, size, report):
     """Grade and fit the neighbouring footage before blending it at the same song time."""
+    frame_tags=frame_color_tags(tags)
     for index, (inputs, graph, frames, label) in renders.items():
         if report:
             report(f"{label} · 境界の映像を準備 / Preparing transition footage")
@@ -362,23 +423,28 @@ def render_transitions(work, renders, edges, fps, encoding, sar, frame_tags, rep
             count = edge["frames"]
             before = count//2
             start = -before if incoming else frames-before
-            # P is the incoming picture's weight at the centre of this output frame.
-            p = f"((round(T*{fps})-({start})+0.5)/{count})"
-            left, right = ("B","A") if incoming else ("A","B")
-            if edge["effect"] == "fade":
-                expr = f"{left}*(1-{p})+{right}*{p}"
-            elif edge["effect"] == "wipe_left":
-                expr = f"if(gte((X+0.5)/W,1-{p}),{right},{left})"
-            else:
-                expr = f"if(lt((X+0.5)/W,{p}),{right},{left})"
+            effect=edge["effect"]
+            output="in_mix" if incoming else "out_mix"
+            active=f"between(n,{start},{start+count-1})"
+            peak=transition_peak(incoming,start,count,fps)
+            if effect in ("fade_white","fade_black"):
+                parts.append(dip_transition(current,output,effect.split("_")[1],peak,active,fps,size,tags))
+                current=output
+                continue
             plate = f"{index-1}-last" if incoming else f"{index+1}-first"
             slot = inputs.count("-i")
             inputs.extend(["-i", work/(plate+".nut")])
-            end = start+count-1
             delay=f",tpad=start={start}:start_mode=clone" if start>0 else ""
+            if incoming and effect.startswith(("slide_","push_")):
+                # Stacking and overlay need two full-length streams.
+                delay=f",tpad=stop={frames-(count-before)}:stop_mode=clone"
             parts.append(f"[{slot}:v]{clock}{delay},{frame_tags}[neighbour{slot}]")
-            parts.append(f"[{current}][neighbour{slot}]blend=all_expr='{expr}':enable='between(n,{max(0,start)},{min(end,frames-1)})'[mix{slot}]")
-            current = f"mix{slot}"
+            mix=transition_mix(current,f"neighbour{slot}",effect,incoming,start,count,fps)
+            if effect=="fade_blur":
+                parts.append(blur_transition(mix,output,peak,active,size,tags.get("pix_fmt","yuv420p")))
+            else:
+                parts.append(f"{mix}[{output}]")
+            current=output
         parts.append(f"[{current}]setsar={sar},{frame_tags}[out]")
         run("ffmpeg", ["-y", *inputs, "-filter_complex", ";".join(parts), "-map", "[out]", "-an",
                        "-frames:v", frames, *encoding, work/f"{index}.mp4"])
@@ -545,7 +611,7 @@ def assemble(plan,output,report=None):
             except ValueError as exc:
                 raise ValueError(f"{label} · {exc}") from exc
         if not problems:
-            render_transitions(work,renders,edges,fps,encoding,sar,frame_tags,report)
+            render_transitions(work,renders,edges,fps,encoding,sar,tags,(w,h),report)
         for i,(_,_,frames) in enumerate(plan["segments"]):
             target=work/f"{i}.mp4"
             if frames<=0 or not target.exists():

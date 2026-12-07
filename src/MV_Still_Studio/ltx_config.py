@@ -110,6 +110,10 @@ def settings(raw):
     cfg = {**DEFAULTS, **{k:raw[k] for k in DEFAULTS if k in raw}}
     cfg["url"] = comfy.normalize_url(cfg["url"])
     for k, lo, hi in [("width",64,4096),("height",64,4096),("fps",1,120),("pre_frames",0,250),("tail_loss_frames",0,250)]:
+        if k in ("width", "height"):
+            value = cfg[k]
+            if type(value) not in (str, int, float) or (isinstance(value, float) and not value.is_integer()):
+                raise ValueError("Invalid " + k)
         cfg[k] = int(cfg[k])
         if not lo <= cfg[k] <= hi:
             raise ValueError("Invalid " + k)

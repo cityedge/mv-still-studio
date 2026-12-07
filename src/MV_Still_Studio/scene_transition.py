@@ -3,7 +3,10 @@ from fractions import Fraction
 import json
 
 
-EFFECTS = ("cut", "fade", "wipe_left", "wipe_right")
+EFFECTS = ("cut", "fade", "fade_white", "fade_black", "fade_blur",
+           "wipe_left", "wipe_right", "wipe_up", "wipe_down",
+           "slide_left", "slide_right", "slide_up", "slide_down",
+           "push_left", "push_right", "push_up", "push_down", "center_open")
 
 
 def ensure_schema(c):

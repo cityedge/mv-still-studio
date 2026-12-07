@@ -9,6 +9,16 @@ import project_store as store
 import external_media
 
 
+def pick_local(kind, language, initial=()):
+    result=subprocess.run([sys.executable,"-X","utf8",str(Path(__file__).with_name("project_picker.py")),kind,language,*initial],
+                          capture_output=True,text=True,encoding="utf-8",creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    if result.returncode:
+        if kind == "comfy-batch":
+            raise ValueError("ファイル選択画面を開けませんでした / Could not open the file picker")
+        raise ValueError("フォルダー／ファイルのパスを直接入力してください / Enter the path directly")
+    return result.stdout.strip()
+
+
 def post(s, operation, body):
     manager=store.MANAGER
     if operation=="browse":
@@ -16,11 +26,9 @@ def post(s, operation, body):
         if kind not in ("folder","project","image","video","media-folder"): raise ValueError("Invalid picker")
         with manager.use(body.get("pid","")) as ctx:
             initial = [str(ctx.root)] if ctx.id and (kind in external_media.FORMATS or kind=="media-folder") else []
-        result=subprocess.run([sys.executable,"-X","utf8",str(Path(__file__).with_name("project_picker.py")),kind,body.get("language","ja"),*initial],
-                              capture_output=True,text=True,encoding="utf-8",creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-        if result.returncode: raise ValueError("フォルダー／ファイルのパスを直接入力してください / Enter the path directly")
-        if kind in external_media.FORMATS: return {"paths":json.loads(result.stdout)}
-        return {"path":result.stdout.strip()}
+        path=pick_local(kind,body.get("language","ja"),initial)
+        if kind in external_media.FORMATS: return {"paths":json.loads(path)}
+        return {"path":path}
     if operation in ("create","open"):
         ctx=manager.create(body["folder"],body["name"]) if operation=="create" else manager.open(body["path"])
         if operation=="create" and body.get("raw"):

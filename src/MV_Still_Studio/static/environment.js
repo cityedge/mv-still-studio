@@ -1,6 +1,7 @@
 "use strict";
 // A browser-session inventory, independent of project state and generation settings.
 const environmentView={urls:null,loading:false,busy:false,report:null,error:"",expanded:true,connectionsOpen:false,openRows:new Set()};
+const launcherView={available:false,urls:[],url:null,open:false,pending:false};
 const environmentLabel=status=>({available:tr("利用可能な構成", "Configuration available"),needs_setup:tr("追加導入が必要", "Needs setup"),unknown:tr("未確認", "Not checked")})[status];
 function environmentRequirements(parent,items){
   const list=el("ul","environment-requirements");
@@ -56,7 +57,10 @@ function redrawEnvironment(){
 async function loadEnvironmentURLs(){
   if(environmentView.loading||environmentView.urls!==null)return;
   environmentView.loading=true;
-  try{const result=await request("/api/environment");environmentView.urls=result.urls.join("\n");}
+  try{
+    const result=await request("/api/environment");environmentView.urls=result.urls.join("\n");
+    launcherView.available=!!result.local_launch;launcherView.urls=result.launcher_urls||[];
+  }
   catch(error){environmentView.error=error.message;}
   finally{environmentView.loading=false;redrawEnvironment();}
 }
@@ -74,6 +78,83 @@ function drawEnvironment(host){
   panel.id="environmentPanel";
   host.append(panel);
   renderEnvironment(panel);
+}
+function drawLauncher(panel){
+  const view=launcherView, box=el("details","environment-connections environment-launcher");
+  box.open=view.open;
+  box.append(el("summary","",tr("ComfyUIの起動・終了","Start or stop ComfyUI")));
+  const urls=[...new Set([state.endpoints?.default,...view.urls,...(environmentView.urls||"").split("\n")].filter(Boolean))];
+  const preferred=view.urls.includes(urls[0])?urls[0]:view.urls[0]||urls[0];
+  const url=field(box,tr("このPCの接続先","Local server URL"),view.url??preferred??"http://127.0.0.1:8188");
+  const choices=el("datalist");choices.id="launcherURLs";url.setAttribute("list",choices.id);
+  for(const value of urls)choices.append(option(value,value));
+  box.append(choices);
+  const status=el("p","info"), file=el("small","info"), controls=el("div","environment-server-choice");
+  status.setAttribute("role","status");
+  const labels={
+    offline:["停止中","Stopped"],external:["稼働中（外部起動）・そのまま生成に使えます","Running externally · available for generation"],
+    owned:["稼働中（Studioから起動）","Running · started by Studio"],starting:["起動中…","Starting…"],
+    delayed:["起動バッチは動作中です。接続先と起動ログを確認してください。","Launcher still running. Check the URL and launch log."],
+    failed:["起動バッチが終了しました。接続先と起動ログを確認してください。","Launcher finished without connecting. Check the URL and launch log."],
+    occupied:["ポートは使用中です。ComfyUIの応答を確認できません。","Port in use. No verified ComfyUI response."]
+  };
+  const reasons={comfy_busy:["ComfyUIに実行中・予約中のジョブがあります","ComfyUI has running or queued jobs"],
+    studio_busy:["Studioに実行中・予約中のジョブがあります","Studio has running or queued jobs"],
+    queue_unknown:["キューを確認できません","Queue unavailable"]};
+  let timer, revision=0;
+  function command(action,label){
+    const b=el("button","",label);b.type="button";b.onclick=()=>run(action);return b;
+  }
+  const register=command("register","");
+  const start=command("start",tr("起動","Start"));
+  const stop=command("stop",tr("終了","Stop"));
+  function visible(){return box.isConnected && box.open && !box.closest("[hidden]") && !box.closest("dialog:not([open])");}
+  function update(result){
+    file.textContent=result.batch||tr("起動バッチ未登録","No launcher registered");
+    status.textContent=tr(...labels[result.state]);
+    if(reasons[result.queue])status.textContent+=" · "+tr(...reasons[result.queue]);
+    if(result.log && ["failed","delayed","occupied"].includes(result.state))status.textContent+=" · "+result.log;
+    register.textContent=result.batch?tr("起動バッチを変更…","Change launcher…"):tr("起動バッチを登録…","Register launcher…");
+    register.disabled=false;
+    start.disabled=!result.batch||!["offline","failed"].includes(result.state);
+    stop.disabled=result.state!=="owned"||result.queue!=="idle";
+    if(!controls.childElementCount)controls.append(register,start,stop);
+  }
+  async function run(action="status"){
+    clearTimeout(timer);
+    if(!visible()||view.pending)return;
+    const token=++revision, target=url.value.trim();
+    const current=()=>token===revision && visible() && target===url.value.trim();
+    const mutating=action!=="status";
+    if(mutating){
+      view.pending=true;url.disabled=true;
+      controls.querySelectorAll("button").forEach(b=>b.disabled=true);
+    }
+    try{
+      const result=await request("/api/environment/launcher/"+action,{url:target,language:en?"en":"ja"});
+      if(result.batch&&!view.urls.includes(result.url)){view.urls.push(result.url);choices.append(option(result.url,result.url));}
+      if(current())update(result);
+    }catch(error){
+      if(current()){status.textContent=error.message;controls.replaceChildren();file.textContent="";}
+      if(mutating)toast(error.message);
+    }finally{
+      if(mutating){view.pending=false;url.disabled=false;}
+      if(current())timer=setTimeout(()=>run(),action==="start"?800:4000);
+      else if(mutating && !box.isConnected)redrawEnvironment();
+    }
+  }
+  url.oninput=()=>{
+    view.url=url.value;revision++;clearTimeout(timer);controls.replaceChildren();file.textContent="";status.textContent="";
+    timer=setTimeout(()=>run(),450);
+  };
+  box.ontoggle=()=>{
+    if(!box.isConnected)return;
+    view.open=box.open;clearTimeout(timer);
+    if(box.open)run();
+  };
+  box.append(file,status,controls,el("p","info",tr("普段使っている一番外側の .bat / .cmd を選択します。登録はこのPCに保存されます。",
+    "Select the outermost .bat or .cmd you normally run. The registration is saved on this PC.")));
+  panel.append(box);
 }
 function renderEnvironment(panel){
   const view=environmentView;panel.replaceChildren();
@@ -93,6 +174,7 @@ function renderEnvironment(panel){
   connection.append(el("p","info",tr("既定と個別指定の接続先を初期表示します。確認後、稼働中の行から既定を指定できます。このPCの全作品で、接続先を個別指定していないモデルに適用されます。空欄ならこのPCのツールだけ確認します。",
     "Starts with the default server and any overrides. Check the URLs, then choose a running server as the default for all projects on this PC. Model-specific overrides take priority. Leave blank to check only local tools.")));
   panel.append(connection);
+  if(launcherView.available)drawLauncher(panel);
   const message=el("p","info");message.setAttribute("role","status");panel.append(message);
   if(view.busy)message.textContent=tr("モデル一覧とノード定義を取得中です。モデルのロードや生成は行いません。", "Reading model and node inventories. No model loading or generation.");
   if(view.error)message.textContent=tr("確認を完了できませんでした：", "Check could not finish: ")+view.error;
@@ -106,6 +188,12 @@ function renderEnvironment(panel){
         const line=el("details","environment-connection-status");line.append(el("summary","info",server.url+" · "+(server.connected?tr("確認時に稼働中", "Running at last check"):tr("稼働を確認できず", "Could not verify at last check"))));
         if(server.detail)line.append(el("p","info",server.detail));
         row.append(line);
+        if(launcherView.available && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\/?$/i.test(server.url)){
+          row.append(btn(tr("起動設定…","Launcher…"),()=>{
+            launcherView.url=server.url;launcherView.open=true;redrawEnvironment();
+            panel.querySelector(".environment-launcher")?.scrollIntoView({block:"nearest"});
+          }));
+        }
         if(server.url===state.endpoints?.default){
           row.append(el("span","info",tr("既定の接続先", "Default server")));
         }else if(server.connected){

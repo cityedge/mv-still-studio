@@ -337,20 +337,68 @@ function studioExitDialog() {
     "Rendering, upscaling and exports must be finished in all projects. Cancel any waiting jobs first.")),
     el("p","info",tr("ComfyUIは起動したままです。Studioの他のタブからも操作できなくなります。",
     "ComfyUI stays running. Other Studio tabs will also disconnect.")));
+  const options=el("fieldset"), prompt=el("legend","",tr("終了前にVRAMを解放しますか？","Release VRAM before exiting?"));
+  options.append(prompt,el("p","info",tr("接続先のComfyUIを確認中…","Checking ComfyUI endpoints…")));
+  p.append(options);
+  const selected=()=>Array.from(options.querySelectorAll("input:checked"),input=>input.value);
+  const skipped=new Set();
+  const recheck=btn(tr("接続先を再確認","Check endpoints again"),loadOptions);
   const cancel=btn(tr("戻る","Back"),closeDlg);
-  const exit=btn(tr("Studioを終了する","Shut down Studio"),async()=>{
+  const exit=btn(tr("解放せず終了","Exit without releasing"),()=>shutdown([]));
+  const release=el("button","primary",tr("解放して終了","Release and exit"));
+  release.type="button";release.onclick=()=>perform(()=>shutdown(selected()));
+  release.disabled=true;
+  options.onchange=({target})=>{
+    if(target.checked)skipped.delete(target.value);else skipped.add(target.value);
+    release.disabled=!selected().length;
+  };
+  actions(p,cancel,exit,release);
+  async function loadOptions() {
+    try {
+      const {endpoints}=await request("/api/app/shutdown-options");
+      if(!options.isConnected || studioLifecycle!=="running")return;
+      options.replaceChildren(prompt);
+      for(const {url,state} of endpoints) {
+        if(state==="idle") {
+          const label=el("label","checkline"),input=el("input");
+          input.type="checkbox";input.value=url;input.checked=!skipped.has(url);
+          label.append(input,document.createTextNode(" "+url));options.append(label);
+        } else {
+          options.append(el("p","info",url+" · "+(state==="busy"?tr("実行中・予約あり","Jobs running or queued"):
+            tr("応答を確認できません","Unavailable"))));
+        }
+      }
+      const available=endpoints.some(item=>item.state==="idle");
+      release.disabled=!selected().length;release.hidden=!available;
+      prompt.textContent=available?tr("終了前にVRAMを解放しますか？","Release VRAM before exiting?"):tr("ComfyUIの接続先","ComfyUI endpoints");
+      exit.textContent=available?tr("解放せず終了","Exit without releasing"):tr("Studioを終了する","Shut down Studio");
+      if(!available) options.append(el("p","info",tr("いま解放できる接続先はありません。","No idle ComfyUI endpoint is available.")));
+      if(endpoints.some(item=>item.state!=="idle"))options.append(recheck);
+    } catch(error) {
+      if(options.isConnected && studioLifecycle==="running") {
+        release.disabled=true;
+        options.replaceChildren(prompt,el("p","info",tr("接続先を確認できませんでした。","Could not check endpoints.")+" "+error.message),recheck);
+      }
+    }
+  }
+  void loadOptions();
+  async function shutdown(urls) {
     studioLifecycle="stopping";version++;
-    cancel.disabled=true;const close=$('dialog').querySelector('.dlghead button');close.disabled=true;
-    const progress=el("p","info",tr("保存状態を記録して終了しています…","Recording saved state and shutting down…"));
+    options.disabled=true;cancel.disabled=true;exit.disabled=true;release.disabled=true;
+    const close=$('dialog').querySelector('.dlghead button');close.disabled=true;
+    const progress=el("p","info",urls.length?tr("保存してVRAMの解放を確認しています…","Saving and waiting for VRAM release…"):
+      tr("保存状態を記録して終了しています…","Recording saved state and shutting down…"));
     p.querySelector('.dlgerror')?.remove();p.append(progress);
     try {
-      await act("app/shutdown",{confirm:true});
+      await act("app/shutdown",{confirm:true,release_urls:urls});
     } catch(error) {
-      studioLifecycle="running";progress.remove();cancel.disabled=false;close.disabled=false;
+      studioLifecycle="running";progress.remove();options.disabled=false;cancel.disabled=false;close.disabled=false;exit.disabled=false;
+      release.disabled=!selected().length;
       const message=error.message||String(error);
       p.append(el("p","dlgerror",/Unknown API|Not found/.test(message)?tr(
         "起動中のStudioには終了機能がまだありません。今回だけ黒いウィンドウのCtrl+Cで終了し、Start.cmdで起動し直してください。",
         "The running Studio does not support shutdown yet. This once, stop it with Ctrl+C in its console and restart with Start.cmd."):message));
+      await loadOptions();
       return;
     }
     // Only treat a lost connection as success after the shutdown was acknowledged.
@@ -369,8 +417,7 @@ function studioExitDialog() {
       el("p","",tr("このタブを閉じてください。再開するときはStart.cmdを起動してください。",
       "Close this tab. To reopen Studio, launch Start.cmd.")));
     main.replaceChildren(panel);clearTimeout(noticeTimer);$("notice").textContent="";
-  },"danger");
-  actions(p,cancel,exit);
+  }
 }
 
 function setupStudioExit() {

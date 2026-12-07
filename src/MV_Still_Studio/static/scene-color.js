@@ -76,7 +76,10 @@ class SceneColorView {
       matte.fillStyle="black";matte.fillRect(0,0,w,h);matte.drawImage(src,0,0,w,h);
       picture=this.matte;
     }
-    if(c.soft)picture=this.soften(picture,picture===src?iw:w,picture===src?ih:h,w,h,c.soft/100);
+    if(c.soft){
+      this.blur??=new SoftFocus();
+      picture=this.blur.render(picture,picture===src?iw:w,picture===src?ih:h,w,h,c.soft/100,.012*Math.min(w,h));
+    }
     if(c.temperature){
       // Canvas multiply can only attenuate. Normalize the RGB gains to their
       // peak, then restore that gain before applying the other color filters.
@@ -104,8 +107,13 @@ class SceneColorView {
     }
     canvas.hidden=false;this.revision++;
   }
-  soften(src,iw,ih,w,h,strength){
-    const sigma=.012*Math.min(w,h),p=Math.ceil(4*sigma);
+  close(){
+    this.set(null);this.resize.disconnect();vignetteMask?.removeEventListener("load",this.changed);
+  }
+}
+class SoftFocus {
+  render(src,iw,ih,w,h,strength,sigma){
+    const p=Math.ceil(4*sigma);
     this.padded??=document.createElement("canvas");this.mixed??=document.createElement("canvas");
     if(this.padded.width!==w+2*p||this.padded.height!==h+2*p){
       this.padded.width=w+2*p;this.padded.height=h+2*p;
@@ -120,9 +128,6 @@ class SceneColorView {
     mix.save();mix.globalAlpha=strength;mix.filter="blur("+sigma+"px)";
     mix.drawImage(this.padded,-p,-p);mix.restore();
     return this.mixed;
-  }
-  close(){
-    this.set(null);this.resize.disconnect();vignetteMask?.removeEventListener("load",this.changed);
   }
 }
 

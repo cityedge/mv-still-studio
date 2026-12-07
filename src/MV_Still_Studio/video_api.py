@@ -156,7 +156,7 @@ def post(s,h,path,query,raw):
         except Exception:
             return {**ltx_msr.availability({},cfg['options']),"unreachable":True}
     if op=="cleanup-plan":
-        with s.db() as c:
+        with s.db(read_only=True) as c:
             s.project(c,pid)
             return video_cleanup.plan(c,pid,s.DATA,body.get("kind"),body.get('target'),include_unpicked=body.get("include_unpicked",False))
     if op=="cleanup":
@@ -331,8 +331,8 @@ def post(s,h,path,query,raw):
             if 'default_finish' in body:
                 updated['default_finish'] = body['default_finish']
             if (updated["width"], updated["height"]) != (cfg["width"], cfg["height"]):
-                if (updated["width"], updated["height"]) not in ltx_config.PRESET_MAX:
-                    raise ValueError("動画生成の解像度をプリセットから選んでください / Choose a video generation resolution preset")
+                if updated["width"] % 2 or updated["height"] % 2:
+                    raise ValueError("MP4の本番サイズは幅・高さを偶数にしてください / Use even dimensions for the MP4 canvas")
                 updated["video_size_manual"] = True
                 updated["canvas_size"] = [updated["width"], updated["height"]]
             selected=body.get('default_model',cfg['default_model'])

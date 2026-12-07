@@ -1,7 +1,9 @@
 """Serialize GPU handoffs, including across different ComfyUI processes."""
+import http.client
 import json
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import comfy
 import project_store
@@ -40,11 +42,15 @@ def free_bytes(server):
         return None
 
 
-def free(server):
-    queue = comfy.api(server, "/queue")
-    if not all(key in queue for key in ("queue_running","queue_pending")):
+def queue_busy(server, timeout=90):
+    queue = json.loads(comfy.request(server, "/queue", timeout=timeout))
+    if not isinstance(queue, dict) or not all(isinstance(queue.get(key), list) for key in ("queue_running", "queue_pending")):
         raise ValueError("Invalid ComfyUI queue response: "+server)
-    if any(queue.get(key) for key in ("queue_running", "queue_pending")):
+    return bool(queue["queue_running"] or queue["queue_pending"])
+
+
+def free(server):
+    if queue_busy(server):
         raise Busy("接続先のキューが空くまで待機 / Waiting for idle ComfyUI: " + server)
     before = free_bytes(server)
     # /free replies with an empty HTTP 200. The server processes flags between queue jobs.
@@ -70,6 +76,55 @@ def free(server):
     return (f"  ·  {before/2**30:.1f} → {after/2**30:.1f} GiB free" if before is not None and after is not None else "")
 
 
+def exit_targets(manager):
+    with manager.guard:
+        endpoints = project_store.endpoint_settings(manager.runtime)
+    with project_store.bind(manager.app), manager.app.connection() as c:
+        current = status(c)
+    urls = [endpoints["default"], *endpoints["overrides"].values(), current.get("server"),
+            current.get("releasing"), *current.get("pending", [])]
+    return list(dict.fromkeys(url for url in urls if url))
+
+
+def exit_options(manager):
+    def probe(url):
+        try:
+            state = "busy" if queue_busy(url, timeout=2) else "idle"
+        except (OSError, ValueError, RuntimeError, http.client.HTTPException):
+            state = "unavailable"
+        return {"url": url, "state": state}
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        return list(pool.map(probe, exit_targets(manager)))
+
+
+def record_release(c, url, measured):
+    value = status(c)
+    changes = {"pending": [v for v in value.get("pending", []) if v != url]}
+    if value.get("server") == url:
+        changes.update(family=None, server=None, model_key=None)
+    if value.get("releasing") in (None, url):
+        changes.update(releasing=None, blocked=False, message="解放済み / Released · " + url + (measured or ""))
+    update(c, **changes)
+
+
+def release_for_exit(manager, urls):
+    if not set(urls).issubset(exit_targets(manager)):
+        raise ValueError("接続先が変更されました。終了画面を開き直してください / Reopen the exit dialog to refresh endpoints")
+    errors = []
+    for url in dict.fromkeys(urls):
+        try:
+            measured = free(url)
+        except (Busy, OSError, ValueError, RuntimeError, http.client.HTTPException) as exc:
+            errors.append(f"{url} · {exc}")
+            continue
+        with project_store.bind(manager.app), manager.app.connection(True) as c:
+            record_release(c, url, measured)
+            c.commit()
+    if errors:
+        raise ValueError("VRAMの解放を確認できませんでした / VRAM release unconfirmed\n" + "\n".join(errors))
+
+
 def handoff(db, family=None, server=None, model_key=None):
     started = time.monotonic()
     with db() as c:
@@ -86,10 +141,7 @@ def handoff(db, family=None, server=None, model_key=None):
         measured = free(url)
         report["releases"].append({"server": url, "result": measured, "elapsed_ms": round((time.monotonic()-started)*1000)})
         with db() as c:
-            value = status(c)
-            remaining = [v for v in value.get("pending",[]) if v!=url]
-            reset = {"family":None,"server":None,"model_key":None} if value.get("server")==url else {}
-            update(c, pending=remaining, releasing=None, message="解放済み / Released · "+url+(measured or ""), **reset)
+            record_release(c, url, measured)
     if family:
         with db() as c:
             update(c, family=family, server=server, model_key=model_key, blocked=False)

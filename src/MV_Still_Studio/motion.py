@@ -944,7 +944,7 @@ def plan_export(s,c,pid,mode,options=None):
     boundaries=scene_transition.boundaries(cues,cfg["fps"],cue_rows)
     edges=scene_transition.export_edges(segments,segment_options,boundaries,fps,cfg["fps"])
     return {**reference,"transitions":edges,"fps":int(fps) if fps==int(fps) else str(fps),"audio":str(master),"segments":segments,"segment_options":segment_options,
-            "size":[n//2 for n in size] if mode=="preview" else size,"encoding":encoding,"preview":mode=="preview"}
+            "size":[n//4*2 for n in size] if mode=="preview" else size,"encoding":encoding,"preview":mode=="preview"}
 
 
 def export_path(root,mode,job):

@@ -196,42 +196,66 @@ function videoSettings(section="all", editingModel=null) {
   const url=endpointField(p,"video",tr("動画用ComfyUI","Video ComfyUI URL"),c.url);
   p.append(el("h3","","LTX 2.5"));
   const enhancement=enhancerFields(p,"ltx25",c.ltx_enhancer,null,false);
-  const presets={...v.resolutionPresets}, current=[c.width,c.height].join("x");
-  let currentGroup=Object.keys(presets).find(key=>presets[key].some(pair=>pair.join("x")===current));
-  if(!currentGroup){
-    currentGroup="legacy";
-    presets.legacy=[[c.width,c.height]];
-  }
+  const presets=v.resolutionPresets, current=[c.width,c.height].join("x");
+  const currentGroup=Object.keys(presets).find(key=>presets[key].some(pair=>pair.join("x")===current))||"custom";
   const aspect=field(p,tr("動画の画面比","Video aspect ratio"),"","select");
   const sel=field(p,tr("本番サイズ","Final resolution"),"","select");
   for(const key of Object.keys(presets)){
     const [w,h]=key.split(":").map(Number);
-    let label=tr("既存作品のカスタム寸法","Existing custom size");
-    if(key!=="legacy"){
-      const shape=w===h?tr("正方形","Square"):w>h?tr("横長","Landscape"):tr("縦長","Portrait");
-      label=shape+" · "+key;
-    }
-    aspect.append(option(key,label));
+    const shape=w===h?tr("正方形","Square"):w>h?tr("横長","Landscape"):tr("縦長","Portrait");
+    aspect.append(option(key,shape+" · "+key));
   }
+  const customLabel=tr("カスタム","Custom");
+  aspect.append(option("custom",customLabel));
+  const dims=el("div","still-dimensions"); p.append(dims);
+  let customEdited=currentGroup==="custom";
+  const fields=[tr("幅 (px)","Width (px)"),tr("高さ (px)","Height (px)")].map((label,i)=>{
+    const input=field(dims,label,[c.width,c.height][i]);
+    input.type="number";input.min=64;input.max=4096;input.step=2;input.required=true;
+    input.oninput=()=>{customEdited=true;show();};
+    return input;
+  });
   const effective=el("p","info"); p.append(effective);
+  effective.setAttribute("aria-live","polite");
+  const sizeHint=tr("MP4の本番サイズは幅・高さとも64〜4096の偶数で入力してください。","Enter even dimensions from 64 to 4096 for the MP4 canvas.");
+  function size(){
+    return sel.value==="custom"?fields.map(input=>Number(input.value)):sel.value.split("x").map(Number);
+  }
+  function valid(pair){
+    return pair.join("x")===current||pair.every(n=>Number.isInteger(n)&&n>=64&&n<=4096&&n%2===0);
+  }
   function show() {
-    const [ew,eh]=sel.value.split("x").map(n=>Math.floor(Number(n)/64)*64);
-    effective.textContent=finish.value==="direct"&&defaultModel.value==="2.5"
+    dims.hidden=sel.value!=="custom";
+    const pair=size();
+    if(dims.hidden&&!customEdited)fields.forEach((input,i)=>{input.value=pair[i];});
+    if(!valid(pair)){effective.textContent=sizeHint;return;}
+    const [w,h]=pair, [ew,eh]=pair.map(n=>Math.floor(n/64)*64);
+    const passes=finish.value==="direct"&&defaultModel.value==="2.5"
       ?finishLabel("direct")+" · "+ew+" × "+eh
-      :tr("通常倍率の1パス ","Pass 1 at 1× ")+ew/2+" × "+eh/2+tr("　／　本番 ","   /   Final ")+ew+" × "+eh;
+      :tr("通常倍率の1パス ","Pass 1 at 1× ")+ew/2+" × "+eh/2+tr("　／　LTX完成 ","   /   LTX final ")+ew+" × "+eh;
+    const parts=[passes];
+    if(!dims.hidden){
+      const canvas=pair.join("x")===current?(c.canvas_size||[ew,eh]):pair;
+      parts.unshift(tr("作品サイズ ","Project canvas ")+canvas.join(" × "));
+      parts.push(w===ew&&h===eh?tr("LTX生成時の切り捨てなし","No trimming for LTX generation"):
+        tr("LTX生成時の切り捨て　幅 ","Trimmed for LTX generation: width ")+(w-ew)+" px"+tr("、高さ ",", height ")+(h-eh)+" px");
+    }
+    effective.textContent=parts.join(" · ");
   }
   function showGroup(){
-    const pairs=presets[aspect.value];
-    sel.replaceChildren(...pairs.map(pair=>option(pair.join("x"),pair.join(" × "))));
+    const pairs=presets[aspect.value]||[];
+    sel.replaceChildren(...pairs.map(pair=>option(pair.join("x"),pair.join(" × "))),option("custom",customLabel));
     const defaults={"16:9":"896x512","9:16":"512x896","1:1":"640x640"};
-    sel.value=aspect.value===currentGroup?current:(defaults[aspect.value]||pairs[0].join("x"));
+    sel.value=pairs.length?(aspect.value===currentGroup?current:(defaults[aspect.value]||pairs[0].join("x"))):"custom";
     show();
   }
-  aspect.value=currentGroup;aspect.onchange=showGroup;sel.onchange=show;finish.onchange=show;defaultModel.onchange=show;showGroup();
+  aspect.value=currentGroup;aspect.onchange=showGroup;
+  sel.onchange=()=>{if(sel.value==="custom"){aspect.value="custom";showGroup();}else show();};
+  finish.onchange=show;defaultModel.onchange=show;showGroup();
   const fps=field(p,"FPS",c.fps),pre=field(p,tr("前の余裕（フレーム）","Pre-roll frames"),String(c.pre_frames)),
     tail=field(p,tr("後の余裕（フレーム）","Tail frames"),String(c.tail_loss_frames));
-  p.append(el("p","info",tr("2パス方式の生成倍率は各シーンのLTXボタンで選べます。フル解像度8ステップは作品サイズで直接生成します。",
-    "Choose the two-pass generation scale with each scene’s LTX button. Full-resolution 8-step generation uses the project size.")));
+  p.append(el("p","info",tr("2パス方式の生成倍率は各シーンのLTXボタンで選べます。フル解像度8ステップはLTXの完成寸法で直接生成します。",
+    "Choose the two-pass generation scale with each scene’s LTX button. Full-resolution 8-step generation uses the LTX final dimensions directly.")));
   const editing=field(p,tr("設定ワークフローを編集するモデル","Model to configure with a workflow"),"","select");
   for(const v of ["2.5","2.3"])editing.append(option(v,"LTX "+v));
   editing.value=editingModel||c.default_model||"2.3";
@@ -243,8 +267,9 @@ function videoSettings(section="all", editingModel=null) {
   };
   editing.onchange=showWorkflow;showWorkflow();
   actions(p,btn(t("save"),async()=>{
-    const [width,height]=sel.value.split("x").map(Number);
-    await V("settings",{url:url.value,...(sel.value===current?{}:{width,height}),fps:fps.value,pre_frames:pre.value,
+    const pair=size(),[width,height]=pair;
+    if(!valid(pair))throw Error(sizeHint);
+    await V("settings",{url:url.value,...(pair.join("x")===current?{}:{width,height}),fps:fps.value,pre_frames:pre.value,
        tail_loss_frames:tail.value,default_model:defaultModel.value,default_finish:finish.value,
        ltx_enhancer:enhancement.value(),original_ltx_enhancer:c.ltx_enhancer});
     closeDlg(); await refresh(true);
@@ -657,29 +682,45 @@ function sceneInputDialog(s){
   const save=async()=>{await V("scene-input",{cut:s.id,original:current,mode:mode.value,chosen:s.chosen});await refresh(true);closeDlg();};
   actions(p,btn(tr("保存して静止画へ","Save and open stills"),async()=>{await save();viewByCut.set(pid+"/"+s.id,"image");draw();}),btn(t("save"),save,"primary"));
 }
+const transitionLabels={
+  cut:["カット","Cut"],fade:["クロスフェード","Crossfade"],
+  fade_white:["白を経由","Fade through white"],fade_black:["黒を経由","Fade through black"],fade_blur:["ぼかしクロスフェード","Blur crossfade"],
+  wipe_left:["ワイプ ←","Wipe left"],wipe_right:["ワイプ →","Wipe right"],
+  wipe_up:["ワイプ ↑","Wipe up"],wipe_down:["ワイプ ↓","Wipe down"],
+  slide_left:["スライドイン ←","Slide in ←"],slide_right:["スライドイン →","Slide in →"],
+  slide_up:["スライドイン ↑","Slide in ↑"],slide_down:["スライドイン ↓","Slide in ↓"],
+  push_left:["プッシュ ←","Push left"],push_right:["プッシュ →","Push right"],
+  push_up:["プッシュ ↑","Push up"],push_down:["プッシュ ↓","Push down"],center_open:["中央開き","Open from center"]
+};
 function transitionName(effect){
-  return {cut:tr("カット","Cut"),fade:tr("クロスフェード","Crossfade"),
-    wipe_left:tr("ワイプ ←","Wipe left"),wipe_right:tr("ワイプ →","Wipe right")}[effect];
+  const labels=transitionLabels[effect];
+  return labels?tr(...labels):effect;
 }
 function sceneBoundaryDialog(s){
   const original=s.boundary,owner=pid,revision=state.video.revision;
   const panel=openDlg(s.id+" → "+original.to+" · "+tr("次の境界","Next boundary"));
   panel.append(btn(tr("境界のタイミングを調整…","Adjust boundary timing…"),()=>boundaryTimingDialog(s)));
   const effect=field(panel,tr("切り替え方","Transition"),"","select");
-  for(const key of ["cut","fade","wipe_left","wipe_right"])effect.append(option(key,transitionName(key)));
+  effect.append(option("cut",transitionName("cut")));
+  const fades=el("optgroup"),wipes=el("optgroup");
+  fades.label=tr("フェード系","Fades");wipes.label=tr("ワイプ系","Wipes and motion");
+  for(const key of Object.keys(transitionLabels)){
+    if(key!=="cut")(key.startsWith("fade")?fades:wipes).append(option(key,transitionName(key)));
+  }
+  effect.append(fades,wipes);
   effect.value=original.effect;
   const length=field(panel,tr("長さ（フレーム）","Duration (frames)"),original.frames);
   length.type="number";length.min=2;length.max=original.max_frames;length.step=1;length.required=true;
   effect.onchange=()=>{length.disabled=effect.value==="cut";};effect.onchange();
-  panel.append(el("p","info",tr("境界の前後に効果をかけます。曲と各シーンの開始時刻はそのままです。",
-    "The transition spans the boundary. The song and scene start times stay in sync.")));
+  panel.append(el("p","info",tr("矢印は境界や映像が動く向きです。効果は境界の前後にかかり、曲と各シーンの開始時刻はそのままです。",
+    "The arrows show which way the wipe edge or picture moves. The transition spans the boundary and keeps the song and scene starts in sync.")));
   const save=btn(t("save"),async()=>{
     if(pid!==owner)throw Error(tr("プロジェクトが変わりました","Project changed"));
     if(!length.disabled&&!length.reportValidity())return;
     await V("scene-transition",{cut:s.id,effect:effect.value,frames:length.disabled?original.frames:length.valueAsNumber,original,revision});
     closeDlg();await refresh(true);
   },"primary");
-  save.disabled=!!state.project?.readonly;actions(panel,btn(t("close"),closeDlg),save);
+  save.disabled=!!state.project?.readonly;actions(panel,btn(t("cancel"),closeDlg),save);
 }
 function scaleLabel(scale) {return scale==="max"?"MAX":(scale??1)+"×";}
 function guideLabel(vocals) {return vocals?tr("分離ボーカル（Demucs）","Isolated vocals (Demucs)"):tr("原曲","Original mix");}
@@ -1174,11 +1215,11 @@ async function videoCleanupDialog(kind,target=null) {
     ?tr("選んだ候補だけを削除します。採用中なら、この候補の採用も解除します。",
       "Delete only this candidate. If adopted, its adoption is also cleared.")
     :kind==="cancelled-video"
-    ?tr("ラフ・1パス・完成動画・超解像のうち、取り消し済みの候補だけを削除します。採用がないシーンも対象です。",
-      "Delete only cancelled rough, pass-1, final and upscale candidates, including scenes with no adopted clip.")
+    ?tr("取り消し済みのラフ・1パス・完成動画・超解像を削除します。ほかの候補を生成中でも実行できます。採用がないシーンも対象です。",
+      "Remove cancelled rough, pass-1, final and upscale candidates, even while other jobs are running. Includes scenes with no adopted clip.")
     :kind==="cancelled-stills"
-    ?tr("取り消し済みの静止画候補だけを削除します。採用がないシーンも対象です。",
-      "Delete only cancelled still candidates, including scenes with no adopted still.")
+    ?tr("取り消し済みの静止画候補を削除します。ほかの候補を生成中でも実行できます。採用がないシーンも対象です。",
+      "Remove cancelled still candidates, even while other jobs are running. Includes scenes with no adopted still.")
     :kind==="unadopted-stills"
     ?tr("通常は静止画が採用済みのシーンで、他の静止画候補を削除します。下の項目をオンにすると、採用がないシーンの候補も対象になります。取り消し・失敗は採用に関係なく削除します。",
       "By default, other stills are removed where a still is adopted. Enable the option below to include scenes with no adopted still. Cancelled and failed entries are included either way.")

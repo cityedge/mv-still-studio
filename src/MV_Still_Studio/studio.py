@@ -34,6 +34,7 @@ import timeline
 import video_api
 import workflow_api
 import project_store
+import gpu
 import project_api
 import diagnostics
 import diagnostic_api
@@ -960,10 +961,17 @@ class Handler(BaseHTTPRequestHandler):
             import environment_check
             with manager.guard:
                 urls=environment_check.default_urls(manager.runtime)
-            return self.answer({"urls":urls})
+                launch_urls = list(manager.runtime.get("comfy_launchers", {}))
+            return self.answer({"urls":urls,"launcher_urls":launch_urls,"local_launch":os.name=="nt"})
         if self.path=="/api/app/status":
             if not self.local(): return self.answer({"error":"Local host required"},403)
             return self.answer({"stopping":bool(manager and manager.stopping)})
+        if self.path=="/api/app/shutdown-options" and manager:
+            if not self.local(): return self.answer({"error":"Local host required"},403)
+            try:
+                return self.answer({"endpoints":gpu.exit_options(manager)})
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                return self.answer({"error":str(exc)},400)
         if not manager: return self.get_bound()
         q=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         pid=q.get("pid",[self.headers.get("X-MV-Project","")])[0]
@@ -1111,11 +1119,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.path=="/api/app/shutdown":
                 length=int(self.headers.get("Content-Length","0"))
-                if not 0<length<=1024: raise ValueError("Invalid shutdown request")
+                if not 0<length<=64*1024: raise ValueError("Invalid shutdown request")
                 body=json.loads(self.rfile.read(length))
                 if not isinstance(body,dict) or body.get("confirm") is not True:
                     raise ValueError("終了を確認してください / Confirm shutdown")
-                manager.prepare_shutdown()
+                urls = body.get("release_urls", [])
+                if not isinstance(urls, list) or not all(isinstance(url, str) for url in urls):
+                    raise ValueError("VRAMを解放する接続先を確認してください / Invalid release endpoints")
+                manager.prepare_shutdown(urls)
                 try:
                     self.answer({"ok":True,"stopping":True})
                     self.wfile.flush()
@@ -1132,6 +1143,21 @@ class Handler(BaseHTTPRequestHandler):
         u=urllib.parse.urlsplit(self.path);q=urllib.parse.parse_qs(u.query)
         try:
             length=int(self.headers.get("Content-Length","0"))
+            if u.path.startswith("/api/environment/launcher/"):
+                import comfy_launcher
+                if os.name!="nt" or not 0<length<=4096: raise ValueError("Invalid Windows launcher request")
+                body=json.loads(self.rfile.read(length))
+                if not isinstance(body,dict): raise ValueError("Invalid launcher request")
+                url=comfy_launcher.endpoint(body.get("url"))
+                action=u.path.rsplit("/",1)[-1]
+                launchers=manager.comfy_launchers
+                if action=="register":
+                    path=project_api.pick_local("comfy-batch", "en" if body.get("language")=="en" else "ja")
+                    if path: launchers.register(url,path)
+                elif action=="start": return self.answer(launchers.start(url))
+                elif action=="stop": return self.answer(launchers.stop(url))
+                elif action!="status": raise ValueError("Unknown launcher action")
+                return self.answer(launchers.state(url))
             if u.path in ("/api/environment/default", "/api/environment/inherit"):
                 if not 0<length<=16384: raise ValueError("Invalid default server request")
                 body=json.loads(self.rfile.read(length))

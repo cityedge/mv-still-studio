@@ -195,8 +195,7 @@ class Project:
         paths += [candidate_path(self.paths,"videos",r[0]+".mp4",r[1]) for r in c.execute("SELECT job,snap FROM clips WHERE status='done'")]
         paths += [self.paths.resolve(r[0]) for r in c.execute("SELECT cache FROM clips WHERE cache != '' AND status!='deleted'")]
         paths += [self.paths/"upscaled"/(r[0]+".mp4") for r in c.execute("SELECT job FROM post_jobs WHERE status='done'")]
-        paths += [self.paths.resolve("exports", "final" if r[1]=="final" else "previews",r[0]+".mp4")
-                  for r in c.execute("SELECT job,mode FROM exports WHERE status='done'")]
+        # Export history records deliveries. A delivery used as an input is checked by that input's reference.
         paths += [self.paths.resolve(r[0]) for r in c.execute("SELECT source FROM post_jobs WHERE kind='file'")]
         for p in paths:
             if not p.is_file(): result.append(self.paths.relative(p))
@@ -255,9 +254,11 @@ def read_marker(marker):
 
 class Manager:
     def __init__(self, app_root, initialize, protected):
+        from comfy_launcher import Launchers
         self.root = Path(app_root).resolve(); self.protected = Path(protected).resolve()
         self.initialize = initialize; self.opened = {}; self.guard = threading.RLock(); self.active = ""
         self.stopping = False; self.requests = 0
+        self.comfy_launchers = Launchers(self)
         self.permitted(self.root)
         self.root.mkdir(parents=True, exist_ok=True)
         if (self.root/"studio.sqlite").exists(): raise ValueError("旧形式DBは開けません / Legacy database is not supported")
@@ -486,7 +487,7 @@ class Manager:
         finally:
             with self.guard: self.requests -= 1
 
-    def prepare_shutdown(self):
+    def prepare_shutdown(self, release_urls=()):
         with self.guard:
             if self.stopping: raise ValueError("Studioを終了中です / Studio is shutting down")
             if self.requests:
@@ -507,11 +508,15 @@ class Manager:
                 if ctx.id and not ctx.readonly:
                     with ctx.mutex, ctx.connection() as c: ctx.checkpoint(c)
             self.persist_runtime()
+            if release_urls:
+                import gpu
+                gpu.release_for_exit(self, release_urls)
         except BaseException:
             with self.guard: self.stopping = False
             raise
 
     def shutdown(self):
+        self.comfy_launchers.close()
         for ctx in [*self.opened.values(),self.app]:
             if ctx.lock: ctx.lock.close()
 

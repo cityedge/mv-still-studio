@@ -227,7 +227,8 @@ def make_form(target, config, variant, trial, lora_count, info):
     if trial == "i2v_msr":
         snap["video_reference"] = {"enabled": True}
         snap["prompt"] = "The woman from pic1 sings naturally. The camera moves slowly and smoothly."
-    graph = ltx_graph.build(snap, opts, "", Path("."), (config["width"] // 2, config["height"] // 2), 0, 97)
+    width, height = ltx_config.dimensions(config)
+    graph = ltx_graph.build(snap, opts, "", Path("."), (width // 2, height // 2), 0, 97)
     # Keep selected LoRA slots visible even when production skips zero strengths.
     for pass_no, guider in ((1, "218:185"), (2, "219:188")):
         previous = ["msr:loader" if trial == "i2v_msr" else "271:215", 0]
@@ -240,7 +241,7 @@ def make_form(target, config, variant, trial, lora_count, info):
         graph[guider]["inputs"]["model"] = previous
     graph.pop("927"); graph.pop("297")
     graph["980"] = {"class_type": "MVStudioNextTrialVideo", "inputs": {
-        "width": config["width"], "height": config["height"], "fps": config["fps"],
+        "width": width, "height": height, "fps": config["fps"],
         "seconds": 4.0, "audio_file": "", "audio_start": 0.0}}
     for node, field, slot in (("218:240", "audio", 0), ("273", "audio", 1), ("218:183", "width", 2),
                              ("218:183", "height", 3), ("218:246", "width", 4), ("218:246", "height", 5),
