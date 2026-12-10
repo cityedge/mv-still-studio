@@ -81,14 +81,25 @@ def process(source, work, settings, spec, report, cancelled):
         upscale_stream.run(["ffmpeg","-y","-i",source,"-map","0:v:0","-an","-vf","settb=1/24,setpts=N",
                             "-r","24","-c:v","libx264","-preset","ultrafast","-qp","0",input_path],work,"retime",cancelled)
     upscale_stream.check_cancel(cancelled)
+    input_key = settings["source_sha256"] + ("-24fps" if fps > 24 else "")
+    native,ticket = infer(server,models,input_path,input_key,spec["scale"],spec["input"]["frames"],work,report,cancelled)
+    target = work/"result.mp4"
+    report("作品サイズ・音声で保存 / Encoding delivery video")
+    vf = f"settb={fps.denominator}/{fps.numerator},setpts=N," + delivery_filter(spec)
+    audio_input,audio_args,codec = upscale_stream.audio_options(source,audio_mode)
+    upscale_stream.run(["ffmpeg","-y","-i",native,*audio_input,"-map","0:v:0","-vf",vf,"-r",spec["fps"],
+                        *media.delivery_args(fps,size=spec["size"]),*audio_args,"-movflags","+faststart",target],work,"delivery",cancelled)
+    return target, {"prompt_id":ticket,"models":models,"scale":spec["scale"],"audio_codec":codec,"audio_mode":audio_mode}
+
+
+def infer(server,models,input_path,input_key,scale,frames,work,report,cancelled):
     report("Kandinsky · 入力を転送 / Uploading video")
     tag = uuid.uuid4().hex
-    input_key = settings["source_sha256"] + ("-24fps" if fps > 24 else "")
     filename = comfy.upload(server, input_path, input_key, streaming=True)
     graph = {
         "1": {"class_type":"LoadVideo", "inputs":{"file":filename}},
         "2": {"class_type":LOADER, "inputs":models},
-        "3": {"class_type":ENGINE, "inputs":{"models":["2",0],"video":["1",0],"scale":f"{spec['scale']:g}x",
+        "3": {"class_type":ENGINE, "inputs":{"models":["2",0],"video":["1",0],"scale":f"{scale:g}x",
               "kernels":"fast","stitch":"latent","seed":1137,"overlap":0.2,"window_frames":121,"encoder":"h264 nvenc"}},
         "4": {"class_type":"SaveVideo","inputs":{"video":["3",0],"filename_prefix":"MV_Still_Studio/SR_"+tag,
                                                 "format":"mp4","format.codec":"auto"}},
@@ -108,15 +119,13 @@ def process(source, work, settings, spec, report, cancelled):
         for chunk in iter(lambda: response.read(1024*1024), b""):
             upscale_stream.check_cancel(cancelled)
             dest.write(chunk)
-    if media.video_info(native)["frames"] != spec["input"]["frames"]:
+    if media.video_info(native)["frames"] != frames:
         raise ValueError("Kandinskyのフレーム数が不一致 / Frame count changed during SR")
+    return native,ticket
+
+
+def delivery_filter(spec):
     w,h = spec["size"]
     cw,ch = spec["content_size"]
-    target = work/"result.mp4"
-    report("作品サイズ・音声で保存 / Encoding delivery video")
-    vf = (f"settb={fps.denominator}/{fps.numerator},setpts=N,scale={cw}:{ch}:flags=lanczos:out_color_matrix=bt709:"
-          f"out_range=tv,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")
-    audio_input,audio_args,codec = upscale_stream.audio_options(source,audio_mode)
-    upscale_stream.run(["ffmpeg","-y","-i",native,*audio_input,"-map","0:v:0","-vf",vf,"-r",spec["fps"],
-                        *media.delivery_args(fps,size=(w,h)),*audio_args,"-movflags","+faststart",target],work,"delivery",cancelled)
-    return target, {"prompt_id":ticket,"models":models,"scale":spec["scale"],"audio_codec":codec,"audio_mode":audio_mode}
+    return (f"scale={cw}:{ch}:flags=lanczos:out_color_matrix=bt709:out_range=tv,"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")

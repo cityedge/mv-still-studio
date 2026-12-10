@@ -7,6 +7,7 @@ from pathlib import Path
 
 import upscale
 import kandinsky_sr
+import kandinsky_file
 import external_media
 import media
 import video_format
@@ -271,12 +272,16 @@ def render(s,row):
             if upscale.digest(source)!=snap["source_sha256"]:
                 raise ValueError("処理中に元動画が変更されました / Source changed during processing")
             result=upscale.execute(fitted,output,{**snap,"source_sha256":upscale.digest(fitted)},report,cancelled)
+    elif row["kind"]=="file" and snap["model"]==kandinsky_sr.MODEL:
+        result=upscale.execute(source,output,snap,report,cancelled,file_segments=True)
     else:
         result=upscale.execute(source,output,snap,report,cancelled)
     diagnostics.record("event","upscale_result",settings=snap,result=result)
     output.with_suffix(".json").write_text(json.dumps({"source":snap.get("source_path",str(source)),"settings":snap,"result":result},ensure_ascii=False,indent=2),encoding="utf-8")
     s.update_job("post_jobs", row["job"], status="done", result=json.dumps(result),
                  elapsed_ms=round((time.monotonic()-started)*1000), detail="")
+    if row["kind"]=="file" and snap["model"]==kandinsky_sr.MODEL:
+        kandinsky_file.clear_completed_cache(output)
 
 
 def pick(c,pid,body,root=None):
@@ -400,3 +405,13 @@ def cancel_file(c,job):
         raise ValueError("Unknown file job")
     c.execute("UPDATE post_jobs SET cancel_requested=1,status=CASE WHEN status='queued' THEN 'cancelled' ELSE status END "
               "WHERE kind='file' AND job=? AND status IN ('queued','running')",(job,))
+
+
+def resume_file(c,job):
+    row=c.execute("SELECT snap FROM post_jobs WHERE kind='file' AND job=?",(job,)).fetchone()
+    if not row or json.loads(row["snap"])["model"]!=kandinsky_sr.MODEL:
+        raise ValueError("Kandinskyの単体処理を選択 / Choose a Kandinsky file job")
+    changed=c.execute("UPDATE post_jobs SET status='queued',cancel_requested=0,started_at=NULL,"
+                      "elapsed_ms=NULL,detail='' WHERE job=? AND status IN ('failed','cancelled')",(job,))
+    if not changed.rowcount:
+        raise ValueError("この処理は再開できません / This job cannot be resumed")

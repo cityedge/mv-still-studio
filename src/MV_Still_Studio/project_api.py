@@ -52,6 +52,22 @@ def post(s, operation, body):
         ctx=manager.save_as(pid,body["folder"],body["name"])
         return {"pid":ctx.id,"project":ctx.details()}
     with manager.use(pid,operation not in ("reveal",)) as ctx:
+        if operation=="reveal":
+            if "file_job" in body:
+                with s.db(read_only=True) as c:
+                    row=c.execute("SELECT job FROM post_jobs WHERE kind='file' AND status='done' AND job=?",
+                                  (body["file_job"],)).fetchone()
+                if not row: raise ValueError("完了した単体処理を選んでください / Choose a completed file job")
+                target=ctx.paths / ("upscaled/"+row["job"]+".mp4")
+                if not target.is_file(): raise ValueError("完成したMP4が見つかりません / Output MP4 not found")
+            else:
+                if not ctx.id: raise ValueError("プロジェクトを開いてください / Open a project")
+                target=ctx.paths.resolve(body.get("relative",""))
+                if not target.exists(): raise ValueError("File not found")
+            if os.name=="nt":
+                # Showing a folder is the explicit user action; never shell-execute an imported file.
+                subprocess.Popen(["explorer.exe",str(target) if target.is_dir() else "/select,"+str(target)])
+            return {"path":str(target)}
         if not ctx.id: raise ValueError("プロジェクトを開いてください / Open a project")
         if operation=="media-inspect": return {"files":external_media.inspect_paths(ctx,body["paths"],body["kind"])}
         if operation=="media-folder": return {"files":external_media.inspect_folder(ctx,body["folder"],body["kind"])}
@@ -63,13 +79,6 @@ def post(s, operation, body):
             with s.db() as c: external_media.change_fit(c,pid,body["job"],body["fit"])
             return {"ok":True}
         if operation=="save": return {"project":ctx.save()}
-        if operation=="reveal":
-            target=ctx.paths.resolve(body.get("relative",""))
-            if not target.exists(): raise ValueError("File not found")
-            if os.name=="nt":
-                # Showing a folder is the explicit user action; never shell-execute an imported file.
-                subprocess.Popen(["explorer.exe",str(target) if target.is_dir() else "/select,"+str(target)])
-            return {"path":str(target)}
         if operation=="export-stills":
             with s.db() as c:
                 payload=s.export_project(c,pid)

@@ -172,6 +172,8 @@ def post(s,h,path,query,raw):
                 result=postprocess.enqueue_file(s,c,body);s.EVENT.set();return result
             if op=="file-post-cancel":
                 postprocess.cancel_file(c,body["job"]);s.EVENT.set();return {}
+            if op=="file-post-resume":
+                postprocess.resume_file(c,body["job"]);s.EVENT.set();return {}
         if op=="file-post-inspect":
             source=postprocess.file_source(body["path"])
             info=media.video_info(source)

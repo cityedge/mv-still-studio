@@ -46,7 +46,7 @@ li + li { margin-top: .35rem; }
 </nav>
 <main>
 <article id="contents">
-<h1 id="contents-mv-still-studio-220-ユーザーマニュアル">MV Still Studio 2.2.0 ユーザーマニュアル</h1>
+<h1 id="contents-mv-still-studio-230-ユーザーマニュアル">MV Still Studio 2.3.0 ユーザーマニュアル</h1>
 <p>初めての方は<a href="#installation">環境構築　最小構成から標準構成まで</a>から始めてください。Studioとスキルを用意し、4秒の音付きMP4で最小構成を確認してから、人物参照・顔補修・歌唱ガイド・超解像を追加できます。</p>
 <p>曲を渡してカット割りを相談する場所は、別配布の <code>plan-music-video</code> スキルです。Studioではシーンごとに、開始画像を動かすI2V、開始と終了の2枚をつなぐFLF2V（LTX 2.5）、文章から場面を描くT2Vを選べます。曲に合わせてクリップを作り、採用した動画をつないでMVを書き出します。</p>
 <table>
@@ -298,7 +298,7 @@ li + li { margin-top: .35rem; }
 <p><strong>サンプルを再生するだけ</strong>なら、Studio本体と展開したサンプル作品で始められます。外部で作った動画だけを取り込んで結合する場合は、StudioとFFmpeg／ffprobeを用意します。<a href="#project-別配布サンプルを開く">サンプルを開く</a> · <a href="#stills-外部で作った静止画動画をシーンに使う">外部素材の取り込み</a></p>
 <h2 id="installation-最小構成を用意する">最小構成を用意する</h2>
 <h3 id="installation-1-ダウンロード先と空き容量を決める">1. ダウンロード先と空き容量を決める</h3>
-<p>GitHubの同じReleaseの <strong>Assets</strong> から、<strong>Studio本体のsource.zip</strong> と <strong>plan-music-video.zip</strong> を取得します。本体ZIPをすべて展開し、<code>Setup.cmd</code> と <code>Start.cmd</code> が並ぶ場所を確認します。サンプルZIPは別配布です。<a href="https://github.com/cityedge/mv-still-studio/releases">Studioのリリース</a></p>
+<p>GitHubの同じReleaseの <strong>Assets</strong> から、<strong>Studio本体のsource.zip</strong> と、用途に合わせて <strong>plan-music-video.zip</strong>（企画のみ）か <strong>mv-still-studio-workflow.zip</strong>（企画・参照画像・シーン画像）を取得します。本体ZIPをすべて展開し、<code>Setup.cmd</code> と <code>Start.cmd</code> が並ぶ場所を確認します。サンプルZIPは別配布です。<a href="https://github.com/cityedge/mv-still-studio/releases">Studioのリリース</a></p>
 <p>初回は次の場所を区別すると、インストーラーの質問に迷いません。</p>
 <table>
 <thead>
@@ -476,9 +476,9 @@ li + li { margin-top: .35rem; }
 </article>
 <article id="setup">
 <h1 id="setup-zipから最初の1シーンを作る">ZIPから最初の1シーンを作る</h1>
-<p>対象は <strong>MV Still Studio 2.2.0</strong>（Windows 64ビット版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。制作スキルと相談して開始・終了画像を両方使う場合は、初回制作ZIPを読み込んでFLF2Vの手順に進んでください。<a href="#video-開始と終了を描き分けるflf2v">FLF2Vの手順</a> · <a href="#video">T2Vの操作</a> · <a href="#environment">開発・検証環境</a></p>
+<p>対象は <strong>MV Still Studio 2.3.0</strong>（Windows 64ビット版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。制作スキルと相談して開始・終了画像を両方使う場合は、初回制作ZIPを読み込んでFLF2Vの手順に進んでください。<a href="#video-開始と終了を描き分けるflf2v">FLF2Vの手順</a> · <a href="#video">T2Vの操作</a> · <a href="#environment">開発・検証環境</a></p>
 <p>これからPCを用意する方は、<a href="#installation">環境構築　最小構成から標準構成まで</a>から始めてください。この試運転では、同梱のカット表を使って朝の窓辺をQwen Image 2.1で描き、カーテンが揺れる4秒の動画をLTX 2.5で作ります。第1パスで動きを確認し、第2パスで768×384に仕上げ、音声付きの本番MP4を保存します。RTX 5060 Ti 16GBを基準にしています。</p>
-<p>最小構成には制作スキルも含まれます。Studio本体と同じリリースの <strong>Assets → plan-music-video.zip</strong> も入手してください。ChatGPT・Codexそれぞれの追加手順と、最初に曲を渡す依頼例があります。<a href="#quick-guide">自分の曲で最初のMVを作る</a></p>
+<p>最小構成には制作スキルも含まれます。Studio本体と同じリリースの <strong>Assets</strong> から、企画のみなら <code>plan-music-video.zip</code>、画像生成も相談したい場合は <code>mv-still-studio-workflow.zip</code> を選んでください。ChatGPT・Codexそれぞれの追加手順と、最初に曲を渡す依頼例があります。<a href="#quick-guide">自分の曲で最初のMVを作る</a></p>
 <h2 id="setup-1-studioを起動する">1. Studioを起動する</h2>
 <ol type="1">
 <li><p>本体ZIPを右クリックして「すべて展開」し、書き込み可能な場所に置きます。<code>README.md</code>、<code>Setup.cmd</code>、<code>Start.cmd</code> が並ぶフォルダーが配布ルートです。</p></li>
@@ -600,7 +600,8 @@ li + li { margin-top: .35rem; }
 <p><a href="#installation">初めてのPCの環境構築</a> · <a href="#contents">詳細マニュアルの目次</a> · <a href="#setup">インストールと4秒の試運転</a></p>
 <p>ここでは静止画にQwen Image 2.1、動画にLTX 2.5を使います。まず1カットで「この絵が、この曲に合わせて動く」ところを確かめてから全曲へ広げます。試運転用のカット表で始める場合は、下の「シーンに使う静止画を作る」から同じ操作を試せます。</p>
 <h2 id="quick-guide-1-スキルに曲を渡す">1. スキルに曲を渡す</h2>
-<p>Studio本体を入手したGitHubのリリースを開き、同じ版の <strong>Assets</strong> から <strong><code>plan-music-video.zip</code></strong> をダウンロードします。これが曲の企画とカット割りを担当する「MV制作プランナー」です。使うチャットに合わせて、次のどちらかで追加します。</p>
+<p>企画・参照画像・シーン画像をまとめて使う場合は、Studioと同じReleaseの <strong>mv-still-studio-workflow.zip</strong> を使います。CodexではZIPを展開し、その中の <code>skills/</code> にある3つのフォルダーを制作ワークスペースの <code>.agents/skills/</code> に置けます。画像を生成する経路にはチャットの画像生成機能が必要です。</p>
+<p>企画だけを追加する場合は、同じReleaseの <strong>Assets</strong> から <strong><code>plan-music-video.zip</code></strong> をダウンロードします。これが曲の企画とカット割りを担当する「MV制作プランナー」です。使うチャットに合わせて、次のどちらかで追加します。</p>
 <ul>
 <li><strong>ChatGPTで使う</strong>　サイドバーの <strong>Plugins → Skills → Create → Upload from your computer</strong> を開き、<code>plan-music-video.zip</code> をそのまま選びます。スキャンが済んだら、新しいチャットの入力欄に <code>@</code> を入力し、「MV制作プランナー」または <code>plan-music-video</code> を選びます。アップロード項目の有無はワークスペースの設定によります。<a href="https://help.openai.com/en/articles/20001066-skills-in-chatgpt">ChatGPTのスキル登録手順</a></li>
 <li><strong>Codexで使う</strong>　制作に使う作業フォルダーに <code>.agents/skills/</code> を作り、ZIP内の <code>plan-music-video</code> フォルダーごとそこに置きます。<code>.agents/skills/plan-music-video/SKILL.md</code> が見えれば正しい配置です。その作業フォルダーをCodexで開き、依頼の先頭に <code>$plan-music-video</code> を付けます。一覧に出ないときはCodexを再起動してください。<a href="https://learn.chatgpt.com/docs/build-skills">Codexのスキル配置と呼び出し方</a></li>
@@ -612,6 +613,11 @@ li + li { margin-top: .35rem; }
 <p>スキルが「全シーンI2V（FLF2Vを含む標準）」「一部T2V」「全シーンT2V」を確認します。たとえば「閉じた傘を開いて歌い手が見上げる」ように終わりの絵を決めたいカットは、FLF2Vとして相談できます。一部T2Vを選んだら、どのシーンをT2Vにするかカット案で確認します。MSRを使う場合は、対象カットと人物を指定し、顔の参照画像を添付します。スキルが画像を初回制作ZIPに同梱します。</p>
 <p>画面の向き、人物・場所、各セクションの演出を決め、時間の入ったカット案を確認します。曲頭の無歌唱部分や最後の余韻も見て、よければ「このカット割りで、開始画像と仮の動画プロンプトまで作ってください」と伝えます。</p>
 <p>スキルから、全シーンのカット表、MV用とJIZURA用の字幕、企画メモ、使用する参照画像をまとめた <strong>初回制作ZIP</strong> を受け取ります。</p>
+<p>プラグインでは、カット案から必要な参照画像を洗い出し、各画像を「手持ちを使う」「生成する」「使わない」から決めます。企画ZIPを受け取ったら、画像をどこで作るか選んでください。</p>
+<ul>
+<li><strong>Studioで作る</strong>　工程②で企画ZIPを読み込み、開始画像と必要な終了画像を生成・採用します。</li>
+<li><strong>チャットで作る</strong>　「この企画からC008の開始画像と終了画像を作って」と依頼します。採用画像を企画担当に戻すと、実際に描かれた両端に合わせて動画プロンプトを仕上げます。新規作品には「完成画像セットZIPを開く」で取り込めます。</li>
+</ul>
 <h2 id="quick-guide-2-studioを開いて作品を準備する">2. Studioを開いて作品を準備する</h2>
 <ol type="1">
 <li>本体ZIPを展開し、初回は <code>Setup.cmd</code>、以後は <code>Start.cmd</code> を開きます。ローカルで生成する場合はComfyUIも起動します。初回はホームの「導入環境」で、使用するURLを確認し、Qwen Image 2.1、LTX 2.5の1パスと仕上げ、FFmpeg／ffprobeを確認します。モデルの配置先は<a href="#setup">導入ガイド</a>にあります。</li>
@@ -824,7 +830,7 @@ li + li { margin-top: .35rem; }
 </tbody>
 </table>
 <h2 id="environment-開発検証環境">開発・検証環境</h2>
-<p>2.2.0の対象はWindows 64ビットです。次の表は1.0.0の公開時に記録した開発機の実構成です。ご自身のPCに用意するものは、次の「使い方別の必要環境」で選べます。</p>
+<p>2.3.0の対象はWindows 64ビットです。次の表は1.0.0の公開時に記録した開発機の実構成です。ご自身のPCに用意するものは、次の「使い方別の必要環境」で選べます。</p>
 <table>
 <thead>
 <tr>
@@ -1622,8 +1628,10 @@ li + li { margin-top: .35rem; }
 <li>「動画を確認」でサイズ、FPS、長さ、音声の有無を確認します。</li>
 <li>超解像モデルと出力サイズを選びます。</li>
 <li>音声付き、または映像のみを選びます。</li>
-<li>処理を開始し、履歴の完了表示から再生・保存先の確認を行います。</li>
+<li>処理が完了するとMP4は自動で保存されます。完了履歴の「保存先を開く」を押すと、エクスプローラーでそのMP4が選択されます。「MP4 ↓」から別の場所にも保存できます。</li>
 </ol>
+<p>Kandinskyでは、長いMVをStudioが自動で分割して順に送ります。通常は1区間96コマ（24 fpsで4秒）です。境界では前後の映像もモデルに見せ、両区間で処理した同じ時刻の絵を最大8コマかけて切り替えます。曲の長さとフレーム数を保ち、音声付きの場合は元の音声を合わせます。容量が大きい区間はさらに分割するので、ComfyUIの標準アップロード上限のまま使えます。</p>
+<p>通信エラーや中止のあと、またはStudioを再起動したあとに続けるには、同じ履歴の <strong>「未完了の区間から再開」</strong> を押します。元の入力と生成設定で、保存済みの区間を検査して再利用します。「この入力を再利用」は、条件を選び直して別の処理を始める操作です。区間の映像は完成まで出力先のディスクに保持するため、長尺・高解像度のときは空き容量を確保してください。</p>
 <p>MP4、M4V、MOV、MKV、WebM、AVIを入力として選べますが、内部の映像形式も検査されます。 対象はSDR・固定FPSの動画です。元のFPS、尺、構図を維持します。</p>
 <p>音声付きの場合は先頭の音声トラックを使います。 AAC・MP3・ALACは再圧縮せず保持し、それ以外はAACへ変換します。 「映像のみ」では音声を出力しません。複数音声トラックを全て維持する機能ではありません。</p>
 <p>ファイル選択ではStudio側へ入力をコピーします。絶対パス指定ではブラウザ経由のコピーを省けます。 ただし、作品を開いている場合、作品外の入力は持ち運べるように作品の <code>inputs/videos/</code> へコピーして登録します。 作品を開かずに使う場合はPC側の単体処理領域に履歴・出力を保存します。 元の動画ファイルは変更しません。</p>
@@ -2115,7 +2123,7 @@ li + li { margin-top: .35rem; }
 <blockquote>
 <p>この資料を見て、私の環境でMV Still Studioを使えるようにガイドしてください。最初に、希望する構成（最小構成・標準・任意で足すもの）、ComfyUIの導入方式と起動中のURL、モデルの共有先、GPUとVRAMを聞いてください。私が提示する「導入環境」の結果やフォルダーの一覧と照合し、選んだ機能に足りないファイルだけ、取得元・正確なファイル名・私のPCでの保存先を表にしてください。</p>
 </blockquote>
-<p>対象はWindows版MV Still Studio 2.2.0の標準ワークフロー。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。</p>
+<p>対象はWindows版MV Still Studio 2.3.0の標準ワークフロー。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。</p>
 <h2 id="inventory-導入する構成を選ぶ">導入する構成を選ぶ</h2>
 <table>
 <thead>

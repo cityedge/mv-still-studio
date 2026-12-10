@@ -9,6 +9,7 @@ from pathlib import Path
 import media
 import upscale_stream
 import kandinsky_sr
+import kandinsky_file
 
 MODEL = "realesr-animevideov3"
 MODELS = {
@@ -92,7 +93,7 @@ def parameters(source, size, fps=None, model=MODEL, *, input_info=None, native_s
             "scale":scale,"model":model,"contract":CONTRACT}
 
 
-def execute(source, output, settings, report=lambda message:None, cancelled=lambda:False):
+def execute(source, output, settings, report=lambda message:None, cancelled=lambda:False, *, file_segments=False):
     """Decode -> AI -> one H.264 encode; all later concatenation can stream-copy."""
     model=settings.get("model",MODEL)
     remote=model==kandinsky_sr.MODEL
@@ -103,7 +104,9 @@ def execute(source, output, settings, report=lambda message:None, cancelled=lamb
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="upscale-",dir=output.parent) as tmp:
         work=Path(tmp)
-        if remote:
+        if remote and file_segments:
+            target,result=kandinsky_file.segmented(source,work,output.with_suffix(".parts"),settings,spec,report,cancelled)
+        elif remote:
             target,result=kandinsky_sr.process(source,work,settings,spec,report,cancelled)
         else:
             target,result=upscale_stream.process(source,work,exe,spec,MODELS[model]["tile"],

@@ -119,6 +119,29 @@ function upscaleCard(s,x,strip,simple=false) {
 }
 
 let fileUpscaleInput="";
+function fileUpscaleProgress(parent,job) {
+  const detail=job.detail||"";
+  const processing=detail.match(/^(?:(\d+\/\d+) · )?区間 \/ Frames (\d+)–(\d+) \/ (\d+) · (.+)$/);
+  const assembling=detail.match(/^(?:(\d+\/\d+) · )?作品サイズで結合 \/ Assembling · (\d+)–(\d+)\/(\d+)$/);
+  const range=processing||assembling;
+  if(job.status!=="running" || !range) {
+    videoProgressContent(parent,job);
+    return;
+  }
+  const [,ordinal,first,last,total]=range;
+  // The running 2.2 worker only reports frame ranges in its original 96-frame groups.
+  const number=ordinal || Math.ceil(Number(first)/96)+"/"+Math.ceil(Number(total)/96);
+  const partialBaseGroup=(Number(first)-1)%96!==0 || (Number(last)%96!==0 && last!==total);
+  const group=(!ordinal && partialBaseGroup)
+    ? tr("基本区間","Base segment") : tr("区間","Segment");
+  parent.append(el("strong","",group+" "+number+"　"+tr("フレーム ","Frames ")+first+"–"+last+" / "+total));
+  let phase=processing ? processing[5].replace(/^Kandinsky · /,"") : "作品サイズで結合 / Assembling";
+  phase=phase.replace(/ · (\d+\/\d+)$/,(_,count)=>" · "+tr("区間内 ","Within segment ")+count);
+  const line=el("div","video-job-detail-inline");
+  videoProgressContent(line,{...job,detail:phase});
+  parent.append(line);
+}
+
 async function fileUpscaleDialog() {
   const initial=await V("file-post-state"),cfg=initial.config;
   const p=openDlg(tr("単体動画の超解像","Upscale a video file"));
@@ -149,6 +172,10 @@ async function fileUpscaleDialog() {
     "Choosing a file copies it into Studio. An absolute path avoids this copy for large MVs.")));
   const model=upscaleModelField(p,cfg);
   const size=upscaleSizeField(p,cfg,tr("出力サイズ","Output size"),model);
+  const segmentHint=el("p","info",tr("Kandinskyは動画を区間ごとに転送します。中断後は履歴から再開できます。","Kandinsky uploads the video in segments. Resume an interrupted job from its history."));
+  p.append(segmentHint);
+  const updateHint=()=>{segmentHint.hidden=model.value!=="kandinsky-vsr-fast";};
+  model.addEventListener("change",updateHint);updateHint();
   const audioLabel=el("label","field",tr("音声","Audio")),audio=el("select");
   audio.setAttribute("aria-label",tr("音声","Audio"));
   audio.append(option("keep",tr("音声付き（先頭トラックを保持）","Include audio (first track)")),option("none",tr("映像のみ","Video only")));
@@ -171,8 +198,8 @@ async function fileUpscaleDialog() {
       block.append(el("strong","",job.name),el("p","info",job.model+" · "+job.size.join("×")+" · "+(job.audio_mode==="none"?tr("映像のみ","Video only"):tr("音声付き","With audio"))));
       const status={queued:tr("待機中","Queued"),running:tr("処理中","Processing"),done:tr("完了","Done"),failed:tr("失敗","Failed"),cancelled:tr("中止","Cancelled")};
       if (job.status==="running"||job.status==="queued") {
-        const progress=el("div","video-job-detail-inline");
-        videoProgressContent(progress,job);block.append(progress);
+        const progress=el("div");
+        fileUpscaleProgress(progress,job);block.append(progress);
       } else block.append(el("p",job.status==="failed"?"warn":"info",job.detail||status[job.status]));
       if(job.elapsed_ms!=null) block.append(el("small","",(job.elapsed_ms/1000).toFixed(1)+tr("秒"," s")));
       if(job.status==="done") {
@@ -181,11 +208,16 @@ async function fileUpscaleDialog() {
           actions(panel,btn(tr("単体処理に戻る","Back to file upscaling"),fileUpscaleDialog));
         });
         const download=el("a","","MP4 ↓");download.href=upscaleSrc(job.job,true);
-        actions(block,play,download);
+        actions(block,play,download,btn(tr("保存先を開く","Show in folder"),()=>act("projects/reveal",{file_job:job.job})));
       }
       if(["running","queued"].includes(job.status)) {
         const cancel=btn(job.cancel_requested?tr("停止中…","Stopping…"):tr("この処理を中止","Cancel this job"),async()=>{await V("file-post-cancel",{job:job.job});await update();});
         cancel.disabled=job.cancel_requested;actions(block,cancel);
+      }
+      if(job.model==="kandinsky-vsr-fast" && ["failed","cancelled"].includes(job.status)) {
+        actions(block,btn(tr("未完了の区間から再開","Resume unfinished segments"),async()=>{
+          await V("file-post-resume",{job:job.job});await update();
+        }));
       }
       actions(block,btn(tr("この入力を再利用","Reuse this input"),()=>{input.value=job.path;fileUpscaleInput=job.path;return inspect();}));
       history.append(block);
