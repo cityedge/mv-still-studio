@@ -182,7 +182,7 @@ function videoSettings(section="all", editingModel=null) {
   sceneAudioControls(p);
   }
   if(section==="assets"||!pid) return;
-  p.append(el("h3","","LTX 2.3 / 2.5 · I2V / T2V"));
+  p.append(el("h3","","LTX 2.3 / 2.5 · I2V / FLF2V / T2V"));
   const defaultModel=field(p,tr("プロジェクトの既定モデル","Project default model"),"","select");
   for(const v of ["2.5","2.3"])defaultModel.append(option(v,"LTX "+v));
   defaultModel.value=c.default_model||"2.3";
@@ -191,11 +191,13 @@ function videoSettings(section="all", editingModel=null) {
   const finish=field(p,tr("プロジェクトの既定の完成方式","Project default final generation method"),"","select");
   finish.append(option("final",finishLabel("final")),option("direct",finishLabel("direct")));
   finish.value=c.default_finish||"final";
-  p.append(el("p","info",tr("LTX 2.5の完成生成に使います。シーンごとに今回の方式を変更できます。LTX 2.3は常に8＋3です。",
-    "Applies to LTX 2.5 finals. You can choose another method for an individual run. LTX 2.3 always uses two passes.")));
+  p.append(el("p","info",tr("LTX 2.3・2.5共通です。シーンごとに今回の生成方式を変更できます。",
+    "Applies to both LTX 2.3 and 2.5. You can choose another method for an individual run.")));
   const url=endpointField(p,"video",tr("動画用ComfyUI","Video ComfyUI URL"),c.url);
-  p.append(el("h3","","LTX 2.5"));
+  p.append(el("h3","","LTX 2.3 / 2.5"));
   const enhancement=enhancerFields(p,"ltx25",c.ltx_enhancer,null,false);
+  p.append(el("p","info",tr("動画の生成先にあるQwen3-VLを使います。LTX 2.3では、Qwen3-VLがない場合にGemma 3を使います。",
+    "Uses Qwen3-VL on the video server. LTX 2.3 uses Gemma 3 if Qwen3-VL is unavailable.")));
   const presets=v.resolutionPresets, current=[c.width,c.height].join("x");
   const currentGroup=Object.keys(presets).find(key=>presets[key].some(pair=>pair.join("x")===current))||"custom";
   const aspect=field(p,tr("動画の画面比","Video aspect ratio"),"","select");
@@ -230,7 +232,7 @@ function videoSettings(section="all", editingModel=null) {
     if(dims.hidden&&!customEdited)fields.forEach((input,i)=>{input.value=pair[i];});
     if(!valid(pair)){effective.textContent=sizeHint;return;}
     const [w,h]=pair, [ew,eh]=pair.map(n=>Math.floor(n/64)*64);
-    const passes=finish.value==="direct"&&defaultModel.value==="2.5"
+    const passes=finish.value==="direct"
       ?finishLabel("direct")+" · "+ew+" × "+eh
       :tr("通常倍率の1パス ","Pass 1 at 1× ")+ew/2+" × "+eh/2+tr("　／　LTX完成 ","   /   LTX final ")+ew+" × "+eh;
     const parts=[passes];
@@ -419,17 +421,8 @@ function reviewSeeds(list,item,mode,expanded,initial) {
     return edits;
   };
 }
-function supportsDirect(scene,entry) {
-  if(!scene||entry.draft)return false;
-  const rough=entry.rough||(!entry.still&&!entry.end_still&&!entry.restart&&scene.rough);
-  const model=rough?scene.clips.find(x=>x.job===rough)?.model:scene.video_model?.effective||state.video.cfg.default_model;
-  return model==="2.5";
-}
-function prefersDirect(scene,entry) {
-  return state.video.cfg.default_finish==="direct"&&supportsDirect(scene,entry);
-}
-function sourceVideoButton(scene,entry,draftLabel,directLabel,cls="",hint="",review=false) {
-  const direct=prefersDirect(scene,entry);
+function sourceVideoButton(entry,draftLabel,directLabel,cls="",hint="",review=false) {
+  const direct=state.video.cfg.default_finish==="direct";
   return quickVideoButton(direct?directLabel:draftLabel,direct?"direct":"draft",entry,cls,hint,review,"draft");
 }
 async function queueVideos(mode,entries,review=false,openSeeds=false,initial={},baseMode=mode) {
@@ -437,8 +430,7 @@ async function queueVideos(mode,entries,review=false,openSeeds=false,initial={},
   const readers=new Map();
   const edits=()=>Object.fromEntries(Array.from(readers,([id,read])=>[id,read()]));
   let p,method;
-  if(review&&["draft","final","project_final"].includes(baseMode)&&entries.length===1&&
-     supportsDirect(state.cuts.find(s=>s.id===entries[0].id),entries[0])) {
+  if(review&&["draft","final","project_final"].includes(baseMode)&&entries.length===1&&!entries[0].draft) {
     p=openDlg(generationName(mode));
     method=field(p,tr("今回の生成方式","Generation method for this run"),"","select");
     if(baseMode==="draft")method.append(option("draft",generationName("draft")));
@@ -528,7 +520,7 @@ function videoBatch(mode,all=false) {
   const entries=state.cuts.filter(s=>{
     if(!all) return marked.has(s.id);
     const finish=mode==="project_final"||mode==="final";
-    const resume=finish&&(mode==="final"||!prefersDirect(s,{id:s.id}))&&s.draft&&!s.clips.find(x=>x.job===s.draft)?.timing_fit;
+    const resume=finish&&(mode==="final"||state.video.cfg.default_finish!=="direct")&&s.draft&&!s.clips.find(x=>x.job===s.draft)?.timing_fit;
     const rough=mode!=="rough"&&s.clips.find(x=>x.job===s.rough&&x.status==="done");
     const t2v=rough?!!rough.t2v:!!s.t2v;
     const still=rough?rough.source:s.chosen;
@@ -660,9 +652,7 @@ function sceneInputDialog(s){
   const p=openDlg(s.id+" · "+tr("動画の入力方式","Video input mode"));
   const current=s.flf2v?"flf2v":s.t2v?"t2v":"i2v", mode=field(p,tr("入力方式","Input mode"),"","select");
   for(const [k,ja,en] of [["i2v","開始画像","First frame"],["t2v","画像なし","Text only"],["flf2v","開始＋終了画像","First and last frames"]]){
-    const o=option(k,k.toUpperCase()+" · "+tr(ja,en));
-    if(k==="flf2v")o.disabled=(s.video_model?.effective||state.video.cfg.default_model)!=="2.5";
-    mode.append(o);
+    mode.append(option(k,k.toUpperCase()+" · "+tr(ja,en)));
   }
   mode.value=current;
   const pair=el("div");p.append(pair);
@@ -732,8 +722,6 @@ function sceneModelDialog(s) {
   for(const v of ["2.5","2.3"])model.append(option(v,"LTX "+v));
   model.value=original;
   const enhancement=enhancerFields(p,"ltx25",s.ltx_enhancer,cfg.ltx_enhancer,true);
-  const toggleEnhancement=()=>{enhancement.panel.hidden=(model.value||cfg.default_model)!=="2.5";};
-  model.addEventListener("change",toggleEnhancement);toggleEnhancement();
   const sizes=state.video.pass1Sizes, scale=field(p,tr("生成倍率","Generation scale"),"","select");
   const maxAlias=[1.5,2].find(n=>sizes[n]&&sizes.max&&sizes[n].join()===sizes.max.join());
   for(const n of [1,1.5,2,"max"]){
@@ -775,7 +763,7 @@ function sceneModelDialog(s) {
     if(pid!==owner)throw Error(tr("プロジェクトが変わりました","Project changed"));
     const selected=scale.value==="max"?"max":Number(scale.value);
     const changes=scale.value!==""&&selected!==s.saved_video_scale?{scale:selected,original_scale:s.saved_video_scale}:{};
-    if(!enhancement.panel.hidden) Object.assign(changes,{ltx_enhancer:enhancement.value(),original_ltx_enhancer:s.ltx_enhancer});
+    Object.assign(changes,{ltx_enhancer:enhancement.value(),original_ltx_enhancer:s.ltx_enhancer});
     if((guide.value==="vocals")!==!!s.use_vocals)Object.assign(changes,{use_vocals:guide.value==="vocals",original_vocals:!!s.use_vocals,audio:audioKey});
     await V("scene-model",{cut:s.id,model:model.value,original,...changes});closeDlg();await refresh(true);
   },"primary");save.disabled=!!state.project?.readonly;
@@ -909,7 +897,7 @@ function draftButtons(s,tk) {
   const last=s.flf2v&&(tk.job===s.end_chosen||(tk.still_role==="end"&&tk.job!==s.chosen));
   const entry=last?{id:s.id,end_still:tk.job}:{id:s.id,still:tk.job};
   return [quickVideoButton(modeName("rough"),"rough",entry,"draftbtn",roughLabel()),
-    sourceVideoButton(s,entry,last?tr("この終了画像で1パス生成","Pass 1 with this last frame"):tr("この画像で1パス生成","Pass 1 from this still"),
+    sourceVideoButton(entry,last?tr("この終了画像で1パス生成","Pass 1 with this last frame"):tr("この画像で1パス生成","Pass 1 from this still"),
       last?tr("この終了画像でフル8完成","8-step final with this last frame"):tr("この画像でフル8完成","8-step final from this still"),"draftbtn")];
 }
 function clipSeedRow(parent,key,value,mode) {
@@ -1093,7 +1081,7 @@ function videoStrip(s,strip,candidates) {
       if(x.mode==="draft"&&x.cached&&!x.stale) box.append(quickVideoButton(tr("この1パスを仕上げる","Finish this pass 1"),"final",{id:s.id,draft:x.job}));
       if(x.mode==="rough") {
         const hint=x.t2v?tr("このラフのモデル・Seedを使い、現在の動画プロンプトでT2Vを生成","Use this rough's model and seed for T2V with the current prompt"):tr("このラフのモデル・画像・Seedと、現在の動画プロンプト・モデル設定を使用","Use this rough's model, still and seed with the current prompt and model settings");
-        box.append(sourceVideoButton(s,{id:s.id,rough:x.job},tr("このラフから1パス生成","Pass 1 from this rough"),tr("このラフからフル8完成","8-step final from this rough"),"",hint));
+        box.append(sourceVideoButton({id:s.id,rough:x.job},tr("このラフから1パス生成","Pass 1 from this rough"),tr("このラフからフル8完成","8-step final from this rough"),"",hint));
       }
     } else if (x.status==="running"||x.status==="queued") {
       const pending=btn("",open,"pending video-pending");

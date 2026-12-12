@@ -47,13 +47,13 @@ def post(s, path, body):
         saved = config.get("workflow_settings", {})
         options = ltx_config.model_options(config["options"]) if target in forms.VIDEOS else {}
         return {"variants": forms.catalog(target), "revision": revision,
-                "variant": saved.get("variant", "gguf" if options.get("use_gguf_model") else "standard"),
+                "variant": saved.get("variant", "standard"),
                 "lora_count": options.get("lora_count", 0) if options.get("use_custom_loras") else 0,
                 "summary": saved.get("values", options if target in forms.VIDEOS else {k: v for k, v in config.items() if k != "url"}),
                 "imported": bool(saved)}
     server = project_store.requested_endpoint(body.get("url", config["url"]))
     if operation == "export":
-        variant = body.get("variant", "gguf" if target in forms.VIDEOS and config['options'].get('use_gguf_model') else "standard")
+        variant = body.get("variant", config.get("workflow_settings", {}).get("variant", "standard"))
         trial = body.get("trial", "i2v" if target in forms.VIDEOS else "t2i")
         count = body.get("lora_count", 0)
         info = comfy.api(server, "/object_info")

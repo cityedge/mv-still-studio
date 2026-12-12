@@ -46,7 +46,8 @@ function enhancerFields(parent, profile, initial, inherited, isScene) {
 
 function enhancementDetails(parent, profile, setting, result, editResult) {
   if (!setting) return;
-  parent.append(el("strong","grouphead",tr("プロンプトエンハンサー","Prompt enhancer")+" · "+enhancerName(profile,setting.preset)),
+  parent.append(el("strong","grouphead",tr("プロンプトエンハンサー","Prompt enhancer")+" · "+enhancerName(profile,setting.preset)
+    +(result?.encoder ? " · "+result.encoder : "")),
     el("p","meta",setting.instruction));
   for (const [text, label] of [[result, tr("生成に使ったプロンプト","Prompt used for generation")],
                               [editResult, tr("編集に使ったプロンプト","Prompt used for editing")]]) {
@@ -164,13 +165,17 @@ function workflowControls(panel, target, url, config, reopen) {
     "LTXのお試し生成には、同梱のInstall_LTX_Nodes.cmdで試運転ノードを導入してください。本番サイズ・FPSはこの画面で管理します。第1パスSeedは試運転専用、第2パスSeedは生成設定に取り込みます。",
     "Install the bundled trial node using Install_LTX_Nodes.cmd. Production resolution and FPS remain in this dialog. The first-pass seed is trial-only; the second-pass seed is imported.")));
   const variant = field(panel, tr("ワークフローの構成", "Workflow configuration"), "", "select");
-  variant.append(option("standard", hidream ? "HiDream-O1 Full · FP8 / BF16" : anima ? "Anima Base · Safetensors" : "Safetensors"));
+  variant.append(option("standard", hidream ? "HiDream-O1 Full · FP8 / BF16" : anima ? "Anima Base · Safetensors" :
+    target === "ltx23" ? tr("標準 · INT8 ConvRot（Safetensors）", "Standard · INT8 ConvRot (Safetensors)") : "Safetensors"));
   if (!hidream && !anima && target !== "ltx25") variant.append(option("gguf",
-    video ? "GGUF" : tr("GGUF（拡散モデルのみ）", "GGUF (diffusion model only)")));
+    video ? tr("旧構成 · GGUF + Sikaworld", "Legacy · GGUF + Sikaworld") : tr("GGUF（拡散モデルのみ）", "GGUF (diffusion model only)")));
+  if (target === "ltx23") panel.append(el("p", "info", tr(
+    "標準は拡散モデルとGemma 3がともにINT8 ConvRotです。旧構成にはComfyUI-GGUFが必要です。選択は書き出し用です。保存したJSONを読み込み、適用すると新規生成に反映されます。",
+    "The standard workflow uses INT8 ConvRot for both the diffusion model and Gemma 3. Legacy requires ComfyUI-GGUF. This choice controls export. Import and apply the saved JSON to change future generations.")));
   if (target === ORIGINAL) panel.append(el("p", "info", tr(
     "初代Qwenの標準はFP8本体とLightning 4-step V2.0 LoRAです。GGUFを選んでも、テキストエンコーダー、VAE、Lightning LoRAは共通です。",
     "Original Qwen defaults to an FP8 diffusion model with the Lightning 4-step V2.0 LoRA. The GGUF variant uses the same text encoder, VAE and Lightning LoRA.")));
-  variant.value = config.workflow_settings?.variant || (video && config.options?.use_gguf_model !== false ? "gguf" : "standard");
+  variant.value = config.workflow_settings?.variant || "standard";
   let trial;
   if (target === "ltx25") {
     trial = field(panel, tr("お試し生成の方式", "Trial operation"), "", "select");
@@ -202,11 +207,11 @@ function workflowControls(panel, target, url, config, reopen) {
   const saved = config.workflow_settings;
   panel.append(el("p", "info", saved
     ? tr("読み込み済みの設定を使用中", "Using imported settings")
-    : tr("従来の設定を使用中。書き出すワークフローに引き継ぎます。", "Using existing settings; they will be included in the exported workflow.")));
+    : tr("現在の生成設定", "Current generation settings")));
   const summary = el("pre", "recipe");
   const model = video ? config.options || {} : config;
-  summary.textContent = [(video ? (model.use_gguf_model ? model.unet_name : model.diffusion_model_name) : model.ckpt_name || model.unet_name) || tr("モデル自動検出", "Automatic model selection"),
-    model.clip_name || model.clip_name1, model.vae_name, anima && config.anima_defaults?.adapter === "snapref" ? "SnapRef v2a" : anima ? model.lora_name : ""].filter(Boolean).join("\n");
+  summary.textContent = [(video ? model.diffusion_model_name : model.ckpt_name || model.unet_name) || tr("モデル自動検出", "Automatic model selection"),
+    model.clip_name || model.clip_name1, model.clip_name2, model.vae_name, anima && config.anima_defaults?.adapter === "snapref" ? "SnapRef v2a" : anima ? model.lora_name : ""].filter(Boolean).join("\n");
   panel.append(summary);
   const review = el("div", "workflow-review");
   const payload = () => ({pid, target, url: url.value.trim()});

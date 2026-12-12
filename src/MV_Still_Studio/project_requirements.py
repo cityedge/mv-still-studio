@@ -114,6 +114,7 @@ def collect(studio, c, pid, root, runtime):
             add('image', label, graph, url, scene, method=method, notes=notes, issues=issues)
 
         graph, issues, label, reference = {}, [], 'LTX', {}
+        ltx23_pe = None
         url = comfy.normalize_url(cfg['url'])
         try:
             config = video_models.scene_config(cfg, cut)
@@ -132,12 +133,17 @@ def collect(studio, c, pid, root, runtime):
             current[scene] = {'signature': signature(final), 'reference': video_reference.for_stage(video_reference.effective(reference, config), 'draft'), 'label': label}
             graph.update(final)
             if config.get('enhancer'):
-                graph.update(prompt_enhancer.graph(config['enhancer'], ''))
+                if video_models.config_version(config) == '2.3':
+                    # Choose the encoder only after inspecting this project's video endpoint.
+                    ltx23_pe = dict(options={k:config['options'][k] for k in ('ltx_version','clip_name1','clip_name2')},
+                                    frames=0 if t2v else 2 if flf2v else 1)
+                else:
+                    graph.update(prompt_enhancer.video_graph(config['enhancer'], config['options'], None,
+                                                            images=[] if t2v else ['first','last'] if flf2v else ['first']))
                 label += ' · Prompt enhancer'
-            options = ltx.model_options(config['options'])
         except (ValueError, KeyError, TypeError) as error:
-            issues.append(str(error)); options = None
-        add('video', label, graph, url, scene, issues=issues, options=options)
+            issues.append(str(error))
+        add('video', label, graph, url, scene, issues=issues, ltx23_pe=ltx23_pe)
 
     by_scene = {cut['id']: cut for cut in cuts}
     for clip in c.execute("SELECT * FROM clips WHERE pid=? AND mode='draft' AND status='done' ORDER BY n DESC", (pid,)):
@@ -210,23 +216,11 @@ def report(snapshot, check_environment=False):
             continue
         server = by_url.get(row['url'], {})
         info = server.get('info') if server.get('connected') else None
-        options = row.pop('options', None)
-        graph = row.pop('graph')
-        resolver_error = None
-        if options and options['use_gguf_model'] and options['ltx_version'] == '2.3' and info is not None:
-            try:
-                resolved = video_models.require_ltx().resolve_gguf(row['url'], options, info)
-                for node in graph.values():
-                    if node['class_type'] == 'UnetLoaderGGUF': node['inputs']['unet_name'] = resolved
-            except ValueError as error:
-                resolver_error = str(error)
-        needs = env.graph_requirements({'graph': graph, 'group': row['group']}, info)
+        needs = env.graph_requirements({'graph': row.pop('graph'), 'group': row['group'],
+                                        'ltx23_pe': row.pop('ltx23_pe', None)}, info)
         for item in needs:
-            if item['kind'] == 'model' and not item['name']:
-                item['name'] = 'LTX 2.3 distilled 1.1 · 自動選択 / Auto'
             if item['status'] == 'unknown':
                 item['reason'] = ['未確認（未接続、またはローダー未導入）', 'Unknown (offline, not checked, or loader missing)']
-        if resolver_error: row['issues'].append(resolver_error)
         row['requirements'] = needs
         row['local_requirements'] = result['media_requirements'] if row['group'] in ('video', 'resume') else []
         combined = needs + row['local_requirements']

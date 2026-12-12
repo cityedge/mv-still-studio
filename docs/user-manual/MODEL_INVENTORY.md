@@ -4,7 +4,7 @@
 
 > この資料を見て、私の環境でMV Still Studioを使えるようにガイドしてください。最初に、希望する構成（最小構成・標準・任意で足すもの）、ComfyUIの導入方式と起動中のURL、モデルの共有先、GPUとVRAMを聞いてください。私が提示する「導入環境」の結果やフォルダーの一覧と照合し、選んだ機能に足りないファイルだけ、取得元・正確なファイル名・私のPCでの保存先を表にしてください。
 
-対象はWindows版MV Still Studio 2.3.0の標準ワークフロー。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。
+対象はこの資料を同梱したWindows版MV Still Studioの標準ワークフロー。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。
 
 ## 導入する構成を選ぶ
 
@@ -33,7 +33,11 @@
 
 ## 共通のプロンプトエンハンサー
 
-Qwen Image 2.1、Anima、LTX 2.5で使用できます。対象モデルの生成先ComfyUIに `models/text_encoders/qwen3vl_8b_w4a8.safetensors` と標準ノード `CLIPLoader`、`TextGenerate`、`PreviewAny` が必要です。Qwen Image 2.1標準構成と同じ接続先なら、このファイルを共用します。動画専用の別サーバーを使う場合はそちらにも配置してください。「導入環境」で各モデルの「Prompt enhancer」を確認できます。Anima・LTXの生成本体には、それぞれ通常のテキストエンコーダーも使います。
+「導入環境」で各モデルの「Prompt enhancer」を確認できます。生成先のComfyUIに標準ノード `TextGenerate`、`PreviewAny` が必要です。Anima・LTXの生成本体には、それぞれ通常のテキストエンコーダーも使います。
+
+- Qwen Image 2.1、Anima、LTX 2.5は `models/text_encoders/qwen3vl_8b_w4a8.safetensors` と `CLIPLoader` を使います。Qwen Image 2.1標準構成と同じ接続先なら共用します。別の接続先で使う場合はそちらにも配置してください。
+- LTX 2.3は動画生成先で同じQwen3-VLを優先します。未導入の場合は `DualCLIPLoader` でLTX 2.3標準の `models/text_encoders/gemma_3_12B_it_int8_convrot.safetensors` と `models/text_encoders/ltx-2.3_text_projection_bf16.safetensors` を共用でき、追加モデルは不要です。
+- 画像付きでは `LoadImage` を使います。Gemma 3は `ResizeAndPadImage` で余白を補い、FLF2Vの2枚を `ImageStitch` で左右に並べて読みます。Qwen3-VLはFLF2Vで `ImageBatch` を使います。
 
 ## 静止画
 
@@ -104,20 +108,27 @@ LTXのバージョンごとに次の重みを揃えます。同じ版のI2VとT2
 | 音声VAE | `models/vae/ltx-2.5-audio-vae-bf16.safetensors` |
 | 第2パス・空間2倍 | `models/latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors` |
 
-### LTX 2.3　Distilled 1.1 GGUF
+### LTX 2.3　Distilled 1.1 INT8 ConvRot
 
-標準構成は次の6本、動画共通2パックと `ComfyUI-GGUF`。Gemmaと投影は別ファイルで、Studioは両方を `DualCLIPLoaderGGUF` で読みます。表のGGUFは標準系列の具体例です。複数の対応GGUFがあれば作品の設定ワークフローで使うものを選べます。
+LTX 2.3の標準構成は次の6本と動画共通2パックです。拡散モデルを `UNETLoader`、Gemma 3とテキスト投影を `DualCLIPLoader`（ltxv）で読み込みます。どちらもComfyUI標準ノードです。Studio本体がバージョン2.3.0の場合は次節の旧GGUF構成が初期設定です。
 
 | 役割 | ComfyUIルートからの配置先 | 配布元 |
 | --- | --- | --- |
-| 拡散モデル | `models/diffusion_models/ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf` | [Unslothのdistilled-1.1 GGUF](https://huggingface.co/unsloth/LTX-2.3-GGUF/tree/main/distilled-1.1) |
-| Gemma 3 12B、Studio既定のSikaworld版 | `models/text_encoders/gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition.safetensors` | [Sikaworld1990のLTX向けGemma](https://huggingface.co/Sikaworld1990/gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition-Ltx-2/tree/main) |
+| 拡散モデル | `models/diffusion_models/ltx-2.3-22b-distilled-1.1_transformer_only_int8_convrot.safetensors` | [KijaiのDistilled 1.1 INT8 ConvRot](https://huggingface.co/Kijai/LTX2.3_comfy/blob/main/diffusion_models/ltx-2.3-22b-distilled-1.1_transformer_only_int8_convrot.safetensors) |
+| Gemma 3 12B IT | `models/text_encoders/gemma_3_12B_it_int8_convrot.safetensors` | [Stick9190のGemma 3 INT8 ConvRot](https://huggingface.co/Stick9190/gemma-3-12b-it-int8-convrot) |
 | テキスト投影 | `models/text_encoders/ltx-2.3_text_projection_bf16.safetensors` | [Kijaiの投影モデル](https://huggingface.co/Kijai/LTX2.3_comfy/tree/main/text_encoders) |
 | 映像VAE | `models/vae/LTX23_video_vae_bf16.safetensors` | [KijaiのVAE](https://huggingface.co/Kijai/LTX2.3_comfy/tree/main/vae) |
 | 音声VAE | `models/vae/LTX23_audio_vae_bf16.safetensors` | [KijaiのVAE](https://huggingface.co/Kijai/LTX2.3_comfy/tree/main/vae) |
 | 第2パス・空間2倍 | `models/latent_upscale_models/ltx-2.3-spatial-upscaler-x2-1.1.safetensors` | [Lightricksの空間アップスケーラー](https://huggingface.co/Lightricks/LTX-2.3/blob/main/ltx-2.3-spatial-upscaler-x2-1.1.safetensors) |
 
-**Safetensorsを使う場合**は、拡散モデルだけを差し替えます。例は `models/diffusion_models/ltx-2.3-22b-distilled-1.1_transformer_only_fp8_scaled.safetensors`。設定ワークフローでSafetensors構成とそのファイルを選びます。この場合もテキスト側で `DualCLIPLoaderGGUF` を使うため、Studioの2.3構成にはGGUFノードパックが必要です。[Kijaiの分割Transformer](https://huggingface.co/Kijai/LTX2.3_comfy/tree/main/diffusion_models)
+### LTX 2.3　旧構成（カスタムワークフロー）
+
+上表の先頭2本を次の2本に替え、`ComfyUI-GGUF` を追加します。投影・両VAE・アップスケーラーは共通です。「動画生成設定」でLTX 2.3の「旧構成 · GGUF + Sikaworld」を書き出し、ComfyUIでファイル名を選んで保存し、Studioで読み込んで適用します。指定したファイルだけを使います。旧作品での動作保証はありません。
+
+| 役割 | ComfyUIルートからの配置先 | 配布元 |
+| --- | --- | --- |
+| 拡散モデル | `models/diffusion_models/ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf` | [Unslothのdistilled-1.1 GGUF](https://huggingface.co/unsloth/LTX-2.3-GGUF/tree/main/distilled-1.1) |
+| Gemma 3 12B Sikaworld版 | `models/text_encoders/gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition.safetensors` | [Sikaworld1990のLTX向けGemma](https://huggingface.co/Sikaworld1990/gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition-Ltx-2/tree/main) |
 
 ### LTX 2.5の動画の人物参照 MSR（標準）
 
@@ -148,7 +159,7 @@ LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を�
 | --- | --- | --- |
 | LTX動画共通・音声入力とMP4出力 | `custom_nodes/ComfyUI-VideoHelperSuite/` | [VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) · `VHS_LoadAudio`、`VHS_VideoCombine` |
 | LTX動画共通・1パス保存／再開と試運転 | `custom_nodes/mv_studio_next/` | Studio同梱。配布ルートの `Setup.cmd` または `Install_LTX_Nodes.cmd` で導入。目印は `MVStudioNextSaveAV`、`MVStudioNextLoadAV`、`MVStudioNextTrialVideo` |
-| QwenのGGUF構成、LTX 2.3 | `custom_nodes/ComfyUI-GGUF/` | [city96のComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) · `UnetLoaderGGUF`、2.3では `DualCLIPLoaderGGUF` も使用 |
+| QwenのGGUF構成、LTX 2.3の旧GGUF構成 | `custom_nodes/ComfyUI-GGUF/` | [city96のComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) · `UnetLoaderGGUF`、2.3の旧構成では `DualCLIPLoaderGGUF` も使用 |
 | Animaの人物参照（Ref-Adapter / SnapRef） | `custom_nodes/ComfyUI-Anima-Ref-Adapter/` | [ArcAnimaのRef Adapter](https://github.com/ArcAnima/ComfyUI-Anima-Ref-Adapter) · `AnimaRefAdapter` |
 | LTX 2.5のMSR | `custom_nodes/ComfyUI-LTX2.5-MSR/` | [LiconStudioのMSRノード](https://github.com/liconstudio/ComfyUI-LTX2.5-MSR) · `ComfyUILTX25MSRICLoRALoader`、`ComfyUILTX25MSRMultiReferenceGuide` |
 | 完成動画の顔補修 | `custom_nodes/mv_studio_face_fix/`、`custom_nodes/ComfyUI-LTXVideo/`、VideoHelperSuite | 同梱の `MVStudioFacePrepare`・`MVStudioFaceComposite`、[ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo) の `LTXVLoopingSampler`、VHSの動画入出力 |

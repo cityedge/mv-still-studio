@@ -17,6 +17,8 @@ NODE_LABELS = {
     "UnetLoaderGGUF": "GGUF生成モデルを読み込み / Loading GGUF model",
     "VAELoader": "VAEを読み込み / Loading VAE",
     "CLIPLoader": "テキストエンコーダーを読み込み / Loading text encoder",
+    "DualCLIPLoader": "テキストエンコーダーと投影モデルを読み込み / Loading text encoder and projection",
+    "DualCLIPLoaderGGUF": "テキストエンコーダーと投影モデルを読み込み / Loading text encoder and projection",
     "TextEncodeQwenImage21": "Qwenで顔と補修指示を読み込み / Encoding faces and redraw prompt",
     "LTXVLoopingSampler": "LTXで顔の動きを復元 / Reconstructing facial motion",
     "MVStudioFaceComposite": "補修した顔を元動画に合成 / Compositing repaired faces",

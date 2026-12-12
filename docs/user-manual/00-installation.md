@@ -117,7 +117,7 @@ Studio側で `Install_RealESRGAN.cmd` を実行します。Vulkan版の実行フ
 
 | 使いたいもの | 何を追加するか |
 | --- | --- |
-| 別の動画モデルで演出を変える | LTX 2.3の専用6ファイルと `ComfyUI-GGUF`。2.5と異なり、Gemmaとテキスト投影は別ファイルです |
+| 別の動画モデルで演出を変える | LTX 2.3の専用6ファイル。拡散モデルとGemma 3はINT8 ConvRotで、テキスト投影は別ファイルです。旧GGUF構成を選ぶ場合のみComfyUI-GGUFを追加します |
 | 別の静止画モデル・量子化を試す | 初代Qwen ImageのLightning 4-step V2.0、Anima＋Ref Adapter v2、HiDream-O1 Full、または対応QwenのGGUF構成。使うものだけ取得します |
 | 遅い生成を詳しく調べる | `Install_Diagnostics.cmd` でStudioのPythonに `websocket-client` を追加し、Studioを再起動。「ツール → 生成診断」で導入済みを確認してから計測します。基本の生成記録は最小構成でも残ります |
 

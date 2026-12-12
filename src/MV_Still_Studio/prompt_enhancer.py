@@ -4,6 +4,7 @@ import re
 
 
 MODEL = "qwen3vl_8b_w4a8.safetensors"
+_REFERENCE_RULE = "Preserve the subjects, their roles, and all reference labels (such as pic1) verbatim."
 
 QWEN = {
     "rules": ("Add one or two concise English sentences to a still image prompt. Return only new visual details. "
@@ -18,7 +19,7 @@ QWEN = {
 LTX = {
     "rewrite": True,
     "rules": ("Write the finished music-video shot as one concise English paragraph in the present tense. "
-              "Preserve the subjects, their roles, and all reference labels (such as pic1) verbatim. "
+              f"{_REFERENCE_RULE} "
               "Describe visible motion over time. Keep any requested singing and mouth movement. "
               "The recorded soundtrack is final. Do not add lyrics, dialogue, music cues, ambient sounds or effects. "
               "Return only the prompt, without headings, commentary or reasoning."),
@@ -94,6 +95,62 @@ def graph(settings, original, image=None):
     return nodes
 
 
+def video_graph(settings, options, info, original="", images=()):
+    """Resolve on the video server, without changing the saved project or queued settings."""
+    import comfy
+    import ltx_config
+    # Both encoders sometimes copy the example "pic1" into an unlabelled shot.
+    if not _SLOT.search(original):
+        settings = {**settings, "rules": settings["rules"].replace(
+            _REFERENCE_RULE,
+            "Preserve the subjects and their roles. Do not invent reference labels.")}
+    matches = comfy.matching_models(settings["model"], comfy.choices_from_info(info or {}, "CLIPLoader", "clip_name"))
+    if len(matches) == 1 or options["ltx_version"] != "2.3":
+        if len(matches) == 1:
+            settings = {**settings, "model": matches[0]}
+        if len(images) == 2:
+            settings = {**settings, "rules": settings["rules"] +
+                        " The two supplied frames fix the opening and ending. Describe a transition consistent with both."}
+        return graph(settings, original, list(images))
+
+    # Use the 2.3 Gemma pair, including configured subfolders. A custom video
+    # encoder is not necessarily a Gemma instruction model.
+    pair = {}
+    for field in ("clip_name1", "clip_name2"):
+        default = ltx_config.MODEL_DEFAULTS[field]
+        value = options.get(field, default)
+        pair[field] = value if value.replace("\\", "/").split("/")[-1] == default else default
+    nodes = graph(settings, original, list(images))
+    nodes["pe_model"] = {"class_type": "DualCLIPLoader", "inputs": {**pair, "type": "ltxv"}}
+    text = nodes["pe_text"]["inputs"]
+    policy = settings["instruction"]
+    if images:
+        source = "pe_image"
+        if len(images) == 2:
+            # Gemma has one image slot. Keep the original two guides for LTX.
+            nodes["pe_frames"] = {"class_type": "ImageStitch", "inputs": {
+                "image1": ["pe_image", 0], "image2": ["pe_end", 0], "direction": "right",
+                "match_image_size": True, "spacing_width": 0, "spacing_color": "black"}}
+            source = "pe_frames"
+            policy += (" The left panel shows the initial pose. The right panel shows the required final pose. "
+                       "Describe a single continuous shot in that order. Hold the final gesture until the cut. "
+                       "Never reverse the movement or mention panels or borders.")
+        else:
+            policy += " The supplied image is the first frame. Ignore padding."
+        # Avoid Gemma's center crop, including for non-square imported stills.
+        nodes["pe_square"] = {"class_type": "ResizeAndPadImage", "inputs": {
+            "image": [source, 0], "target_width": 896, "target_height": 896,
+            "padding_color": "black", "interpolation": "area"}}
+        text["image"] = ["pe_square", 0]
+    policy += " " + settings["rules"]
+    text["prompt"] = ("<start_of_turn>user\n" + ("<image_soft_token>\n" if images else "") +
+                      "Expand the following shot for a music video:\n" + original + "\n\n" + policy +
+                      "\nKeep the original action and its direction. If the subject sings, "
+                      "explicitly describe continuous singing in sync with the song throughout the shot."
+                      "<end_of_turn>\n<start_of_turn>model\n")
+    return nodes
+
+
 def check_server(server, settings):
     import comfy
     for kind in ("TextGenerate", "PreviewAny"):
@@ -117,7 +174,7 @@ def combine(original, output, *, rewrite=False):
     addition = output.strip() if isinstance(output, str) else ""
     if not addition or addition.lower() in {"none", "null"}:
         reason = "empty"
-    elif re.search(r"<\||</?think>|^`{3}|^\s*[\[{]|^(?:positive|negative|enhanced) prompt\s*:", addition, re.I):
+    elif re.search(r"<\||</?think>|<(?:start_of_turn|end_of_turn|image_soft_token)>|^`{3}|^\s*[\[{]|^(?:positive|negative|enhanced) prompt\s*:", addition, re.I):
         reason = "format"
     elif re.search(r"(.)\1{15,}", addition):
         reason = "format"
@@ -136,7 +193,11 @@ def combine(original, output, *, rewrite=False):
 
 
 def generate_text(server, settings, original, submitted, progress, image=None):
+    return run_text(server, resolved_graph(server, settings, original, image), submitted, progress)
+
+
+def run_text(server, nodes, submitted, progress):
     import comfy
-    record = comfy.run_prompt(server, resolved_graph(server, settings, original, image), submitted, progress)
+    record = comfy.run_prompt(server, nodes, submitted, progress)
     values = record.get("outputs", {}).get("pe_preview", {}).get("text", [])
     return values[0] if isinstance(values, list) and len(values) == 1 else None

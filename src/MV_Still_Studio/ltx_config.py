@@ -21,11 +21,13 @@ def guide_strengths(options, reference):
     return {key: reference.get(key, options.get(key, MSR_DEFAULTS[key])) for key in GUIDE_STRENGTHS}
 
 
-MODEL_DEFAULTS = {"ltx_version":"2.3", "use_gguf_model":True,
-    "unet_name":"",
-    "clip_name1":"gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition.safetensors",
+MODEL_DEFAULTS = {"ltx_version":"2.3",
+    "diffusion_model_name":"ltx-2.3-22b-distilled-1.1_transformer_only_int8_convrot.safetensors",
+    "clip_name1":"gemma_3_12B_it_int8_convrot.safetensors",
     "clip_name2":"ltx-2.3_text_projection_bf16.safetensors", "vae_name":"LTX23_video_vae_bf16.safetensors",
     "audio_vae_name":"LTX23_audio_vae_bf16.safetensors", "upscale_model_name":"ltx-2.3-spatial-upscaler-x2-1.1.safetensors"}
+GGUF_DEFAULTS = {**MODEL_DEFAULTS, "diffusion_model_name":"ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf",
+    "clip_name1":"gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition.safetensors"}
 MODEL_DEFAULTS_25 = {"ltx_version":"2.5", "use_gguf_model":False, **GUIDE_STRENGTHS,
     "diffusion_model_name":"ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
     "clip_name1":"gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
@@ -122,14 +124,18 @@ def settings(raw):
     return cfg
 
 
+def is_gguf(options):
+    return str(options.get("diffusion_model_name", "")).lower().endswith(".gguf")
+
+
 def model_options(options):
     version = str(options.get("ltx_version", "2.3"))
     if version not in VERSIONS:
         raise ValueError("動画モデルはLTX 2.3／2.5を選択してください / Select LTX 2.3 or 2.5")
-    if version == "2.5" and options.get("use_gguf_model"):
+    if version == "2.5" and is_gguf(options):
         raise ValueError("LTX 2.5はSafetensors設定を使用します / LTX 2.5 uses Safetensors settings")
     opts = {k:v for k,v in options.items() if k in (
-        "ltx_version","use_gguf_model","unet_name","diffusion_model_name","clip_name1","clip_name2",
+        "ltx_version","diffusion_model_name","clip_name1","clip_name2",
         "vae_name","audio_vae_name","upscale_model_name","use_sage_attention","enable_fp16_accumulation",
         "use_custom_loras","lora_count","workflow_values") or k in MSR_DEFAULTS or k.startswith(("pass1_", "pass2_", "lora_", "first_pass_strength_", "second_pass_strength_"))}
     if "use_loras" in options:
@@ -141,14 +147,18 @@ def model_options(options):
         opts["lora_"+str(i)] = lora.get("name") or "[none]"
         for key in ("first_pass_strength","second_pass_strength"):
             opts[key+"_"+str(i)] = lora.get(key,lora.get("strength",1))
-    return {**(MODEL_DEFAULTS_25 if version == "2.5" else MODEL_DEFAULTS), **opts, "ltx_version":version}
+    defaults = MODEL_DEFAULTS_25 if version == "2.5" else MODEL_DEFAULTS
+    if not opts.get("diffusion_model_name"):
+        opts.pop("clip_name1", None)  # Select the default model and encoder as a pair.
+    return {**defaults, **opts, "ltx_version":version}
 
 
 # Model fields in a graph and their corresponding project option.
 MODEL_FIELDS = {
-    "UnetLoaderGGUF": {"unet_name": "unet_name"},
+    "UnetLoaderGGUF": {"unet_name": "diffusion_model_name"},
     "DiffusionModelLoaderKJ": {"model_name": "diffusion_model_name"},
     "UNETLoader": {"unet_name": "diffusion_model_name"},
+    "DualCLIPLoader": {"clip_name1": "clip_name1", "clip_name2": "clip_name2"},
     "DualCLIPLoaderGGUF": {"clip_name1": "clip_name1", "clip_name2": "clip_name2"},
     "CLIPLoader": {"clip_name": "clip_name1"},
     "VAELoaderKJ": {"vae_name": "vae_name"},

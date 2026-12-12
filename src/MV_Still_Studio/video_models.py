@@ -125,11 +125,10 @@ def saved_scale(row):
 def scene_config(cfg, row, model=None):
     config = effective(cfg, model or override(row))
     default = config.pop("ltx_enhancer", None)
-    if config_version(config) == "2.5":
-        selection = prompt_enhancer.scene_value(row, "ltx_enhancer") or default
-        enhancement = prompt_enhancer.plan(prompt_enhancer.LTX, selection)
-        if enhancement:
-            config["enhancer"] = enhancement
+    selection = prompt_enhancer.scene_value(row, "ltx_enhancer") or default
+    enhancement = prompt_enhancer.plan(prompt_enhancer.LTX, selection)
+    if enhancement:
+        config["enhancer"] = enhancement
     scale = saved_scale(row)
     config["render_scale"] = scale if scale in ltx_config.render_scales(config) else 1
     if config["render_scale"] == "max":

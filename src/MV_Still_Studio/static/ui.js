@@ -443,7 +443,7 @@ function sceneRow(s) {
   meta.append(nav);
   if (!video && s.t2v) {
     const marker=el("div","t2v-placeholder");
-    const run=sourceVideoButton(s,{id:s.id,restart:true},tr("この設定で1パス生成","Pass 1 from text"),tr("この設定でフル8完成","8-step final from text"),"","",true);
+    const run=sourceVideoButton({id:s.id,restart:true},tr("この設定で1パス生成","Pass 1 from text"),tr("この設定でフル8完成","8-step final from text"),"","",true);
     for(const button of run.querySelectorAll("button"))button.disabled=!!state.project?.readonly;
     marker.append(el("strong","","T2V"),el("span","",tr("開始画像なし","No starting still")),run);
     strip.append(marker);

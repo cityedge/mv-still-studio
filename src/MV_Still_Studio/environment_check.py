@@ -107,21 +107,22 @@ def ltx_bundles():
     result = []
     for version in ltx.VERSIONS:
         options = ltx.model_options({"ltx_version": version})
-        if version == "2.3":
-            options["unet_name"] = "ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf"
         config = {**ltx.DEFAULTS, "options": options}
         snap = {"config": config, "seed": 1, "prompt": "", "a": 0, "b": 96}
         graph = ltx.ltx_graph.build(snap, options, "", Path("."), (384, 192), 0, 97)
+        if version == "2.3":
+            result.append({"id": "ltx23-prompt-enhancer", "group": "optional", "label": "LTX 2.3 · Prompt enhancer",
+                           "subtitle": ["生成プロンプトの強化", "Enhance generation prompts"],
+                           "setup_note": ["動画生成先のQwen3-VLを優先し、未導入ならLTX 2.3のGemma 3を使います。",
+                                          "Uses Qwen3-VL when available, otherwise the LTX 2.3 Gemma 3 encoder."],
+                           "graph": {}, "ltx23_pe": {"options": options, "frames": 2}})
         for stage, title in (("draft", ["1パス生成", "Pass 1"]), ("final", ["2パス・保存から再開", "Pass 2 / resume"])):
             # Finishing from scratch uses both stages. A first pass alone needs no upscaler.
             required = ltx.stage(graph, "draft", "check", "check")
             if stage == "final":
                 required.update(ltx.stage(graph, "final", "check", "check"))
-            result.append({"id": "ltx"+version+"-"+stage, "group": "video", "label": "LTX "+version+(" · GGUF" if version == "2.3" else " · INT8 ConvRot"),
+            result.append({"id": "ltx"+version+"-"+stage, "group": "video", "label": "LTX "+version+" · INT8 ConvRot",
                            "subtitle": title, "graph": required, "media": True})
-            if version == "2.3":
-                result[-1].update(patterns={("UnetLoaderGGUF", "unet_name"): r"ltx[-_. ]?2[._-]3[-_. ]22b[-_. ]distilled[-_. ]1[._-]1[-_. ](?:i?q[1-8]\w*|bf16|f16)\.gguf"},
-                                  expected="LTX 2.3 distilled 1.1 · GGUF")
         if version == "2.5":
             snap["video_reference"] = {"enabled": True}
             graph = ltx.ltx_graph.build(snap, options, "", Path("."), (384, 192), 0, 97)
@@ -144,7 +145,12 @@ def graph_requirements(bundle, info):
     checked = info is not None
     info = info or {}
     rows = {}
-    for node_id, node in bundle["graph"].items():
+    graph = bundle["graph"]
+    if pe := bundle.get("ltx23_pe"):
+        settings = prompt_enhancer.plan(prompt_enhancer.LTX, {"preset": "mild"})
+        graph = {**graph, **prompt_enhancer.video_graph(settings, pe["options"], info,
+                                                       images=["first", "last"][:pe["frames"]])}
+    for node_id, node in graph.items():
         kind = node["class_type"]
         package, link = node_package(kind)
         rows[("node", kind)] = {"kind": "node", "name": kind, "package": package, "url": link,
@@ -163,8 +169,8 @@ def graph_requirements(bundle, info):
             matches = [name for name in choices if isinstance(name, str) and (
                 re.fullmatch(pattern, name.replace('\\', '/').rsplit('/', 1)[-1], re.I) if pattern else
                 name.replace('\\', '/').rsplit('/', 1)[-1] == value.replace('\\', '/').rsplit('/', 1)[-1])]
-            # LTX requires exact file names (except its automatic GGUF selection).
-            if bundle["group"] != "image" and node_id != "pe_model" and not pattern:
+            # Check the exact LTX filenames used in the graph.
+            if bundle["group"] != "image" and not (node_id == "pe_model" and kind == "CLIPLoader") and not pattern:
                 matches = [value] if value in choices else []
             elif not pattern:
                 # Match production's image resolver: an exact name wins, otherwise

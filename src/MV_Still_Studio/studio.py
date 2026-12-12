@@ -321,10 +321,7 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,com
                   (pid,cid,order,dump(f),bindings,dump(defaults),int(t2v),int(flf),int(mode_set)))
         if initialize_mode and flf:
             end = imported_end_settings(row, completed=completed)
-            if default_model is None:
-                default_model = motion.project(c,pid)[0]["default_model"]
-            c.execute("""UPDATE cuts SET end_settings=?,video_model=CASE WHEN coalesce(nullif(video_model,''),?)='2.5'
-                         THEN video_model ELSE '2.5' END WHERE pid=? AND id=?""", (dump(end),default_model,pid,cid))
+            c.execute("UPDATE cuts SET end_settings=? WHERE pid=? AND id=?", (dump(end),pid,cid))
         if from_import and "video_msr_reference" in row:
             name = row["video_msr_reference"]
             video_reference.validate_filename(name, cid)
@@ -1188,7 +1185,7 @@ class Handler(BaseHTTPRequestHandler):
                 raw=self.rfile.read(length);body=json.loads(raw)
                 pid=body.get("pid",pid)
                 self.rfile=io.BytesIO(raw)
-            read_ops={"clip","post-info","file-post-state","file-post-inspect","ltx-models","gguf-models","cleanup-plan","msr-status","vocal-status","anima-files"}
+            read_ops={"clip","post-info","file-post-state","file-post-inspect","ltx-models","cleanup-plan","msr-status","vocal-status","anima-files"}
             write=u.path.rsplit("/",1)[-1] not in read_ops
             with manager.use(pid,write): return self.post_bound()
         except (KeyError,ValueError,OSError,sqlite3.Error,RuntimeError) as e: return self.answer({"error":str(e)},400)

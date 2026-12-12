@@ -1,4 +1,4 @@
-# MV Still Studio 2.3.0
+# MV Still Studio 2.4.0
 
 曲・歌詞・字幕からシーンごとに開始画像と動画を作り、1本のMVに仕上げるローカルアプリです。このソースにはStudioのブラウザ画面、Pythonサーバー、設定用ワークフロー、Studio用ComfyUIノードが含まれます。制作スキルとサンプル作品は別配布です。
 
@@ -9,29 +9,31 @@
 https://github.com/user-attachments/assets/20ffd2d1-3634-433b-b8f7-c92e9c2195b9
 
 1. [「星屑のダイアリー」サンプルZIP（55.4 MB）](https://github.com/cityedge/mv-still-studio/releases/download/v1.1.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) をダウンロードし、好きな場所にフォルダーごと展開します。
-2. Studioを起動します。初めての方は[Studio本体ZIP](https://github.com/cityedge/mv-still-studio/releases/download/v2.3.0/MV-Still-Studio-2.3.0-source.zip)も展開し、`Setup.cmd`、`Start.cmd` の順に開きます。再生だけなら、セットアップ中のLTXノード導入は `N` でスキップできます。
+2. Studioを起動します。初めての方は[Studio本体ZIP](https://github.com/cityedge/mv-still-studio/releases/download/v2.4.0/MV-Still-Studio-2.4.0-source.zip)も展開し、`Setup.cmd`、`Start.cmd` の順に開きます。再生だけなら、セットアップ中のLTXノード導入は `N` でスキップできます。
 3. Studioのホームで **「プロジェクトを開く」** を選び、展開先の `hoshikuzu-diary-sample/星屑のダイアリー.mvproj` を開きます。
 4. タイムラインの **▶ 再生** を押すと、曲に合わせて全編を試写できます。シーンごとの「静止画」「動画」を切り替えると、開始画像と完成クリップも見比べられます。
 
-## 2.3.0の主な変更
+## 2.4.0の主な変更
 
-- **長尺MVの超解像**　単体動画をStudioが区間に分けてKandinskyで処理します。全体の区間番号と区間内の進捗を確認でき、中断後は完了済み区間を再利用できます。完成MP4は処理履歴の「保存先を開く」から開けます。
-- **3スキルの制作プラグイン**　企画に合わせて必要な参照画像を提案し、手持ちを使う・生成する・使わないを相談できます。企画ZIPをStudioに渡す経路と、チャットで開始画像・FLF2Vの終了画像を作り、採用画像を見て動画プロンプトを仕上げる経路を選べます。
-- **企画ZIPの納品前検査**　Studioの読み込み条件に照らしてカット表、字幕、各カットのプロンプト、使用する参照画像の同梱をまとめて確認します。
+- **LTX 2.3の標準モデルを刷新**　動画モデルとGemma 3をINT8 ConvRotに変更しました。標準構成ではComfyUI-GGUFの追加は不要です。[必要な6ファイルと配置先](docs/user-manual/MODEL_INVENTORY.md)を確認してください。
+- **LTX 2.3でもフル解像度8ステップとFLF2V**　2パス生成と作品サイズでの直接生成を選べます。企画ZIPから開始・終了画像を指定するFLF2Vを読み込んでも、選択した動画モデルを維持します。人物参照MSRを指定したシーンはLTX 2.5を使います。
+- **プロンプトエンハンサーを共通化**　作品の既定とシーンごとの設定をLTX 2.3／2.5で共用します。2.3は動画生成先のQwen3-VLを優先し、未導入なら標準のGemma 3を使います。2.5のエンハンサーにはQwen3-VLが必要です。[設定と使い方](docs/user-manual/04-video.md#ltxの演出文を強化する)
+
+**旧GGUF構成で制作中の方へ**　既存作品は開けますが、LTX 2.3の新規生成には新しい標準モデルを使います。旧構成で保存した1パスの仕上げには当時のモデルとノードが必要で、新旧混在時の動作は保証していません。制作途中の作品を従来の環境で続ける場合は[Studio 2.3.0](https://github.com/cityedge/mv-still-studio/releases/tag/v2.3.0)を残してください。2.4.0で旧構成を使う場合は「動画生成設定」の設定ワークフローで「旧構成 · GGUF + Sikaworld」を選んで適用します。
 
 ## 自分の曲でMVを作る
 
-LTX 2.3／2.5では、開始画像から動かすI2Vと、文章から場面を生成するT2Vをシーンごとに選べます。LTX 2.5ではFLF2Vや人物参照も使えます。導入するモデルを決めるときは、ホームの「導入環境」からモデル配置一覧を保存し、生成AIに渡して相談できます。
+LTX 2.3／2.5では、開始画像を動かすI2V、開始・終了画像をつなぐFLF2V、文章から場面を生成するT2Vをシーンごとに選べます。LTX 2.5では人物参照（MSR）も使えます。導入するモデルを決めるときは、ホームの「導入環境」からモデル配置一覧を保存し、生成AIに渡して相談できます。
 
-MV Still Studio 2.3.0はWindows 64ビット向けの正式リリースです。開発基準はWindows 11 Home、RTX 5060 Ti 16 GBです。VRAM 8〜12 GBでのローカル生成は未検証です。外部で用意した動画を取り込んで結合する場合は、StudioとFFmpeg／ffprobeで制作できます。[開発機の詳細と用途別の必要環境](docs/user-manual/02-environment.md)
+MV Still Studio 2.4.0はWindows 64ビット向けの正式リリースです。開発基準はWindows 11 Home、RTX 5060 Ti 16 GBです。VRAM 8〜12 GBでのローカル生成は未検証です。外部で用意した動画を取り込んで結合する場合は、StudioとFFmpeg／ffprobeで制作できます。[開発機の詳細と用途別の必要環境](docs/user-manual/02-environment.md)
 
-**自分の曲で始める方へ**　歌詞・歌詞SRT・曲尺を企画担当に渡します。参照画像やシーン画像も相談しながら作るなら[3スキルのプラグインZIP](https://github.com/cityedge/mv-still-studio/releases/download/v2.3.0/mv-still-studio-workflow.zip)、企画だけを追加するなら[企画スキル単体ZIP](https://github.com/cityedge/mv-still-studio/releases/download/v2.3.0/plan-music-video.zip)を選んでください。[導入と最初の依頼例](docs/user-manual/quick-guide.md)
+**自分の曲で始める方へ**　歌詞・歌詞SRT・曲尺を企画担当に渡します。参照画像やシーン画像も相談しながら作るなら[3スキルのプラグインZIP](https://github.com/cityedge/mv-still-studio/releases/download/v2.4.0/mv-still-studio-workflow.zip)、企画だけを追加するなら[企画スキル単体ZIP](https://github.com/cityedge/mv-still-studio/releases/download/v2.4.0/plan-music-video.zip)を選んでください。[導入と最初の依頼例](docs/user-manual/quick-guide.md)
 
 ## ZIPから起動する
 
-本体はリリースの **Assets → MV-Still-Studio-2.3.0-source.zip** です。Windows用の64ビット版Python 3.10以上を用意し、ZIPをすべて展開します。最初に **Setup.cmd**、続いて **Start.cmd** を開いてください。Studioがブラウザの `http://127.0.0.1:8196` に開きます。2回目からはStart.cmdだけで起動できます。
+本体はリリースの **Assets → MV-Still-Studio-2.4.0-source.zip** です。Windows用の64ビット版Python 3.10以上を用意し、ZIPをすべて展開します。最初に **Setup.cmd**、続いて **Start.cmd** を開いてください。Studioがブラウザの `http://127.0.0.1:8196` に開きます。2回目からはStart.cmdだけで起動できます。
 
-旧版から更新する場合は、Studioを終了し、新しいZIPを別フォルダーに展開してセットアップします。「プロジェクトを開く」から既存作品の `.mvproj` を選んでください。モデルは同じComfyUIのものを引き続き使えます。
+旧版から更新する場合は、Studioを終了し、新しいZIPを別フォルダーに展開してセットアップします。「プロジェクトを開く」から既存作品の `.mvproj` を選んでください。LTX 2.3を使う場合は「導入環境」で新しい標準構成を確認してください。
 
 `Setup.cmd` の途中で、LTX動画生成用のStudioノードをインストールするか聞かれます。**Enterで導入**に進み、使うComfyUIのフォルダーを指定します。導入後はそのComfyUIを再起動してください。後回しにする場合は **n または N を入力してEnter**。後から同じフォルダーの **Install_LTX_Nodes.cmd** で導入できます。
 
@@ -63,7 +65,7 @@ LTX動画テンプレートにはVRGameDevGirl AI Video Builderのノード接�
 
 **Try a finished music video first.** [Watch *Hoshikuzu Diary* with sound (32 seconds)](#まず完成したmvを試す). To explore its five scenes in Studio, extract the [sample ZIP (55.4 MB)](https://github.com/cityedge/mv-still-studio/releases/download/v1.1.0/Hoshikuzu_Diary_MV_Studio_Sample.zip), choose **Open project**, and select `hoshikuzu-diary-sample/星屑のダイアリー.mvproj`. Playback works without ComfyUI or any generation models.
 
-Version **2.3.0** adds resumable, segmented Kandinsky upscaling for full-length videos. The new **mv-still-studio-workflow.zip** includes three skills to plan the MV, prepare references and generate scene images. You can hand the plan to Studio or return selected images to the planner to finalize motion prompts. [Release notes](CHANGELOG.md)
+Version **2.4.0** switches LTX 2.3 to INT8 ConvRot and adds full-resolution eight-step generation, first/last-frame guidance and prompt enhancement. LTX 2.3 prefers Qwen3-VL and can reuse Gemma 3. Keep [Studio 2.3.0](https://github.com/cityedge/mv-still-studio/releases/tag/v2.3.0) for ongoing GGUF projects. [Release notes](CHANGELOG.md)
 
 For your own song, download **plan-music-video.zip** from **Assets** on the same GitHub release. In ChatGPT, upload the ZIP via **Plugins → Skills → Create → Upload from your computer**, then select the planner with **@**. In Codex, extract the included folder into your workspace’s `.agents/skills/` and start your request with `$plan-music-video`. The planner ships with its own copy of the MIT License. [First project and handoff](GETTING_STARTED.md#english-quick-start)
 

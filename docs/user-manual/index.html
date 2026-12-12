@@ -46,9 +46,9 @@ li + li { margin-top: .35rem; }
 </nav>
 <main>
 <article id="contents">
-<h1 id="contents-mv-still-studio-230-ユーザーマニュアル">MV Still Studio 2.3.0 ユーザーマニュアル</h1>
+<h1 id="contents-mv-still-studio-240-ユーザーマニュアル">MV Still Studio 2.4.0 ユーザーマニュアル</h1>
 <p>初めての方は<a href="#installation">環境構築　最小構成から標準構成まで</a>から始めてください。Studioとスキルを用意し、4秒の音付きMP4で最小構成を確認してから、人物参照・顔補修・歌唱ガイド・超解像を追加できます。</p>
-<p>曲を渡してカット割りを相談する場所は、別配布の <code>plan-music-video</code> スキルです。Studioではシーンごとに、開始画像を動かすI2V、開始と終了の2枚をつなぐFLF2V（LTX 2.5）、文章から場面を描くT2Vを選べます。曲に合わせてクリップを作り、採用した動画をつないでMVを書き出します。</p>
+<p>曲を渡してカット割りを相談する場所は、別配布の <code>plan-music-video</code> スキルです。Studioではシーンごとに、開始画像を動かすI2V、開始と終了の2枚をつなぐFLF2V（LTX 2.3／2.5）、文章から場面を描くT2Vを選べます。曲に合わせてクリップを作り、採用した動画をつないでMVを書き出します。</p>
 <table>
 <thead>
 <tr>
@@ -79,7 +79,7 @@ li + li { margin-top: .35rem; }
 </tr>
 <tr>
 <td>プロンプトの背景描写やカメラ演出を補う</td>
-<td><a href="#stills-qwen-image-21で描写を増やす">Qwen Image 2.1</a>・<a href="#stills-animaで描写を増やす">Anima</a>・<a href="#video-ltx-25の演出文を強化する">LTX 2.5</a>のエンハンサー設定</td>
+<td><a href="#stills-qwen-image-21で描写を増やす">Qwen Image 2.1</a>・<a href="#stills-animaで描写を増やす">Anima</a>・<a href="#video-ltxの演出文を強化する">LTX 2.3／2.5</a>のエンハンサー設定</td>
 </tr>
 <tr>
 <td>超解像などの取り消しカードをまとめて片付ける</td>
@@ -460,7 +460,7 @@ li + li { margin-top: .35rem; }
 <tbody>
 <tr>
 <td>別の動画モデルで演出を変える</td>
-<td>LTX 2.3の専用6ファイルと <code>ComfyUI-GGUF</code>。2.5と異なり、Gemmaとテキスト投影は別ファイルです</td>
+<td>LTX 2.3の専用6ファイル。拡散モデルとGemma 3はINT8 ConvRotで、テキスト投影は別ファイルです。旧GGUF構成を選ぶ場合のみComfyUI-GGUFを追加します</td>
 </tr>
 <tr>
 <td>別の静止画モデル・量子化を試す</td>
@@ -476,7 +476,7 @@ li + li { margin-top: .35rem; }
 </article>
 <article id="setup">
 <h1 id="setup-zipから最初の1シーンを作る">ZIPから最初の1シーンを作る</h1>
-<p>対象は <strong>MV Still Studio 2.3.0</strong>（Windows 64ビット版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。制作スキルと相談して開始・終了画像を両方使う場合は、初回制作ZIPを読み込んでFLF2Vの手順に進んでください。<a href="#video-開始と終了を描き分けるflf2v">FLF2Vの手順</a> · <a href="#video">T2Vの操作</a> · <a href="#environment">開発・検証環境</a></p>
+<p>対象は <strong>MV Still Studio 2.4.0</strong>（Windows 64ビット版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。制作スキルと相談して開始・終了画像を両方使う場合は、初回制作ZIPを読み込んでFLF2Vの手順に進んでください。<a href="#video-開始と終了を描き分けるflf2v">FLF2Vの手順</a> · <a href="#video">T2Vの操作</a> · <a href="#environment">開発・検証環境</a></p>
 <p>これからPCを用意する方は、<a href="#installation">環境構築　最小構成から標準構成まで</a>から始めてください。この試運転では、同梱のカット表を使って朝の窓辺をQwen Image 2.1で描き、カーテンが揺れる4秒の動画をLTX 2.5で作ります。第1パスで動きを確認し、第2パスで768×384に仕上げ、音声付きの本番MP4を保存します。RTX 5060 Ti 16GBを基準にしています。</p>
 <p>最小構成には制作スキルも含まれます。Studio本体と同じリリースの <strong>Assets</strong> から、企画のみなら <code>plan-music-video.zip</code>、画像生成も相談したい場合は <code>mv-still-studio-workflow.zip</code> を選んでください。ChatGPT・Codexそれぞれの追加手順と、最初に曲を渡す依頼例があります。<a href="#quick-guide">自分の曲で最初のMVを作る</a></p>
 <h2 id="setup-1-studioを起動する">1. Studioを起動する</h2>
@@ -830,7 +830,7 @@ li + li { margin-top: .35rem; }
 </tbody>
 </table>
 <h2 id="environment-開発検証環境">開発・検証環境</h2>
-<p>2.3.0の対象はWindows 64ビットです。次の表は1.0.0の公開時に記録した開発機の実構成です。ご自身のPCに用意するものは、次の「使い方別の必要環境」で選べます。</p>
+<p>2.4.0の対象はWindows 64ビットです。次の表は1.0.0の公開時に記録した開発機の実構成です。ご自身のPCに用意するものは、次の「使い方別の必要環境」で選べます。</p>
 <table>
 <thead>
 <tr>
@@ -955,7 +955,7 @@ li + li { margin-top: .35rem; }
 <p>各行に使用シーンを表示します。行を開くと、不足項目・確認済みファイル・ノードの配布元・モデルの配置先が分かります。保存済み1パスではシーン番号と候補番号、採用の有無、当時の参照画像名も表示します。</p>
 <p>例えば、MSRで1パスを生成した後にシーンのMSRを解除しても、その1パスの再開にはMSRが必要です。以前のKJローダーで保存した1パスを続行する場合も、そのノードが必要構成に残ります。保存したワークフローを現在の設定で置き換えることはしません。latentやワークフローが失われている候補は、その不足を表示します。</p>
 <p>現在のシーンで使っていないモデル設定の保存枠、アーカイブ済みシーン、再開対象でない完成動画の過去のモデルは追加しません。完成済み素材の閲覧・再生には、生成モデルは不要です。超解像も、完成済み動画を再生するだけなら導入不要です。</p>
-<p>一覧を開くと、一度だけ<strong>実際の生成先</strong>に接続してモデル・ノードを照合します。別のComfyUIに導入されていても、生成先にない場合は不足として表示します。未接続は「未確認」です。LTX 2.3のGGUFが自動選択で、該当モデルが複数あって決められない場合は、設定確認の案内が出ます。</p>
+<p>一覧を開くと、一度だけ<strong>実際の生成先</strong>に接続してモデル・ノードを照合します。別のComfyUIに導入されていても、生成先にない場合は不足として表示します。未接続は「未確認」です。LTX 2.3のカスタム構成では、設定ワークフローで指定したファイル名を照合します。</p>
 <p>結果は確認時点の情報です。「設定と環境を再確認」で更新できます。モデルのロード・生成・導入・設定の書き換えは行いません。また、素材やプロンプトの準備、VRAM容量、生成成功を検証する画面ではありません。</p>
 <h2 id="environment-接続先を取り違えない">接続先を取り違えない</h2>
 <p>Studioの画面URL（既定8196）とComfyUIのURLは別です。 「導入環境」で、<strong>実際に使うモデルが入っているComfyUI</strong>を既定の接続先に指定します。 ポート番号だけで「このモデル用」と決まるわけではありません。</p>
@@ -1003,7 +1003,7 @@ li + li { margin-top: .35rem; }
 <p>参照人物を、新しい場所・姿勢・構図で直接描きます。先に背景画像を作る必要はありません。 参照画像の人物がモデルの画風に合わせて描き直される場合があります。作品内で統一されているかと、元の参照に忠実かは分けて確認します。</p>
 <h2 id="environment-ltx-2325の選択">LTX 2.3／2.5の選択</h2>
 <p>新しい作品の既定は2.5です。以前からあるNext作品の未指定は2.3を維持します。 「動画生成設定」の「プロジェクトの既定モデル」で全体の初期値を指定し、動画ボードのシーンカードにあるLTXボタンでシーン別に上書きできます。</p>
-<p>同じ画面の「プロジェクトの既定の完成方式」で、LTX 2.5の「2パス（8＋3ステップ）」と「フル解像度8ステップ」を選べます。初期値は2パスです。例えばアニメ作品でフル解像度8ステップを普段使いし、特定のシーンだけ2パスで作ることもできます。<a href="#video-顔が小さく映るシーンを作品サイズで直接完成させる">各シーンでの選び方</a></p>
+<p>同じ画面の「プロジェクトの既定の完成方式」で、LTX 2.3／2.5共通の「2パス（8＋3ステップ）」と「フル解像度8ステップ」を選べます。初期値は2パスです。例えばアニメ作品でフル解像度8ステップを普段使いし、特定のシーンだけ2パスで作ることもできます。<a href="#video-顔が小さく映るシーンを作品サイズで直接完成させる">各シーンでの選び方</a></p>
 <p><a href="images/video-settings.png"><img src="images/video-settings.png" alt="動画生成設定。作品の既定はLTX 2.5、画面比は縦長、本番サイズは512×896、FPSは24の例" /></a></p>
 <p>両モデルの設定は別々に保存します。 「設定ワークフローを編集するモデル」の選択は、プロジェクトの既定モデルを切り替える操作とは別です。 本番サイズ・FPS・全体の追加フレームは共通です。</p>
 <table>
@@ -1016,7 +1016,7 @@ li + li { margin-top: .35rem; }
 <tbody>
 <tr>
 <td>LTX 2.3</td>
-<td>GGUFまたはSafetensors。既存の導入構成を使用</td>
+<td>標準はINT8 ConvRot＋Gemma 3 INT8 ConvRot＋テキスト投影。旧GGUF＋Sikaworldはカスタム設定で選択</td>
 </tr>
 <tr>
 <td>LTX 2.5</td>
@@ -1024,7 +1024,8 @@ li + li { margin-top: .35rem; }
 </tr>
 </tbody>
 </table>
-<p>2.5の標準構成と2.3の追加導入先は<a href="#setup">導入ガイド</a>を参照してください。別名のモデルを入れた場合は設定ワークフローのローダーで実際のファイルを選んで作品に適用します。 2.3用のテキストエンコーダーやVAEを、名前が似ているという理由で2.5へ流用しないでください。</p>
+<p>両モデルのファイル名と導入先は<a href="MODEL_INVENTORY.md">モデル配置一覧</a>を参照してください。別名のモデルを入れた場合は設定ワークフローのローダーで実際のファイルを選んで作品に適用します。</p>
+<p>以前の作品も開けます。新規生成には現在のモデル設定を使います。保存済み1パスの仕上げには生成時のモデルやノードが必要なため、新旧構成が混在すると失敗する場合があります。以前の構成で制作を続ける場合はStudio 2.3.0をお使いください。 2.3用のテキストエンコーダーやVAEを、名前が似ているという理由で2.5へ流用しないでください。</p>
 <p>制作例では2.5が速く、表情や動作が大きめになった観測がありますが、全シーンで同じ差になるとは限りません。 まず同じ開始画像・区間で試し、曲の演出に合う方を選びます。</p>
 <h2 id="environment-studio用ltxノードを導入する">Studio用LTXノードを導入する</h2>
 <ol type="1">
@@ -1040,7 +1041,7 @@ li + li { margin-top: .35rem; }
 <p>Studioでは、モデル固有の細かな設定をComfyUIのワークフローで編集します。</p>
 <ol type="1">
 <li>画像または動画の生成設定を開き、対象モデルとComfyUI URLを確認します。</li>
-<li>「ワークフローの構成」を選びます。例えば2.3ならGGUF／Safetensorsです。</li>
+<li>「ワークフローの構成」を選びます。LTX 2.3で従来のモデルを使う場合は「旧構成 · GGUF + Sikaworld」、戻すときは「標準 · INT8 ConvRot（Safetensors）」を選びます。選択だけでは作品に適用されません。</li>
 <li>必要に応じて「お試し生成の方式」、動画ならLoRAの枠数を選びます。</li>
 <li>「設定ワークフローを書き出す」を押し、保存先を開きます。</li>
 <li>そのJSONをComfyUIで開き、モデル名・量子化モデル・許可されたパラメータを変更します。</li>
@@ -1274,7 +1275,7 @@ li + li { margin-top: .35rem; }
 <p>「初期値に戻す」は、取り込んだシーンの初期プロンプトを戻す操作です。作品全体を過去へ戻す操作ではありません。</p>
 <h2 id="stills-同じシーンの開始画像と終了画像を作るflf2v">同じシーンの開始画像と終了画像を作る（FLF2V）</h2>
 <ol type="1">
-<li>シーン左の入力方式ボタン（通常は「I2V」）で「FLF2V · 開始＋終了画像」を選んで保存します。動画モデルにはLTX 2.5を使います。</li>
+<li>シーン左の入力方式ボタン（通常は「I2V」）で「FLF2V · 開始＋終了画像」を選んで保存します。LTX 2.3／2.5のどちらでも使えます。</li>
 <li>静止画ボードの「画像の文・参照」で開始画像のプロンプトを保存します。「終了画像」を開き、到達したいポーズや構図を別のプロンプトとして保存します。たとえば開始を「右手を腰に添える」、終了を「右手を顔の横まで上げて手のひらを開く」とします。</li>
 <li>「選択シーンを生成」または「全シーン生成」の確認画面に、開始・終了それぞれの予約枚数が出ます。終了の作り方が「開始画像を元に描く」の場合、Qwen Image 2.1が今回の開始候補を使って終了候補を描きます。候補数が2なら開始2枚・終了2枚を予約し、1組ずつ対応させます。終了画像を独立して描くこともできます。</li>
 <li>候補カードまたは詳細で「開始に採用」「終了に採用」を選びます。採用先は別々です。終了だけ作り直すときは「開始画像を生成」の右の「▾」から「終了画像を生成」を選びます。「開始画像を元に描く」では現在採用中の開始画像を使用します。各候補には個別のSeedが記録されます。</li>
@@ -1350,7 +1351,7 @@ li + li { margin-top: .35rem; }
 </ol>
 <p>T2VはLTX 2.3と2.5、人物参照付きT2Vは2.5に対応します。別の入力方式で作った採用ラフや1パスを続けるときは、確認画面でその候補を続けるか、現在の設定で最初から生成するかを選べます。実画像を採用すると、そのシーンはI2Vに戻ります。T2Vのカードはプロジェクト内の選択を示すもので、画像ファイルとして書き出したり、モデルに送ったりはしません。</p>
 <h2 id="video-開始と終了を描き分けるflf2v">開始と終了を描き分ける（FLF2V）</h2>
-<p>LTX 2.5のシーンで「FLF2V」を選び、静止画ボードで両端の画像を採用します。動画の文には、2枚の間で人物やカメラがどう動くかを書きます。ラフ、1パス、2パス仕上げ、フル解像度8ステップで使用できます。<a href="#stills-同じシーンの開始画像と終了画像を作るflf2v">両端の静止画の作り方</a></p>
+<p>LTX 2.3／2.5のシーンで「FLF2V」を選び、静止画ボードで両端の画像を採用します。動画の文には、2枚の間で人物やカメラがどう動くかを書きます。ラフ、1パス、2パス仕上げ、フル解像度8ステップで使用できます。人物参照（MSR）を併用する場合はLTX 2.5を選びます。<a href="#stills-同じシーンの開始画像と終了画像を作るflf2v">両端の静止画の作り方</a></p>
 <p>画像が誘導する位置は、前後の追加フレームや長さ調整分を含む、生成範囲の先頭・末尾です。タイムラインにはその内側のシーン区間が載るため、採用した終了画像そのものがシーンの最後に見えるとは限りません。</p>
 <p>「この1パスを仕上げる」は、その候補を生成したときの2枚と保存済みの潜在データを使います。片方を採用し直した場合も元の組で仕上がります。新しく選んだ2枚を使いたいときは、現在の入力で1パスから生成してください。ラフ・1パスの続行に使う静止画候補は、Studioの削除操作から保護されます。</p>
 <h2 id="video-本番サイズとfpsを決める">本番サイズとFPSを決める</h2>
@@ -1366,8 +1367,9 @@ li + li { margin-top: .35rem; }
 <p>保存済みの1パスから第2パスを再開すると、その候補を生成したときの倍率と作品サイズで仕上げます。倍率を変えて試すときは新しい1パスを生成します。 上書きを解除するとプロジェクトの既定へ戻ります。</p>
 <p>モデルを変更しても、既存の候補や採用は消えません。 予約済み・生成済み候補には、生成時のモデルが記録されています。 古い候補の続行では、現在の既定よりも<strong>その候補の元モデル</strong>を使います。 現在の指定と違う場合は確認画面で、元モデルで続行するか、指定モデルで最初から作るかを選びます。</p>
 <p>2.3と2.5の候補を同じシーンに並べて比べられます。ただし、片方の1パス潜在データを、もう片方の2パスに流用はしません。 モデルを交互に切り替える予約は、ロードの時間が増える可能性があります。予約順は維持されます。</p>
-<h2 id="video-ltx-25の演出文を強化する">LTX 2.5の演出文を強化する</h2>
-<p>「動画生成設定」の「LTX 2.5」でプロンプトエンハンサーの作品既定を選んで保存します。各シーンの「LTX」ボタンで「作品設定を使う」、個別の方針、「オフ」を選べます。未設定の作品ではオフです。</p>
+<h2 id="video-ltxの演出文を強化する">LTXの演出文を強化する</h2>
+<p>「動画生成設定」でプロンプトエンハンサーの作品既定を選んで保存します。LTX 2.3と2.5で共通です。各シーンの「LTX」ボタンで「作品設定を使う」、個別の方針、「オフ」を選べます。未設定の作品ではオフです。</p>
+<p>LTX 2.3は動画生成先のComfyUIにQwen3-VLがあれば優先し、なければ標準構成のGemma 3を使います。LTX 2.5のエンハンサーにはQwen3-VLが必要です。使用したモデル名は動画候補の詳細で確認できます。FLF2Vでは、例えば「下ろしていた左手を肩の高さまで上げる」のように、動きの向きを元の文にも書くと画像の読み違いを減らせます。</p>
 <p>「自然に補強」は元のショットを活かして動きを明確にします。「派手な演出」はカメラの位置や見せ方を変え、「構図を維持」「背景のみ詳細化」は変化を絞ります。各方針の指示を編集したり、「自由な指示」を記入したりできます。元の動画プロンプトに加え、I2Vでは開始画像、FLF2Vでは開始・終了の両方を渡し、英語の演出文を作ります。T2Vでは動画プロンプトだけを渡します。原曲に新しい台詞・歌詞・効果音を加えないよう指示します。MSRの <code>pic1</code> などの参照番号が失われたり別の番号が加わったりした場合は元の文を使用します。</p>
 <p>新しいラフ、1パス、フル解像度8ステップは予約時の設定を使用します。ラフからの新規生成も現在のシーン設定に従います。保存済み1パスの仕上げは、その1パスで実際に使った演出文を引き継ぎます。候補を開くと元の文と生成に使った文を比較できます。</p>
 <h2 id="video-歌唱シーンで分離ボーカルを使う">歌唱シーンで分離ボーカルを使う</h2>
@@ -1424,7 +1426,7 @@ li + li { margin-top: .35rem; }
 <td>完成動画</td>
 </tr>
 <tr>
-<td>作品サイズで直接完成（LTX 2.5）</td>
+<td>作品サイズで直接完成（LTX 2.3／2.5）</td>
 <td>作品サイズで蒸留モデルの8ステップを実行する</td>
 <td>完成動画</td>
 </tr>
@@ -1476,9 +1478,9 @@ li + li { margin-top: .35rem; }
 <p>ラフ候補の「このラフから1パス生成」は、指定したラフの入力方式・モデル・Seedを使います。I2Vでは同じ開始画像、T2Vでは現在の動画の文から生成できます。採用操作を挟む必要はありません。 1パス候補の「この1パスを仕上げる」は、その候補の保存データを指定して続けます。再開データが欠けている場合は、その候補に「仕上げには1パスの再生成が必要」と表示されます。 他の候補の採用状態を変えずに、特定の結果から試作できます。</p>
 <p>2パス方式では、「1パスを採用してからシーンの完成生成」と「その1パスを直接仕上げる」は同じ候補の保存データを使います。「この1パスを仕上げる」は、作品の既定がフル解像度8ステップでも、選んだ候補の第2パスを実行します。</p>
 <h3 id="video-顔が小さく映るシーンを作品サイズで直接完成させる">顔が小さく映るシーンを作品サイズで直接完成させる</h3>
-<p>LTX 2.5ではシーンの「完成まで生成」を開くと、「今回の生成方式」に作品の既定が表示されます。この予約だけ <strong>「2パス（8＋3ステップ）」</strong> または <strong>「フル解像度8ステップ」</strong> に切り替えられます。</p>
+<p>LTX 2.3／2.5でシーンの「完成まで生成」を開くと、「今回の生成方式」に作品の既定が表示されます。この予約だけ <strong>「2パス（8＋3ステップ）」</strong> または <strong>「フル解像度8ステップ」</strong> に切り替えられます。</p>
 <p>フル解像度8を既定にすると、静止画候補・ラフ候補・T2Vカードの生成ボタンにも「フル8完成」と表示されます。右の▼からは2パス通し生成や1パスだけの生成も選べます。2パスを既定にした場合は、これまでどおり候補から1パスを試作し、▼でフル解像度8も選べます。</p>
-<p>一括予約では確認画面にシーンごとの方式が表示されます。フル解像度8が使えるのはLTX 2.5です。LTX 2.3を指定したシーンや2.3で作ったラフから続けるシーンは、作品の既定がフル解像度8でも2パスになります。</p>
+<p>一括予約では確認画面にシーンごとの方式が表示されます。LTX 2.3と2.5が混在する作品でも、どちらにも同じ既定の完成方式が適用されます。ラフから続ける場合は、そのラフのモデルとSeedを引き継ぎます。</p>
 <p>表示された寸法を確認して予約します。ラフからならその動画Seed、画像やT2Vからの新規生成ならランダムSeedを使います。「Seed設定」で今回だけ別の値も指定できます。既存の1パス候補があるシーンでも、直接生成は作品サイズで最初から行います。シーンの生成倍率は通常の2パス仕上げに適用されます。人物参照MSRを使う場合、直接生成には第1パスのGuide強度が効きます。</p>
 <p>結果は「完成・フル解像度8ステップ」と表示され、採用、顔補修、超解像、本番MP4の書き出しができます。</p>
 <h3 id="video-以前のクリップと同じseedを使う">以前のクリップと同じSeedを使う</h3>
@@ -2078,11 +2080,11 @@ li + li { margin-top: .35rem; }
 <h2 id="faq-ラフから気に入った描写を育てる">ラフから気に入った描写を育てる</h2>
 <h3 id="faq-q-いくつか作ったラフのうち気に入った1本を仕上げたい">Q. いくつか作ったラフのうち、気に入った1本を仕上げたい</h3>
 <p><strong>A.</strong> その候補の <strong>「このラフから1パス生成」</strong> を押します。ラフのSeed・モデル・入力方式を引き継ぎ、I2Vなら同じ開始画像から生成します。できた動画の動きや表情を確認し、気に入った候補の <strong>「この1パスを仕上げる」</strong> で第2パスへ進めます。ラフと1パスでは生成解像度が変わるので、同じSeedでも動きは多少変わります。<a href="#video-候補から直接続けるとき">候補から直接続ける手順</a></p>
-<p>LTX 2.5でフル解像度8ステップを作品の既定にした場合は、同じ位置の <strong>「このラフからフル8完成」</strong> でラフのSeedを引き継いだ完成候補を直接作れます。右の▼で1パスだけの試作や2パス通し生成に切り替えられます。</p>
+<p>フル解像度8ステップを作品の既定にした場合は、同じ位置の <strong>「このラフからフル8完成」</strong> でラフのSeedを引き継いだ完成候補を直接作れます。右の▼で1パスだけの試作や2パス通し生成に切り替えられます。</p>
 <h3 id="faq-q-全身ショットで小さく映る顔が崩れるこのシーンだけ精細に生成したい">Q. 全身ショットで小さく映る顔が崩れる。このシーンだけ精細に生成したい</h3>
 <p><strong>A.</strong> 動画タブのシーン左端で <strong>「LTX 2.3」または「LTX 2.5」→ 生成倍率</strong> を開き、表示された倍率から選んで、新しく1パスを生成します。例えば縦512×896の作品で1.5倍を選ぶと、384×672で1パス、768×1344で2パスを生成し、作品と同じ512×896に縮小して保存します。開始画像はそのまま使えます。</p>
 <p>倍率変更には追加モデルは不要です。ラフは軽量サイズのままなので、効き具合は新しい1パスで確認します。保存済みの1パスを仕上げるときは、その候補を作ったときの倍率を使います。<a href="#video-プロジェクトとシーンのモデル">生成倍率とMAXの選び方</a></p>
-<p>LTX 2.5なら、同じシーンの <strong>「完成まで生成 → 作品サイズで直接完成（8ステップ）」</strong> も試せます。1ステップ目から作品サイズで描くため、全身ショットの目元などを通常の2パスと見比べたいときに使えます。<a href="#video-顔が小さく映るシーンを作品サイズで直接完成させる">ラフから試す手順とSeedの扱い</a></p>
+<p>LTX 2.3／2.5のどちらでも、同じシーンの <strong>「完成まで生成 → 作品サイズで直接完成（8ステップ）」</strong> も試せます。1ステップ目から作品サイズで描くため、全身ショットの目元などを通常の2パスと見比べたいときに使えます。<a href="#video-顔が小さく映るシーンを作品サイズで直接完成させる">ラフから試す手順とSeedの扱い</a></p>
 <h3 id="faq-q-前に作った候補と設定を一つだけ変えて比較したい">Q. 前に作った候補と、設定を一つだけ変えて比較したい</h3>
 <p><strong>A.</strong> 候補のサムネイルを開き、詳細の <strong>Seed →「コピー」</strong> を押します。生成確認画面で、そのシーンの <strong>「Seed設定」</strong> に貼り付けます。ワンクリック生成ボタンでは右隣の「▾」から設定できます。第2パスだけを比べる場合は、同じ1パス候補から仕上げを予約すると、元の動きを土台に第2パスのSeedだけを変更できます。<a href="#video-以前のクリップと同じseedを使う">Seedの引き継ぎと指定</a></p>
 <h2 id="faq-人物歌唱の気になるところを直す">人物・歌唱の気になるところを直す</h2>
@@ -2123,7 +2125,7 @@ li + li { margin-top: .35rem; }
 <blockquote>
 <p>この資料を見て、私の環境でMV Still Studioを使えるようにガイドしてください。最初に、希望する構成（最小構成・標準・任意で足すもの）、ComfyUIの導入方式と起動中のURL、モデルの共有先、GPUとVRAMを聞いてください。私が提示する「導入環境」の結果やフォルダーの一覧と照合し、選んだ機能に足りないファイルだけ、取得元・正確なファイル名・私のPCでの保存先を表にしてください。</p>
 </blockquote>
-<p>対象はWindows版MV Still Studio 2.3.0の標準ワークフロー。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。</p>
+<p>対象はこの資料を同梱したWindows版MV Still Studioの標準ワークフロー。基準機はRTX 5060 Ti 16 GB。8〜12 GBでの完走は構成ごとに要確認です。</p>
 <h2 id="inventory-導入する構成を選ぶ">導入する構成を選ぶ</h2>
 <table>
 <thead>
@@ -2193,7 +2195,12 @@ li + li { margin-top: .35rem; }
 </table>
 <p><strong>配置先の読み方</strong>　表の <code>models/…</code> と <code>custom_nodes/…</code> は、生成に使うComfyUIのルートからの相対パスです。通常のソース版なら <code>main.py</code> のあるフォルダーが起点です。Desktop、portable、Stability Matrix、共有モデルフォルダーでは、対象インスタンスが使うモデルディレクトリを確認してください。たとえば <code>models/vae/</code> の行は、その環境がVAEとして登録しているフォルダーに対応します。すでに同じファイルが対象ローダーに表示されれば再取得を省けます。配布元の <code>split_files/</code> 等の階層をそのままコピーする必要はありません。</p>
 <h2 id="inventory-共通のプロンプトエンハンサー">共通のプロンプトエンハンサー</h2>
-<p>Qwen Image 2.1、Anima、LTX 2.5で使用できます。対象モデルの生成先ComfyUIに <code>models/text_encoders/qwen3vl_8b_w4a8.safetensors</code> と標準ノード <code>CLIPLoader</code>、<code>TextGenerate</code>、<code>PreviewAny</code> が必要です。Qwen Image 2.1標準構成と同じ接続先なら、このファイルを共用します。動画専用の別サーバーを使う場合はそちらにも配置してください。「導入環境」で各モデルの「Prompt enhancer」を確認できます。Anima・LTXの生成本体には、それぞれ通常のテキストエンコーダーも使います。</p>
+<p>「導入環境」で各モデルの「Prompt enhancer」を確認できます。生成先のComfyUIに標準ノード <code>TextGenerate</code>、<code>PreviewAny</code> が必要です。Anima・LTXの生成本体には、それぞれ通常のテキストエンコーダーも使います。</p>
+<ul>
+<li>Qwen Image 2.1、Anima、LTX 2.5は <code>models/text_encoders/qwen3vl_8b_w4a8.safetensors</code> と <code>CLIPLoader</code> を使います。Qwen Image 2.1標準構成と同じ接続先なら共用します。別の接続先で使う場合はそちらにも配置してください。</li>
+<li>LTX 2.3は動画生成先で同じQwen3-VLを優先します。未導入の場合は <code>DualCLIPLoader</code> でLTX 2.3標準の <code>models/text_encoders/gemma_3_12B_it_int8_convrot.safetensors</code> と <code>models/text_encoders/ltx-2.3_text_projection_bf16.safetensors</code> を共用でき、追加モデルは不要です。</li>
+<li>画像付きでは <code>LoadImage</code> を使います。Gemma 3は <code>ResizeAndPadImage</code> で余白を補い、FLF2Vの2枚を <code>ImageStitch</code> で左右に並べて読みます。Qwen3-VLはFLF2Vで <code>ImageBatch</code> を使います。</li>
+</ul>
 <h2 id="inventory-静止画">静止画</h2>
 <h3 id="inventory-qwen-image-21-標準のint8-convrot">Qwen Image 2.1　標準のINT8 ConvRot</h3>
 <p>テキストからの開始画像（T2I）と、画像を参照する編集（I2I）で次の3本を共用します。対応するComfyUIの標準ノード（<code>TextEncodeQwenImage21</code>、<code>QwenImage21Cache</code> 等）を使います。<a href="https://huggingface.co/Comfy-Org/Qwen-Image-2.1/tree/main">Comfy-Orgの配布ファイル</a></p>
@@ -2356,8 +2363,8 @@ li + li { margin-top: .35rem; }
 </tr>
 </tbody>
 </table>
-<h3 id="inventory-ltx-23-distilled-11-gguf">LTX 2.3　Distilled 1.1 GGUF</h3>
-<p>標準構成は次の6本、動画共通2パックと <code>ComfyUI-GGUF</code>。Gemmaと投影は別ファイルで、Studioは両方を <code>DualCLIPLoaderGGUF</code> で読みます。表のGGUFは標準系列の具体例です。複数の対応GGUFがあれば作品の設定ワークフローで使うものを選べます。</p>
+<h3 id="inventory-ltx-23-distilled-11-int8-convrot">LTX 2.3　Distilled 1.1 INT8 ConvRot</h3>
+<p>LTX 2.3の標準構成は次の6本と動画共通2パックです。拡散モデルを <code>UNETLoader</code>、Gemma 3とテキスト投影を <code>DualCLIPLoader</code>（ltxv）で読み込みます。どちらもComfyUI標準ノードです。Studio本体がバージョン2.3.0の場合は次節の旧GGUF構成が初期設定です。</p>
 <table>
 <thead>
 <tr>
@@ -2369,13 +2376,13 @@ li + li { margin-top: .35rem; }
 <tbody>
 <tr>
 <td>拡散モデル</td>
-<td><code>models/diffusion_models/ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf</code></td>
-<td><a href="https://huggingface.co/unsloth/LTX-2.3-GGUF/tree/main/distilled-1.1">Unslothのdistilled-1.1 GGUF</a></td>
+<td><code>models/diffusion_models/ltx-2.3-22b-distilled-1.1_transformer_only_int8_convrot.safetensors</code></td>
+<td><a href="https://huggingface.co/Kijai/LTX2.3_comfy/blob/main/diffusion_models/ltx-2.3-22b-distilled-1.1_transformer_only_int8_convrot.safetensors">KijaiのDistilled 1.1 INT8 ConvRot</a></td>
 </tr>
 <tr>
-<td>Gemma 3 12B、Studio既定のSikaworld版</td>
-<td><code>models/text_encoders/gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition.safetensors</code></td>
-<td><a href="https://huggingface.co/Sikaworld1990/gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition-Ltx-2/tree/main">Sikaworld1990のLTX向けGemma</a></td>
+<td>Gemma 3 12B IT</td>
+<td><code>models/text_encoders/gemma_3_12B_it_int8_convrot.safetensors</code></td>
+<td><a href="https://huggingface.co/Stick9190/gemma-3-12b-it-int8-convrot">Stick9190のGemma 3 INT8 ConvRot</a></td>
 </tr>
 <tr>
 <td>テキスト投影</td>
@@ -2399,7 +2406,29 @@ li + li { margin-top: .35rem; }
 </tr>
 </tbody>
 </table>
-<p><strong>Safetensorsを使う場合</strong>は、拡散モデルだけを差し替えます。例は <code>models/diffusion_models/ltx-2.3-22b-distilled-1.1_transformer_only_fp8_scaled.safetensors</code>。設定ワークフローでSafetensors構成とそのファイルを選びます。この場合もテキスト側で <code>DualCLIPLoaderGGUF</code> を使うため、Studioの2.3構成にはGGUFノードパックが必要です。<a href="https://huggingface.co/Kijai/LTX2.3_comfy/tree/main/diffusion_models">Kijaiの分割Transformer</a></p>
+<h3 id="inventory-ltx-23-旧構成カスタムワークフロー">LTX 2.3　旧構成（カスタムワークフロー）</h3>
+<p>上表の先頭2本を次の2本に替え、<code>ComfyUI-GGUF</code> を追加します。投影・両VAE・アップスケーラーは共通です。「動画生成設定」でLTX 2.3の「旧構成 · GGUF + Sikaworld」を書き出し、ComfyUIでファイル名を選んで保存し、Studioで読み込んで適用します。指定したファイルだけを使います。旧作品での動作保証はありません。</p>
+<table>
+<thead>
+<tr>
+<th>役割</th>
+<th>ComfyUIルートからの配置先</th>
+<th>配布元</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>拡散モデル</td>
+<td><code>models/diffusion_models/ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf</code></td>
+<td><a href="https://huggingface.co/unsloth/LTX-2.3-GGUF/tree/main/distilled-1.1">Unslothのdistilled-1.1 GGUF</a></td>
+</tr>
+<tr>
+<td>Gemma 3 12B Sikaworld版</td>
+<td><code>models/text_encoders/gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition.safetensors</code></td>
+<td><a href="https://huggingface.co/Sikaworld1990/gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition-Ltx-2/tree/main">Sikaworld1990のLTX向けGemma</a></td>
+</tr>
+</tbody>
+</table>
 <h3 id="inventory-ltx-25の動画の人物参照-msr標準">LTX 2.5の動画の人物参照 MSR（標準）</h3>
 <p>LTX 2.5一式に下記のLoRAとカスタムノード <code>ComfyUI-LTX2.5-MSR</code> を追加します。人物参照を有効にしたシーンと、MSR付きで保存した1パスを仕上げる場合に使います。人物の顔写真1枚は作品で用意し、Studioでシーンに指定します。<a href="https://huggingface.co/LiconStudio/LTX-2.5-Multiple-Subject-Reference/tree/main">LiconStudioのMSR V2重み</a></p>
 <table>
@@ -2467,9 +2496,9 @@ li + li { margin-top: .35rem; }
 <td>Studio同梱。配布ルートの <code>Setup.cmd</code> または <code>Install_LTX_Nodes.cmd</code> で導入。目印は <code>MVStudioNextSaveAV</code>、<code>MVStudioNextLoadAV</code>、<code>MVStudioNextTrialVideo</code></td>
 </tr>
 <tr>
-<td>QwenのGGUF構成、LTX 2.3</td>
+<td>QwenのGGUF構成、LTX 2.3の旧GGUF構成</td>
 <td><code>custom_nodes/ComfyUI-GGUF/</code></td>
-<td><a href="https://github.com/city96/ComfyUI-GGUF">city96のComfyUI-GGUF</a> · <code>UnetLoaderGGUF</code>、2.3では <code>DualCLIPLoaderGGUF</code> も使用</td>
+<td><a href="https://github.com/city96/ComfyUI-GGUF">city96のComfyUI-GGUF</a> · <code>UnetLoaderGGUF</code>、2.3の旧構成では <code>DualCLIPLoaderGGUF</code> も使用</td>
 </tr>
 <tr>
 <td>Animaの人物参照（Ref-Adapter / SnapRef）</td>

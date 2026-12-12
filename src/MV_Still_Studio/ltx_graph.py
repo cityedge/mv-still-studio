@@ -2,7 +2,7 @@
 import copy
 import json
 import ltx_msr
-from ltx_config import dimensions
+from ltx_config import dimensions, is_gguf
 from pathlib import Path
 
 TEMPLATE = json.loads(Path(__file__).with_name("workflow_ltx_i2v.json").read_text("utf-8"))
@@ -111,8 +111,9 @@ def build(snap, options, image, work, size, before, frames, *, end_image=""):
     version = str(options["ltx_version"])
     if version not in ("2.3", "2.5"):
         raise ValueError(f"LTX {version}: 未対応 / Unsupported LTX version")
-    if version == "2.3" and options["use_gguf_model"]:
-        graph["271:215"]["inputs"]["unet_name"] = options["unet_name"]
+    if version == "2.3" and is_gguf(options):
+        graph["271:215"] = {"class_type":"UnetLoaderGGUF", "inputs":{"unet_name":options["diffusion_model_name"]}}
+        graph["271:216"]["class_type"] = "DualCLIPLoaderGGUF"
     else:
         name = options.get("diffusion_model_name")
         if not name:
@@ -150,8 +151,6 @@ def build(snap, options, image, work, size, before, frames, *, end_image=""):
         from workflow_settings import apply_video_values
         apply_video_values(graph, options)
     if snap.get("end_still"):
-        if version!="2.5":
-            raise ValueError("FLF2VにはLTX 2.5を指定してください / FLF2V requires LTX 2.5")
         add_frame_pair(graph,end_image)
     elif snap.get("t2v"):
         use_text_input(graph)

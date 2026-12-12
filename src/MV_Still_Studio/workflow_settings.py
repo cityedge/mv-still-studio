@@ -36,8 +36,8 @@ def catalog(target):
         return [{"id": x, "label": name} for x, name in (
             ("standard", "Safetensors / UNETLoader"), ("gguf", "GGUF (diffusion model only) / UnetLoaderGGUF"))]
     if target == VIDEO:
-        return [{"id": "gguf", "label": "LTX 2.3 · GGUF"},
-                {"id": "standard", "label": "LTX 2.3 · Safetensors"}]
+        return [{"id": "standard", "label": "LTX 2.3 · Safetensors (INT8 ConvRot)"},
+                {"id": "gguf", "label": "LTX 2.3 · GGUF + Sikaworld (legacy)"}]
     if target == "ltx25":
         return [{"id":"standard", "label":"LTX 2.5 · Safetensors (INT8 ConvRot)"}]
     fail("Unknown model / 未対応モデル")
@@ -101,10 +101,8 @@ def video_fields(graph):
     fields = {}
     def add(node, field, key):
         fields[key] = [node, field]
-    if graph["271:215"]["class_type"] == "UnetLoaderGGUF":
-        add("271:215", "unet_name", "unet_name")
-    else:
-        add("271:215", "unet_name", "diffusion_model_name")
+    add("271:215", "unet_name", "diffusion_model_name")
+    if graph["271:215"]["class_type"] == "UNETLoader":
         for field in ("weight_dtype",):
             add("271:215", field, "node:271:215." + field)
     if graph["271:216"]["class_type"] == "CLIPLoader":
@@ -212,15 +210,15 @@ def make_form(target, config, variant, trial, lora_count, info):
     if type(lora_count) is not int or not 0 <= lora_count <= 20:
         fail("Invalid LoRA slots / LoRA枠数は0〜20")
     opts = ltx_config.model_options(config["options"])
-    if bool(opts["use_gguf_model"]) != (variant == "gguf"):
+    if ltx_config.is_gguf(opts) != (variant == "gguf"):
+        # Reset only the model pair when switching the exported LTX 2.3 workflow.
+        preset = ltx_config.GGUF_DEFAULTS if variant == "gguf" else ltx_config.MODEL_DEFAULTS
+        opts.update(diffusion_model_name=preset["diffusion_model_name"], clip_name1=preset["clip_name1"])
         opts["workflow_values"] = {k: v for k, v in opts.get("workflow_values", {}).items()
                                    if not k.startswith("node:271:215.")}
-    opts.update(use_gguf_model=variant == "gguf", use_custom_loras=bool(lora_count), lora_count=lora_count)
+    opts.update(use_custom_loras=bool(lora_count), lora_count=lora_count)
     for i in range(1, lora_count + 1):
         opts.setdefault(f"lora_{i}", "[select a LoRA]")
-    opts.setdefault("diffusion_model_name", "[select a diffusion model]")
-    if not opts.get("unet_name"):
-        opts["unet_name"] = ltx_graph.TEMPLATE["271:215"]["inputs"]["unet_name"]
     snap = {"config": config, "a": 0, "b": 96, "seed": 1, "prompt": "The camera slowly moves forward. Natural subtle motion."}
     if trial not in (("i2v", "i2v_msr") if target == "ltx25" else ("i2v",)):
         fail("Unsupported trial operation / 未対応の試運転方式")
@@ -563,7 +561,7 @@ def imported_config(current, contract, values):
             image_template(config)
     else:
         options = ltx_config.model_options(config["options"])
-        options.update(ltx_version=VIDEOS[target], use_gguf_model=contract["variant"] == "gguf",
+        options.update(ltx_version=VIDEOS[target],
                        use_custom_loras=bool(contract["lora_count"]), lora_count=contract["lora_count"])
         options["workflow_values"] = {k: v for k, v in values.items() if k.startswith("node:")}
         for key, value in values.items():

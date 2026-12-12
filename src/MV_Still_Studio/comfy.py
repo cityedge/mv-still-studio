@@ -86,6 +86,14 @@ def model_choices(server, kind, field):
     return [name for name in choices if isinstance(name, str)]
 
 
+def matching_models(name, choices):
+    if name in choices:
+        return [name]
+    basename = name.replace(chr(92), "/").rsplit("/", 1)[-1]
+    return [choice for choice in choices if isinstance(choice, str)
+            and choice.replace(chr(92), "/").rsplit("/", 1)[-1] == basename]
+
+
 def checked_models(server, template, keys=None):
     resolved = copy.deepcopy(template)
     missing = []
@@ -97,11 +105,7 @@ def checked_models(server, template, keys=None):
             installed = set(model_choices(server, "LoraLoaderModelOnly", field))
             choices = [name for name in choices if name in installed]
         name = node["inputs"][field]
-        if name in choices:
-            continue
-        basename = name.replace(chr(92), "/").rsplit("/", 1)[-1]
-        matches = [choice for choice in choices if isinstance(choice,str)
-                   and choice.replace(chr(92), "/").rsplit("/", 1)[-1] == basename]
+        matches = matching_models(name, choices)
         if len(matches)==1:
             node["inputs"][field] = matches[0]
         elif matches:

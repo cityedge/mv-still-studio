@@ -151,19 +151,6 @@ def video_prompt_readiness(fields, cid):
     return True
 
 
-def project_finish_mode(c, pid, cfg, row, entry):
-    if entry.get("draft") or cfg["default_finish"] == "final":
-        return "final"
-    model = video_models.override(row) or cfg["default_model"]
-    rough = entry.get("rough") or (row["rough_pick"] if "still" not in entry and "end_still" not in entry and not entry.get("restart") else None)
-    if rough:
-        saved = c.execute("SELECT snap FROM clips WHERE pid=? AND cut=? AND job=? AND mode='rough' AND status='done'",
-                          (pid, row["id"], rough)).fetchone()
-        if saved:
-            model = video_models.config_version(json.loads(saved["snap"])["config"])
-    return "direct" if model == "2.5" else "final"
-
-
 def validate_request(c, pid, body, cfg):
     """Validate every row before a network request or any queue insertion."""
     requested, entries = body["mode"], body["entries"]
@@ -185,7 +172,9 @@ def validate_request(c, pid, body, cfg):
             raise ValueError("Unknown active cut: " + cid)
         if "end_still" in entry and (not first_last(row) or entry.get("draft") or entry.get("rough")):
             raise ValueError(cid+"：終了候補はFLF2Vの新規生成で選んでください / Choose a last-frame candidate for a new FLF2V render")
-        mode = project_finish_mode(c, pid, cfg, row, entry) if requested == "project_final" else requested
+        mode = requested
+        if requested == "project_final":
+            mode = "final" if entry.get("draft") else cfg["default_finish"]
         modes.append(mode)
         if mode == "final":
             explicit = entry.get("restart") or any(k in entry for k in ("still","end_still","rough"))
@@ -344,8 +333,6 @@ def generation_plan(c,pid,body,root):
             flf=bool(end)
             scene_cfg=video_padding.effective(video_models.scene_config(cfg,row,video_models.config_version(original["config"])),row)
         if mode == "direct":
-            if video_models.config_version(scene_cfg) != "2.5":
-                raise ValueError(cid+"：作品サイズでの直接生成にはLTX 2.5を選んでください / Direct generation requires LTX 2.5")
             scene_cfg["render_scale"] = 1
             scene_cfg.pop("render_pass1_size", None)
         image="";still_snapshot={}
@@ -360,8 +347,6 @@ def generation_plan(c,pid,body,root):
         snap={"config":scene_cfg,"audio":audio,"start":int(f["start_ms"]),"end":int(f["end_ms"]),"a":a,"b":b,
               "seed":seed,"prompt":f["video_prompt"],"t2v":t2v,"still":still,"image":image,**video_spec(f,cid)}
         if flf:
-            if video_models.config_version(scene_cfg)!="2.5":
-                raise ValueError(cid+"：FLF2VにはLTX 2.5を指定してください / FLF2V requires LTX 2.5")
             last=c.execute("SELECT image,snapshot FROM takes WHERE pid=? AND cut=? AND job=? AND status IN ('done','imported')",(pid,cid,end)).fetchone()
             if not last or not last["image"]:
                 raise ValueError(cid+"：終了画像を採用してください / Choose a last frame")
@@ -526,7 +511,7 @@ def decorate(c,pid,cuts,root):
             "postprocess":post,"vocals":stem_state,"faceRepairPrompts":face_repair.prompt_defaults()}
 
 
-def enqueue(c,pid,body,root,checked_cfg=None,gguf_model=None,resolved_models=None):
+def enqueue(c,pid,body,root,checked_cfg=None):
     plan=generation_plan(c,pid,body,root);confirm_generation(plan,body)
     cfg,audio,_=project(c,pid)
     if checked_cfg is not None and cfg != checked_cfg:
@@ -542,8 +527,6 @@ def enqueue(c,pid,body,root,checked_cfg=None,gguf_model=None,resolved_models=Non
         parent=entry["source"] if entry["route"]=="draft" else None
         if parent is None:
             if snap["seed"] is None:snap["seed"]=secrets.randbelow(2**53)
-            model=(resolved_models or {}).get(cid,gguf_model)
-            if model:snap["gguf_model"]=model
             if mode=="final":
                 draft={**snap,"video_reference":video_reference.for_stage(snap["video_reference"],"draft")}
                 draft.pop("pass2_seed")

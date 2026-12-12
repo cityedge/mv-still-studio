@@ -184,10 +184,6 @@ def post(s,h,path,query,raw):
         return motion.assemble(s,pid,body["mode"],body)
     if op=="ltx-models":
         return video_models.require_ltx().model_catalog(comfy.normalize_url(body["url"]), body.get("options", {}))
-    if op=="gguf-models":
-        server = comfy.normalize_url(body["url"])
-        return {"models":[name for name in video_models.require_ltx().gguf_models(server) if "ltx" in name.casefold()]}
-    resolved_models = {}
     if op in ("render","render-plan"):
         ltx = video_models.require_ltx()
         with s.db() as c:
@@ -195,15 +191,12 @@ def post(s,h,path,query,raw):
         if op=="render-plan":return motion.generation_summary(plan)
         motion.confirm_generation(plan,body)
         body={**body,"plan_token":plan["token"]}
-        infos={};checked={};enhancer_servers=set()
+        infos={};checked=set()
         for item in plan["entries"]:
             snap=item["snap"];cfg=snap["config"];url=cfg["url"]
             mode=item["mode"]
             if url not in infos:infos[url]=comfy.api(url,"/object_info")
             info=infos[url]
-            if item['route'] != 'draft' and cfg.get('enhancer') and url not in enhancer_servers:
-                prompt_enhancer.check_server(url, cfg['enhancer'])
-                enhancer_servers.add(url)
             if snap.get('video_reference',{}).get('enabled'):
                 ltx.ltx_msr.require(info,cfg['options'])
             needed=[] if mode in ('rough','direct') else ['MVStudioNextSaveAV'] if item['route']!='draft' else []
@@ -221,13 +214,14 @@ def post(s,h,path,query,raw):
                 key=json.dumps([mode,cfg,bool(snap.get('t2v')),bool(snap.get('end_still')),bool(snap.get('video_reference',{}).get('enabled'))],sort_keys=True)
                 if key not in checked:
                     opts=ltx_config.model_options(cfg['options'])
-                    model=ltx.resolve_gguf(url,opts,info)
-                    if model:opts['unet_name']=model
+                    if cfg.get('enhancer'):
+                        guides = [] if snap.get('t2v') else ['first', 'last'] if snap.get('end_still') else ['first']
+                        nodes = prompt_enhancer.video_graph(cfg['enhancer'], opts, info, images=guides)
+                        ltx.check_graph(url, nodes, info)
                     full=ltx.ltx_graph.build(snap,opts,'',s.DATA/'jobs',snap.get('render_size') or ltx.pass1_dimensions(cfg),0,9)
                     stages=('draft','final') if mode=='final' else (mode,)
                     for stage in stages:ltx.check_graph(url,ltx.stage(full,stage,'preflight','preflight',pass2_seed=snap.get("pass2_seed")),info)
-                    checked[key]=model
-                resolved_models[item['id']]=checked[key]
+                    checked.add(key)
     with s.db() as c:
         if op in ("release","resume","server-stopped"):
             if op=="server-stopped":
@@ -276,8 +270,6 @@ def post(s,h,path,query,raw):
                 raise ValueError("入力方式を開き直してください / Reopen input settings")
             if row["archived"] or (mode=="t2v" and row["chosen"]!=body.get("chosen",row["chosen"])):
                 raise ValueError("シーンの採用状態が変わりました / Scene selection changed")
-            if mode=="flf2v" and video_models.config_version(video_models.scene_config(motion.project(c,pid)[0],row))!="2.5":
-                raise ValueError("FLF2VにはLTX 2.5を指定してください / Select LTX 2.5 for FLF2V")
             c.execute("""UPDATE cuts SET t2v=?,flf2v=?,input_mode_set=1,
                          chosen=CASE WHEN ? THEN NULL ELSE chosen END WHERE pid=? AND id=?""",
                       (int(mode=="t2v"),int(mode=="flf2v"),mode=="t2v",pid,body["cut"]))
@@ -392,7 +384,7 @@ def post(s,h,path,query,raw):
                 f["video_source_image"]=f"stills/{r['id']}_{still['job'][:12]}.png"
             c.execute("UPDATE cuts SET fields=? WHERE pid=? AND id=?",(s.dump(f),pid,r["id"]))
         elif op=="render":
-            result=motion.enqueue(c,pid,body,s.DATA,resolved_models=resolved_models)
+            result=motion.enqueue(c,pid,body,s.DATA)
             s.EVENT.set()
             return result
         elif op=="pick":

@@ -2,7 +2,6 @@
 import copy
 import json
 import math
-import re
 import hashlib
 import uuid
 import tempfile
@@ -12,9 +11,9 @@ from urllib.parse import urlencode
 import comfy
 from comfy import choices_from_info
 import ltx_graph
-from ltx_config import (DEFAULTS, MODEL_DEFAULTS, MODEL_DEFAULTS_25, MODEL_FIELDS, VERSIONS,
+from ltx_config import (DEFAULTS, MODEL_DEFAULTS, MODEL_DEFAULTS_25, GGUF_DEFAULTS, MODEL_FIELDS, VERSIONS,
                         WIDE, CLASSIC, PANORAMA, RESOLUTION_PRESETS, PRESET_MAX, MAX_PIXELS, max_dimensions, dimensions,
-                        pass1_dimensions, rough_dimensions, render_scales, settings, model_options, saved_pass2_seed)
+                        pass1_dimensions, rough_dimensions, render_scales, settings, model_options, is_gguf, saved_pass2_seed)
 from video_format import frame, stamp
 import media
 import vocal_stems
@@ -45,42 +44,12 @@ def rough_schedule(graph):
     return len(values)-1
 
 
-def gguf_models(server):
-    return comfy.model_choices(server, "UnetLoaderGGUF", "unet_name")
-
-
-def resolve_gguf(server, options, info=None):
-    opts = model_options(options)
-    if str(opts["ltx_version"]) == "2.5" or not opts["use_gguf_model"]:
-        return None
-    choices = gguf_models(server) if info is None else choices_from_info(info, "UnetLoaderGGUF", "unet_name")
-    name = opts["unet_name"]
-    if name in choices:
-        return name
-
-    def basename(path):
-        return path.replace("\\", "/").rsplit("/", 1)[-1].casefold()
-
-    if name:
-        matches = [item for item in choices if basename(item) == basename(name)]
-    else:
-        # Auto-detect only the known 2.3 distilled 1.1 backbone, never a different family.
-        pattern = r"ltx[-_. ]?2[._-]3[-_. ]22b[-_. ]distilled[-_. ]1[._-]1[-_. ](?:i?q[1-8]\w*|bf16|f16)\.gguf"
-        matches = [item for item in choices if str(opts["ltx_version"]) == "2.3" and re.fullmatch(pattern, basename(item))]
-    if len(matches) == 1:
-        return matches[0]
-    models = [item for item in choices if "ltx" in item.casefold()]
-    raise ValueError(f"LTX GGUFを選択してください / Select the installed LTX GGUF · {server}\n"
-                     f"指定 / Requested: {name or 'Auto'}\nLTX: {', '.join(models) or '—'}\n"
-                     "素材・動画設定 → 設定ワークフローを書き出す → ComfyUIで選択・保存 → 読み込み / "
-                     "Assets & video settings → Export settings workflow → select in ComfyUI, save and import")
-
-
 def model_catalog(server, options):
     opts = model_options(options)
     v25 = str(opts["ltx_version"]) == "2.5"
-    backbone = "UnetLoaderGGUF" if opts["use_gguf_model"] and not v25 else "UNETLoader"
-    types = (backbone, "CLIPLoader" if v25 else "DualCLIPLoaderGGUF", "VAELoader", "LatentUpscaleModelLoader")
+    backbone = "UnetLoaderGGUF" if is_gguf(opts) else "UNETLoader"
+    encoder = "CLIPLoader" if v25 else "DualCLIPLoaderGGUF" if is_gguf(opts) else "DualCLIPLoader"
+    types = (backbone, encoder, "VAELoader", "LatentUpscaleModelLoader")
     info = comfy.api(server, "/object_info")
     fields = {}
     for kind in types:
@@ -238,16 +207,20 @@ def execute(root, job, mode, parent, snap, progress, server=None, *, on_enhanced
         return comfy.upload(server, path, hashlib.sha256(path.read_bytes()).hexdigest())
     image = "" if snap.get("t2v") else upload_guide("image")
     end_image = upload_guide("end_image") if snap.get("end_still") else ""
+    info = None
     if mode != "final" and cfg.get("enhancer") and not snap.get("prompt_enhancement"):
         import prompt_enhancer
-        progress("動画プロンプトを強化 / Enhancing the video prompt")
-        settings = cfg["enhancer"]
-        if end_image:
-            settings = {**settings,"rules":settings["rules"]+" The two supplied frames fix the opening and ending. Describe a transition consistent with both."}
-        reply = prompt_enhancer.generate_text(server, settings, snap["prompt"],
+        info = comfy.api(server, "/object_info")
+        guides = [name for name in (image, end_image) if name]
+        nodes = prompt_enhancer.video_graph(cfg["enhancer"], cfg["options"], info, snap["prompt"], guides)
+        check_graph(server, nodes, info)
+        encoder = "Gemma 3" if nodes["pe_model"]["class_type"] == "DualCLIPLoader" else "Qwen3-VL"
+        progress("動画プロンプトを強化 / Enhancing the video prompt · " + encoder)
+        reply = prompt_enhancer.run_text(server, nodes,
             lambda _: progress("エンハンサー受付済み / Prompt enhancer submitted"),
-            lambda stage: progress("プロンプトエンハンサー / Prompt enhancer · " + stage), image=[image,end_image] if end_image else image or None)
+            lambda stage: progress("プロンプトエンハンサー / Prompt enhancer · " + stage))
         result = prompt_enhancer.combine(snap["prompt"], reply, rewrite=True)
+        result["encoder"] = encoder
         snap["prompt_enhancement"] = result_snapshot["prompt_enhancement"] = result
         if on_enhanced:
             on_enhanced()
@@ -257,8 +230,6 @@ def execute(root, job, mode, parent, snap, progress, server=None, *, on_enhanced
             full = ltx_graph.convert_saved_draft(full, image, work, snap, before)
         else:
             options = model_options(cfg["options"])
-            if options["use_gguf_model"] and str(options["ltx_version"]) == "2.3":
-                options["unet_name"] = snap.get("gguf_model") or resolve_gguf(server, cfg["options"])
             size = snap["render_size"] if mode in ("rough","direct") else pass1_dimensions(cfg)
             if reference.get("enabled"):
                 snap = {**snap, "video_reference": video_reference.clip_reference(snap, mode)}
@@ -291,7 +262,7 @@ def execute(root, job, mode, parent, snap, progress, server=None, *, on_enhanced
         ltx_msr.require(comfy.api(server,"/object_info"), {"msr_lora_name":graph["msr:loader"]["inputs"]["lora_name"]})
     rough_steps = rough_schedule(graph) if mode=="rough" else None
     progress("ノードとモデルを確認 / Checking nodes and models")
-    check_graph(server, graph)
+    check_graph(server, graph, info)
     submitted = root/"jobs"/job
     submitted.mkdir(parents=True, exist_ok=True)
     (submitted/"prompt.api.json").write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
