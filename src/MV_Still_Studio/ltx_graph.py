@@ -2,6 +2,7 @@
 import copy
 import json
 import ltx_msr
+import ltx_face_id
 from ltx_config import dimensions, is_gguf
 from pathlib import Path
 
@@ -106,32 +107,37 @@ def add_frame_pair(graph, end_image):
     graph["936"]["inputs"]["samples"] = ["flf:crop2",2]
 
 
-def build(snap, options, image, work, size, before, frames, *, end_image=""):
-    graph = copy.deepcopy(TEMPLATE)
+def video_loaders(options):
+    """Shared video backbone, text encoder and video VAE for generation and repair."""
     version = str(options["ltx_version"])
     if version not in ("2.3", "2.5"):
         raise ValueError(f"LTX {version}: 未対応 / Unsupported LTX version")
-    if version == "2.3" and is_gguf(options):
-        graph["271:215"] = {"class_type":"UnetLoaderGGUF", "inputs":{"unet_name":options["diffusion_model_name"]}}
-        graph["271:216"]["class_type"] = "DualCLIPLoaderGGUF"
-    else:
-        name = options.get("diffusion_model_name")
-        if not name:
-            raise ValueError("動画モデル名を指定してください / Select a diffusion model")
-        graph["271:215"] = {"class_type": "UNETLoader", "inputs": {
-            "unet_name": name, "weight_dtype": "default"}}
+    name = options.get("diffusion_model_name")
+    if not name:
+        raise ValueError("動画モデル名を指定してください / Select a diffusion model")
+    gguf = version == "2.3" and is_gguf(options)
+    model = ({"class_type":"UnetLoaderGGUF", "inputs":{"unet_name":name}} if gguf else
+             {"class_type":"UNETLoader", "inputs":{"unet_name":name,"weight_dtype":"default"}})
     if version == "2.5":
-        graph["271:216"] = {"class_type":"CLIPLoader", "inputs":{
+        encoder = {"class_type":"CLIPLoader", "inputs":{
             "clip_name":options["clip_name1"], "type":"ltxv", "device":"default"}}
     else:
-        graph["271:216"]["inputs"].update(clip_name1=options["clip_name1"], clip_name2=options["clip_name2"])
+        encoder = {"class_type":"DualCLIPLoaderGGUF" if gguf else "DualCLIPLoader", "inputs":{
+            "clip_name1":options["clip_name1"], "clip_name2":options["clip_name2"], "type":"ltxv"}}
+    return model, encoder, {"class_type":"VAELoader", "inputs":{"vae_name":options["vae_name"]}}
+
+
+def build(snap, options, image, work, size, before, frames, *, end_image=""):
+    graph = copy.deepcopy(TEMPLATE)
+    graph["271:215"], graph["271:216"], graph["271:256"] = video_loaders(options)
     graph["271:254"]["inputs"]["vae_name"] = options["audio_vae_name"]
-    graph["271:256"]["inputs"]["vae_name"] = options["vae_name"]
     graph["271:211"]["inputs"]["model_name"] = options["upscale_model_name"]
     reference = snap.get("video_reference", {}).get("enabled", False)
-    if reference:
+    face_id = reference and str(options["ltx_version"]) == "2.3"
+    if reference and not face_id:
         ltx_msr.add(graph, options, snap["video_reference"])
-    bind_loras(graph, options, ["msr:loader" if reference else "271:215", 0])
+    base = "faceid:loader" if face_id else "msr:loader" if reference else "271:215"
+    bind_loras(graph, options, [base, 0])
     for n, sampler, schedule, inplace in ((1, "218:186", "218:209", "218:222"), (2, "219:187", "219:208", "219:221")):
         sigmas = options.get(f"pass{n}_sigmas")
         if sigmas:
@@ -154,6 +160,8 @@ def build(snap, options, image, work, size, before, frames, *, end_image=""):
         add_frame_pair(graph,end_image)
     elif snap.get("t2v"):
         use_text_input(graph)
+    if face_id:
+        ltx_face_id.add(graph, snap["video_reference"], size)
     return graph
 
 

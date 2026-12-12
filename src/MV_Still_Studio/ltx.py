@@ -22,6 +22,7 @@ import project_store
 import diagnostics
 import video_progress
 import ltx_msr
+import ltx_face_id
 import video_reference
 
 SPLIT = "219:220"
@@ -61,6 +62,10 @@ def model_catalog(server, options):
             if key == "vae_name":
                 fields["audio_vae_name"] = choices
     return {"fields": fields, "missing_nodes": [k for k in types if k not in info]}
+
+
+def reference_provider(options):
+    return ltx_face_id if str(options.get("ltx_version", "2.3")) == "2.3" else ltx_msr
 
 
 def check_graph(server, graph, info=None):
@@ -241,9 +246,10 @@ def execute(root, job, mode, parent, snap, progress, server=None, *, on_enhanced
         ltx_graph.bind_io(full,image,work,snap,before,saved_prompt=True)
         if end_image:
             full["flf:end"]["inputs"]["image"]=end_image
-    if "msr:reference" in full:
+    ref_node = "faceid:reference" if "faceid:reference" in full else "msr:reference"
+    if ref_node in full:
         source = root/"refs"/reference["blob"]
-        full["msr:reference"]["inputs"]["image"] = comfy.upload(server, source, source.stem)
+        full[ref_node]["inputs"]["image"] = comfy.upload(server, source, source.stem)
     cache_path=root/"latents"/((parent or job)+".safetensors")
     cache_path.parent.mkdir(parents=True,exist_ok=True)
     graph = stage(full,mode,str(cache_path.resolve()),job,pass2_strength=reference.get("msr_guide2_strength"),
@@ -258,8 +264,13 @@ def execute(root, job, mode, parent, snap, progress, server=None, *, on_enhanced
     progress("シーンの音声を準備 / Preparing scene audio")
     media.ltx_audio(root/"audio"/snap["audio"],work,snap["a"],snap["b"],cfg["fps"],before,cfg["tail_loss_frames"],
                     guide=guide,playback_only=not needs_guide)
-    if "msr:loader" in graph:
-        ltx_msr.require(comfy.api(server,"/object_info"), {"msr_lora_name":graph["msr:loader"]["inputs"]["lora_name"]})
+    if "msr:loader" in graph or "faceid:loader" in graph:
+        if info is None:
+            info = comfy.api(server, "/object_info")
+        if "msr:loader" in graph:
+            ltx_msr.require(info, {"msr_lora_name":graph["msr:loader"]["inputs"]["lora_name"]})
+        else:
+            ltx_face_id.require(info, cfg["options"])
     rough_steps = rough_schedule(graph) if mode=="rough" else None
     progress("ノードとモデルを確認 / Checking nodes and models")
     check_graph(server, graph, info)

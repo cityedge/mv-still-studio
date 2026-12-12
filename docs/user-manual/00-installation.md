@@ -97,7 +97,7 @@ ffprobe -version
 
 1. 動画用ComfyUIに **ComfyUI-LTXVideo** を追加します。顔補修は最小構成のVideoHelperSuite、Qwenの3本、LTXの本体・Gemma・映像VAEを再利用します。静止画用と動画用の接続先を分けている場合も、**動画用**の接続先からこの6本を選べるようにします。[ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo)
 2. Studioの `Install_Face_Repair.cmd` を開き、動画用ComfyUIを指定します。単独ノード `mv_studio_face_fix` と顔検出器3ファイルが入ります。同じComfyUIのPythonで `import cv2` が成功することを確認し、不足ならそこに `opencv-python` を入れます。Portable版では展開先で `.\python_embeded\python.exe -m pip install opencv-python` を実行できます。検出器の再取得は同じインストーラーで行えます。[顔補修の配置一覧](MODEL_INVENTORY.md#完成動画の顔補修標準)
-3. 再起動して **Qwen Image 2.1 + LTX 2.5 · Face repair** を確認します。顔が映る完成候補か取り込み動画を開き、「顔を補修」でまず参照なしの補修を予約します。元のクリップと新しい候補を再生して見比べます。[顔補修の操作](04-video.md#完成動画の顔を補修する)
+3. 再起動して **Qwen Image 2.1 + LTX 2.5 · Face repair** を確認します。LTX 2.3で補修する場合は、映像モデル・Gemma 3・投影ファイル・映像VAEを用意し、2.3の行を確認します。顔が映る完成候補か取り込み動画を開き、「顔を補修」でモデルを確認してまず参照なしの補修を予約します。元のクリップと新しい候補を再生して見比べます。[顔補修の操作](04-video.md#完成動画の顔を補修する)
 
 ### 歌唱用のボーカルを分離する
 
@@ -117,6 +117,7 @@ Studio側で `Install_RealESRGAN.cmd` を実行します。Vulkan版の実行フ
 
 | 使いたいもの | 何を追加するか |
 | --- | --- |
+| LTX 2.3で人物を参照する | **Install_Best_Face_ID.cmd** と[専用LoRA](MODEL_INVENTORY.md)を追加します。動画用のComfyUIでOpenCVが必要です |
 | 別の動画モデルで演出を変える | LTX 2.3の専用6ファイル。拡散モデルとGemma 3はINT8 ConvRotで、テキスト投影は別ファイルです。旧GGUF構成を選ぶ場合のみComfyUI-GGUFを追加します |
 | 別の静止画モデル・量子化を試す | 初代Qwen ImageのLightning 4-step V2.0、Anima＋Ref Adapter v2、HiDream-O1 Full、または対応QwenのGGUF構成。使うものだけ取得します |
 | 遅い生成を詳しく調べる | `Install_Diagnostics.cmd` でStudioのPythonに `websocket-client` を追加し、Studioを再起動。「ツール → 生成診断」で導入済みを確認してから計測します。基本の生成記録は最小構成でも残ります |

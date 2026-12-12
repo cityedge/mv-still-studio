@@ -1,5 +1,9 @@
 "use strict";
 
+function isQwenRepair(repair) {
+  return ["qwen21-ltx23", "qwen21-ltx25"].includes(repair.method);
+}
+
 function faceRepairButton(scene, clip) {
   const prior = scene.clips.find(c => c.repair?.source === clip.job)?.repair;
   const button = btn(tr("顔を補修", "Repair face"), () => faceRepairDialog(scene, clip, prior));
@@ -26,8 +30,8 @@ function repairedClipDialog(scene, clip) {
     mediaPlayer(p, videoSrc(clip.job));
     actions(p, lastFrameButton(scene, clip));
   }
-  if (r.method === "qwen21-ltx25") {
-    p.append(el("p", "info", "Qwen Image 2.1 + LTX 2.5 · " +
+  if (isQwenRepair(r)) {
+    p.append(el("p", "info", "Qwen Image 2.1 + LTX " + clip.model + " · " +
       tr("代表画像の間隔 ", "Anchor spacing ") + r.anchor_interval + " f"));
     p.append(el("p", "info", tr("人物参照：", "Identity reference: ") + (r.reference?.name || tr("なし", "None"))));
     p.append(el("p", "info", repairFields().map(([key, label, initial]) => label + " " + (r[key] ?? initial)).join(" · ")));
@@ -45,17 +49,27 @@ function repairedClipDialog(scene, clip) {
 }
 
 function faceRepairDialog(scene, clip, previous = {}) {
-  if (previous.method !== "qwen21-ltx25") previous = {};
+  if (!isQwenRepair(previous)) previous = {};
   const p = openDlg(scene.id + " · " + tr("顔を補修", "Repair face"));
   const owner = pid;
+  const sceneModel = scene.video_model?.effective || state.video.cfg.default_model;
+  const model = field(p, tr("顔補修に使う動画モデル", "Video model for face repair"), "", "select");
+  for (const version of ["2.5", "2.3"]) {
+    const suffix = version === sceneModel ? tr("（シーン設定）", " (scene setting)") : "";
+    model.append(option(version, "LTX " + version + suffix));
+  }
+  model.value = sceneModel;
+  p.append(el("p", "info", tr(
+    "シーンの動画モデルを初期選択します。ここでの変更は今回の補修だけに適用されます。",
+    "Starts with the scene’s video model. Changes apply only to this repair.")));
   p.append(el("p", "info", tr(
     "Qwenが元動画の表情や視線、口の開き方を保ちながら顔を補修します。顔立ちの手本を指定したい場合は、人物の参照画像を選びます。",
     "Qwen repairs the face while following the expression, gaze and mouth opening in the video. Choose a portrait to guide the shape of the facial features.")));
   const setup = el("details");
   setup.append(el("summary", "", tr("顔補修の導入環境", "Face repair setup")));
   setup.append(el("p", "info", tr(
-    "動画生成用のComfyUIにQwen Image 2.1とLTX 2.5のモデル、OpenCV、ComfyUI-LTXVideo、VideoHelperSuiteを用意します。StudioのInstall_Face_Repair.cmdで同じComfyUIに顔補修ノードと検出器を入れ、再起動後に「導入環境」で確認してください。",
-    "On the video ComfyUI server, set up the Qwen Image 2.1 and LTX 2.5 models, OpenCV, ComfyUI-LTXVideo and VideoHelperSuite. Run Studio’s Install_Face_Repair.cmd for that server to add the repair nodes and detectors. Restart ComfyUI and check Setup inventory.")));
+    "動画生成用のComfyUIにQwen Image 2.1と選んだLTX（2.3または2.5）、OpenCV、ComfyUI-LTXVideo、VideoHelperSuiteを用意します。StudioのInstall_Face_Repair.cmdで同じComfyUIに顔補修ノードと検出器を入れ、再起動後に「導入環境」で確認してください。",
+    "On the video ComfyUI server, set up Qwen Image 2.1 and the selected LTX model (2.3 or 2.5), OpenCV, ComfyUI-LTXVideo and VideoHelperSuite. Run Studio’s Install_Face_Repair.cmd for that server to add the repair nodes and detectors. Restart ComfyUI and check Setup inventory.")));
   const inventory = el("a", "", tr("必要なモデル名と配置先を保存（Markdown）", "Download model names and installation paths (Markdown)"));
   inventory.href = "/MODEL_INVENTORY.md";
   inventory.download = "MODEL_INVENTORY.md";
@@ -140,7 +154,7 @@ function faceRepairDialog(scene, clip, previous = {}) {
   p.append(status);
   const queue = btn(tr("補修を予約", "Queue repair"), async () => {
     if (!reference.reportValidity()) return;
-    const body = {cut: scene.id, source: clip.job, reference_name: reference.value,
+    const body = {cut: scene.id, source: clip.job, model: model.value, reference_name: reference.value,
       anchor_interval: Number(spacing.value), qwen_prompt: prompt.value};
     for (const [key, input] of Object.entries(inputs)) {
       if (!input.validity.valid) {

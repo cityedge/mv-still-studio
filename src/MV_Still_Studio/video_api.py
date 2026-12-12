@@ -147,14 +147,15 @@ def post(s,h,path,query,raw):
         import clip_recovery
         return clip_recovery.recover(s,pid,body["job"])
     if op=="msr-status":
-        ltx_msr = video_models.require_ltx().ltx_msr
+        ltx = video_models.require_ltx()
         with s.db() as c:
             s.project(c,pid)
-            cfg=video_models.effective(motion.project(c,pid)[0],"2.5")
+            cfg=video_models.effective(motion.project(c,pid)[0],body.get("model", "2.5"))
+        provider = ltx.reference_provider(cfg["options"])
         try:
-            return ltx_msr.availability(comfy.api(cfg['url'],"/object_info"),cfg['options'])
+            return provider.availability(comfy.api(cfg['url'],"/object_info"),cfg['options'])
         except Exception:
-            return {**ltx_msr.availability({},cfg['options']),"unreachable":True}
+            return {**provider.availability({},cfg['options']),"unreachable":True}
     if op=="cleanup-plan":
         with s.db(read_only=True) as c:
             s.project(c,pid)
@@ -198,7 +199,7 @@ def post(s,h,path,query,raw):
             if url not in infos:infos[url]=comfy.api(url,"/object_info")
             info=infos[url]
             if snap.get('video_reference',{}).get('enabled'):
-                ltx.ltx_msr.require(info,cfg['options'])
+                ltx.reference_provider(cfg['options']).require(info,cfg['options'])
             needed=[] if mode in ('rough','direct') else ['MVStudioNextSaveAV'] if item['route']!='draft' else []
             if mode=='final':needed.append('MVStudioNextLoadAV')
             if any(kind not in info for kind in needed):

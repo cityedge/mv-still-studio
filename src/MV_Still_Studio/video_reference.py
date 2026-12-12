@@ -14,7 +14,7 @@ def ensure_schema(c):
 
 
 def validate(data):
-    if not isinstance(data, dict) or set(data) - {"enabled", "name", *ltx_config.GUIDE_STRENGTHS}:
+    if not isinstance(data, dict) or set(data) - {"enabled", "name", *ltx_config.GUIDE_STRENGTHS, *ltx_config.FACE_ID_DEFAULTS}:
         raise ValueError("人物参照の設定が不正です / Invalid character reference")
     value = {**OFF, **data}
     if type(value["enabled"]) is not bool or not isinstance(value["name"], str):
@@ -24,12 +24,26 @@ def validate(data):
     for key in ltx_config.GUIDE_STRENGTHS:
         if key in value and (type(value[key]) not in (float, int) or not 0 <= value[key] <= 1):
             raise ValueError("Guide強度は0〜1の数値を指定してください / Guide strength must be a number from 0 to 1")
+    for key, minimum, maximum in (("face_id_lora_strength", 0, 2), ("face_id_guidance", 1, 10)):
+        if key in value and (type(value[key]) not in (float, int) or not minimum <= value[key] <= maximum):
+            raise ValueError(f"Best Face ID {key}: {minimum}〜{maximum} の数値を指定してください / Out of range")
     return value
 
 
-def effective(reference, cfg):
+def for_model(reference, cfg):
+    """Share the selected image, but keep unrelated controls out of the generation record."""
     if not reference.get("enabled"):
         return dict(OFF)
+    if str(cfg.get("options", {}).get("ltx_version")) == "2.3":
+        return {**ltx_config.FACE_ID_DEFAULTS,
+                **{k: v for k, v in reference.items() if k not in ltx_config.GUIDE_STRENGTHS}}
+    return {k: v for k, v in reference.items() if k not in ltx_config.FACE_ID_DEFAULTS}
+
+
+def effective(reference, cfg):
+    reference = for_model(reference, cfg)
+    if not reference["enabled"] or "face_id_guidance" in reference:
+        return reference
     return {**reference, **ltx_config.guide_strengths(cfg.get("options", {}), reference)}
 
 
@@ -44,6 +58,8 @@ def clip_reference(snap, mode):
     reference = snap.get("video_reference", OFF)
     if not reference.get("enabled"):
         return dict(OFF)
+    if "face_id_guidance" in reference:
+        return reference
     # Older snapshots omitted inherited strengths when they defaulted to 1.0.
     options = snap["config"].get("options", {})
     strengths = {key: options.get(key, 1.0) for key in ltx_config.GUIDE_STRENGTHS}
@@ -80,8 +96,6 @@ def snapshot(c, pid, row):
 def check(snapshot, cfg, root, cid=""):
     if not snapshot.get("enabled"):
         return
-    if str(cfg["options"].get("ltx_version", "2.3")) != "2.5":
-        raise ValueError("人物参照MSRはLTX 2.5専用です。シーンのモデルを確認してください / Character reference MSR requires LTX 2.5")
     blob = snapshot.get("blob", "")
     if not re.fullmatch(r"[a-f0-9]+\.[a-z0-9]+", blob) or not (root/"refs"/blob).is_file():
         name = snapshot.get("name", "")

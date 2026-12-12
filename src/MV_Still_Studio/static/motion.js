@@ -461,8 +461,8 @@ async function queueVideos(mode,entries,review=false,openSeeds=false,initial={},
   if(!p)p=openDlg(generationName(mode));
   p.append(el("p","info",plan.entries.every(item=>(item.mode||mode)==="direct")
     ?tr("作品サイズで8ステップ生成し、完成候補に保存します。ラフから生成する場合は、そのSeedを引き継ぎます。","Generate eight steps at project resolution and save a final candidate. Generating from a rough clip inherits its seed.")
-    :tr("1パスの仕上げには元のモデル・プロンプト・参照画像と、仕上げ予約時のMSR第2パスGuide強度を使います。ラフから続けるときは、元のモデル・入力と現在のプロンプトを使い、Seedは空欄ならラフから引き継ぎます。",
-    "Finishing pass 1 keeps its model, prompt and reference image. The MSR pass 2 guide strength is set when you queue the finish. Continuing a rough uses its model and input with the current prompt. Leave the seed blank to keep the rough seed.")));
+    :tr("1パスの仕上げには元のモデル・プロンプト・参照画像を使います。Best Face IDは両方の強度を引き継ぎ、MSRは仕上げ予約時の第2パスGuide強度を使います。ラフから続けるときは、元のモデル・入力と現在のプロンプトを使い、Seedは空欄ならラフから引き継ぎます。",
+    "Finishing pass 1 keeps its model, prompt, reference image and both Best Face ID strengths. The MSR pass 2 guide strength is set when you queue the finish. Continuing a rough uses its model and input with the current prompt. Leave the seed blank to keep the rough seed.")));
   const plans=el("div","generation-plan");
   for(const item of plan.entries) {
     const itemMode=item.mode||mode;
@@ -624,7 +624,7 @@ function sceneControls(s,video,utilities,tools) {
     const missingRef=ref?.enabled && !state.refs.includes(ref.name);
     const reference=sceneSetting(missingRef?tr("人物参照・画像未登録","Character ref · missing image"):tr("人物参照","Character ref"),()=>sceneReferenceDialog(s),ref?.enabled,
       missingRef?tr("素材の参照画像に登録してください：","Register this reference image: ")+ref.name:
-      ref?.enabled?"MSR · "+ref.name:tr("LTX 2.5の人物参照（MSR）","LTX 2.5 character reference (MSR)"),"reference-button");
+      (version==="2.3"?"Best Face ID":"MSR")+" · "+(ref?.enabled?ref.name:tr("人物参照","Character reference")),"reference-button");
     const padding=s.video_padding;
     const frames=sceneSetting(tr("追加フレーム","Extra frames"),()=>scenePaddingDialog(s),
       Object.values(padding?.overrides||{}).some(n=>n!=null),padding?paddingText(padding.effective):tr("作品の既定","Project default"),"padding-button");
@@ -770,18 +770,23 @@ function sceneModelDialog(s) {
   actions(p,btn(t("cancel"),closeDlg),save);
 }
 function msrReferenceText(ref) {
+  if(ref.face_id_guidance!=null)return "Best Face ID · "+ref.name+" · LoRA "+ref.face_id_lora_strength+
+    tr(" ／ 参照強度 "," / Reference guidance ")+ref.face_id_guidance;
   const first=tr("人物参照MSR：","Character reference MSR: ")+ref.name+" · "+tr("第1パス ","Pass 1 ")+ref.msr_guide1_strength;
   return ref.msr_guide2_strength==null?first:first+tr("／第2パス "," / Pass 2 ")+ref.msr_guide2_strength;
 }
 async function sceneReferenceDialog(s) {
   const owner=pid,original=s.video_reference||{enabled:false,name:""},readonly=!!state.project?.readonly;
   const model=s.video_model?.effective||state.video.cfg.default_model||"2.3";
-  const p=openDlg(s.id+" · "+tr("人物参照MSR", "Character reference MSR"));
-  p.append(el("p","info",tr("LTX 2.5の任意機能です。必要なシーンだけで使ってください。人物が似る一方、画質やカメラの動きが変わる場合があります。",
+  const faceID=model==="2.3",method=faceID?"Best Face ID":"MSR";
+  const p=openDlg(s.id+" · "+tr("人物参照","Character reference")+" "+method);
+  p.append(el("p","info",faceID?tr("LTX 2.3用です。正面に近い顔が大きく写った画像を1枚選びます。最も大きな顔を中心に自動で切り抜きます。",
+    "For LTX 2.3. Choose a clear, nearly frontal portrait. The largest detected face is cropped automatically."):
+    tr("LTX 2.5の任意機能です。必要なシーンだけで使ってください。人物が似る一方、画質やカメラの動きが変わる場合があります。",
     "Optional for LTX 2.5. Use on scenes that need it. Identity may improve while picture quality or camera motion can change.")));
   const enabled=el("input");enabled.type="checkbox";enabled.id="msr-enabled";enabled.checked=original.enabled;enabled.disabled=true;
   const label=el("label","checkline");label.append(enabled,el("span","",tr(" このシーンで人物参照を使う", " Use character reference for this scene")));p.append(label);
-  const reference=field(p,tr("参照画像1枚（pic1）","Reference image (pic1)"),"","select");reference.id="msr-reference";
+  const reference=field(p,faceID?tr("顔の参照画像","Face reference"):tr("参照画像1枚（pic1）","Reference image (pic1)"),"","select");reference.id="msr-reference";
   const names=()=>{reference.replaceChildren(option("",tr("画像を選択","Select an image")));for(const n of state.refs)reference.append(option(n,n));};
   names();if(original.name&&!state.refs.includes(original.name))reference.append(option(original.name,original.name+tr("（未登録）"," (missing)")));reference.value=original.name;
   const preview=el("img","msr-reference-preview");preview.alt=tr("選択した人物参照","Selected character reference");
@@ -793,7 +798,7 @@ async function sceneReferenceDialog(s) {
   const selectReference=()=>{
     show();
     if(!reference.value)enabled.checked=false;
-    else if(!preview.hidden&&available&&model==="2.5")enabled.checked=true;
+    else if(!preview.hidden&&available)enabled.checked=true;
     sync();
   };
   reference.onchange=selectReference;show();p.append(preview);
@@ -807,24 +812,33 @@ async function sceneReferenceDialog(s) {
     } finally {uploading=false;sync();}
   });
   const guides=el("div","msr-guide-fields"),inputs={};
-  const defaults=state.video.cfg.models["2.5"].options;
-  for(const [key,title] of [["msr_guide1_strength",tr("第1パスのGuide強度","Pass 1 guide strength")],
-                            ["msr_guide2_strength",tr("第2パスのGuide強度","Pass 2 guide strength")]]){
+  const defaults=faceID?{face_id_lora_strength:0.8,face_id_guidance:1}:state.video.cfg.models["2.5"].options;
+  const fields=faceID?[["face_id_lora_strength",tr("LoRA強度","LoRA strength"),0,2],
+                       ["face_id_guidance",tr("参照強度","Reference guidance"),1,10]]:
+                      [["msr_guide1_strength",tr("第1パスのGuide強度","Pass 1 guide strength"),0,1],
+                       ["msr_guide2_strength",tr("第2パスのGuide強度","Pass 2 guide strength"),0,1]];
+  for(const [key,title,min,max] of fields){
     const input=field(guides,title,String(original[key]??""));
-    input.type="number";input.min="0";input.max="1";input.step="0.01";
+    input.type="number";input.min=min;input.max=max;input.step="0.01";input.id=key;
     input.placeholder=String(defaults[key]);inputs[key]=input;
   }
+  if(faceID){
+    p.append(guides,el("p","info",tr("空欄はLoRA 0.8、参照強度 1.0。どちらも両パス共通です。参照強度を1.0より上げると、追加計算で生成時間が延びます。",
+      "Blank fields use LoRA 0.8 and guidance 1.0 for both passes. Guidance above 1.0 adds computation and takes longer.")),
+      el("p","info",tr("保存済み1パスの仕上げには、生成時の参照画像と強度を使います。変更を反映するには最初から生成してください。",
+      "Finishing a saved pass 1 keeps its original reference and strengths. Generate from scratch to use new settings.")));
+  }else{
   p.append(guides,el("p","info",tr("空欄のパスにはプロジェクトの設定値（欄内に表示）を使います。","An empty field uses the project value shown in that field.")));
   p.append(el("p","info",tr("第2パスの強度を変えて保存し、同じ候補の「この1パスを仕上げる」を押すと、元の参照画像と1パスの結果を使って比較できます。動画プロンプトでは参照人物を pic1 として指示できます。",
     "To compare pass 2 strengths, save a new value and choose “Finish this pass 1” on the same candidate. It reuses the original reference image and pass-1 result. You can refer to the person as pic1 in the video prompt.")));
+  }
   const status=el("p","info"),links=el("p","info");p.append(status,links);
-  if(model!=="2.5")p.append(el("p","warn",tr("このシーンはLTX ","This scene uses LTX ")+model+tr("です。人物参照を有効にするにはLTX 2.5に変更してください。",". Switch to LTX 2.5 to enable character reference.")));
   let available=false,checking=false,uploading=false;
   const sync=()=>{
     const busy=checking||uploading;
     reference.disabled=save.disabled=readonly||busy;
     if(upload)upload.disabled=busy;
-    enabled.disabled=readonly||busy||(!enabled.checked&&(!available||model!=="2.5"));
+    enabled.disabled=readonly||busy||(!enabled.checked&&!available);
     for(const input of Object.values(inputs))input.disabled=readonly||!enabled.checked;
   };
   enabled.onchange=sync;
@@ -834,19 +848,23 @@ async function sceneReferenceDialog(s) {
     status.textContent=tr("導入状況を確認中…","Checking installation…");
     let result;
     try {
-      result=await V("msr-status",{pid:owner});
+      result=await V("msr-status",{pid:owner,model});
       available=!!result.available;
     } finally {checking=false;sync();}
     if(!reference.isConnected||pid!==owner)return;
     status.className=available?"info":"warn";
-    status.textContent=available?tr("MSRノード・LoRAを確認しました。","MSR nodes and LoRA are available."):result.unreachable?tr("ComfyUIに接続できません。通常のプロジェクト閲覧はできます。","ComfyUI is unreachable. Project viewing remains available."):
-      tr("MSRは未導入です。有効なシーンの生成は開始されません。不足：","MSR is unavailable. Reference-enabled scenes cannot render. Missing: ")+result.missing.join(", ");
-    links.replaceChildren();for(const [text,url] of [["ComfyUI-LTX2.5-MSR",result.nodes_url],["MSR LoRA",result.models_url]]){const a=el("a","",text);a.href=url;a.target="_blank";a.rel="noopener";links.append(a,document.createTextNode(" · "));}
+    status.textContent=available?method+tr(" のノード・LoRAを確認しました。"," nodes and LoRA are available."):result.unreachable?tr("ComfyUIに接続できません。通常のプロジェクト閲覧はできます。","ComfyUI is unreachable. Project viewing remains available."):
+      method+tr(" は未導入です。有効なシーンの生成は開始されません。不足："," is unavailable. Reference-enabled scenes cannot render. Missing: ")+result.missing.join(", ");
+    links.replaceChildren();
+    if(faceID&&!available)links.append(document.createTextNode(result.install+tr(" で単独ノードと顔検出器を導入します。ComfyUI側にOpenCVが必要です。"," installs the standalone nodes and detector. OpenCV is required in ComfyUI.")),el("br"));
+    const resources=faceID?[[method+" LoRA",result.models_url]]:[["ComfyUI-LTX2.5-MSR",result.nodes_url],["MSR LoRA",result.models_url]];
+    for(const [text,url] of resources){const a=el("a","",text);a.href=url;a.target="_blank";a.rel="noopener";if(links.lastElementChild?.tagName==="A")links.append(" · ");links.append(a);}
+    if(!available)links.append(el("br"));
     if(!available)links.append(document.createTextNode(tr("LoRAはComfyUIのmodels/lorasへ配置し、ノード導入後に再起動してください。","Place the LoRA in ComfyUI models/loras and restart after installing the nodes.")));
   };
   const save=btn(t("save"),async()=>{
     if(pid!==owner)throw Error(tr("プロジェクトが変わりました","Project changed"));
-    if(enabled.checked&&!original.enabled&&(!available||model!=="2.5"))throw Error(tr("MSRの導入とモデルを確認してください","Check MSR installation and model"));
+    if(enabled.checked&&!original.enabled&&!available)throw Error(tr("人物参照の導入状況を確認してください","Check character reference installation"));
     const updated={...original,enabled:enabled.checked,name:reference.value};
     if(enabled.checked)for(const [key,input] of Object.entries(inputs)){
       if(!input.reportValidity())return;
@@ -1087,9 +1105,9 @@ function videoStrip(s,strip,candidates) {
       const pending=btn("",open,"pending video-pending");
       videoProgressContent(pending,x);box.append(pending);
     } else box.append(btn(t(({failed:"failed",cancelled:"cancelled"})[x.status]||x.status),open,"pending"));
-    const caption=x.repair?tr("完成動画 · 顔補修","Final clip · Face repair"):
+    const caption=x.repair?"LTX "+x.model+" · "+tr("完成動画 · 顔補修","Final clip · Face repair"):
       x.external?tr("取り込み","Imported")+" · "+x.external.path.split("/").pop():
-      "LTX "+(x.model||"2.3")+(x.end_still?" · FLF2V":x.t2v?" · T2V":" · I2V")+(x.reference?.enabled?" · MSR":"")+" · "+mode+" · …"+String(x.seed).slice(-5);
+      "LTX "+(x.model||"2.3")+(x.end_still?" · FLF2V":x.t2v?" · T2V":" · I2V")+(x.reference?.enabled?(x.reference.face_id_guidance!=null?" · Best Face ID":" · MSR"):"")+" · "+mode+" · …"+String(x.seed).slice(-5);
     box.append(el("small","",caption));
     const stats=[];
     if(x.size) stats.push(x.size.join("×"));

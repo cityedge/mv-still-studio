@@ -1,5 +1,15 @@
 # MV Still Studio リリースノート
 
+## 2.5.0 — LTX 2.3の人物参照と顔補修
+
+- **LTX 2.3で人物を参照**　シーンの「人物参照」でBest Face IDを使えます。参照画像の中で最も大きな顔を検出して切り抜きます。LoRA強度は **0.8**、参照強度は **1.0** が初期値です。どちらもシーンごとに変更でき、保存した1パスを仕上げるときは当時の画像と両方の強度を引き継ぎます。[人物参照の使い方](docs/user-manual/04-video.md#動画で人物を参照する)
+- **完成動画の顔補修**　「顔を補修」を開くと、そのシーンの動画モデルが選ばれます。元動画の生成モデルにかかわらず、補修ごとにLTX 2.3／2.5を選択できます。[顔補修の手順](docs/user-manual/04-video.md#完成動画の顔を補修する)
+- **企画スキルとStudioの連携**　企画ZIPや差分JSONで人物参照を指定してもシーンの動画モデルを維持します。LTX 2.3はBest Face ID、LTX 2.5はMSRを使います。企画スキルは両方式が混在するカット表の画像名と動画文を検査できます。
+
+**Best Face IDの導入**　必要な方だけ `Install_Best_Face_ID.cmd` で同梱の単独ノードと顔検出器を導入し、動画用ComfyUIにOpenCVと[専用LoRA](docs/user-manual/MODEL_INVENTORY.md)を用意してください。ComfyUIを再起動し、Studioの「導入環境」で確認します。BFSNodes一式は不要です。
+
+**旧GGUF構成で制作中の方へ**　[Studio 2.3.0](https://github.com/cityedge/mv-still-studio/releases/tag/v2.3.0) はLTX 2.3の旧GGUF構成を標準でサポートする最終版として、今後も配布を継続します。2.4.0以降はINT8 ConvRotが標準です。旧構成の保存済み1パスを仕上げるには当時のモデルとノードが必要です。
+
 ## 2.4.0 — LTX 2.3の標準モデル刷新と生成機能の拡充
 
 - **LTX 2.3の標準モデルを刷新**　動画モデルとGemma 3をINT8 ConvRotに変更しました。標準構成ではComfyUI-GGUFの追加は不要です。[必要な6ファイルと配置先](docs/user-manual/MODEL_INVENTORY.md)を確認してください。

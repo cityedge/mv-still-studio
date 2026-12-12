@@ -270,7 +270,6 @@ def parse_input(raw, *, completed=False):
 
 
 def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,completed=False):
-    default_model = None
     if from_import and initialize_canvas:
         motion.import_canvas(c, pid, rows)
     nextord=c.execute("SELECT coalesce(max(ord),0)+1 FROM cuts WHERE pid=?",(pid,)).fetchone()[0]
@@ -328,12 +327,7 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,com
             reference = video_reference.settings(old) if old else dict(video_reference.OFF)
             if not name and not reference["enabled"]:
                 continue
-            model = record(c,pid,cid)["video_model"] or ""
             if name:
-                if default_model is None:
-                    default_model = motion.project(c,pid)[0]["default_model"]
-                if (model or default_model) != "2.5":
-                    model = "2.5"
                 if not preview and not c.execute("SELECT 1 FROM refs WHERE pid=? AND name=?", (pid,name)).fetchone():
                     folder = DATA / "refs"
                     source = (folder / name).resolve()
@@ -341,8 +335,8 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,com
                         asset(c, pid, name, source.read_bytes())
                 reference["name"] = name
             reference["enabled"] = bool(name)
-            c.execute("UPDATE cuts SET video_reference=?,video_model=? WHERE pid=? AND id=?",
-                      (dump(reference),model,pid,cid))
+            # The reference filename is portable across LTX models. Keep the scene's model.
+            c.execute("UPDATE cuts SET video_reference=? WHERE pid=? AND id=?", (dump(reference),pid,cid))
 
 
 def asset(c,pid,name,data,*,preview=False,created=None,keep_existing=False):

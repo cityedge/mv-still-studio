@@ -33,7 +33,9 @@ def signature(graph):
 
 
 def video_label(config, reference):
-    return 'LTX '+video_models.config_version(config)+(' · MSR' if reference.get('enabled') else '')
+    version = video_models.config_version(config)
+    method = 'Best Face ID' if version == '2.3' else 'MSR'
+    return 'LTX '+version+(' · '+method if reference.get('enabled') else '')
 
 
 def video_graph(config, reference, t2v=False, flf2v=False):
@@ -124,8 +126,6 @@ def collect(studio, c, pid, root, runtime):
                 label += ' · Demucs'
                 if not stem_state['stem']:
                     issues.append('現在の原曲に対応する分離WAVがありません / No isolated vocal track for this song')
-            if reference.get('enabled') and video_models.config_version(config) != '2.5':
-                issues.append('MSRはLTX 2.5専用です / MSR requires LTX 2.5')
             ltx = video_models.require_ltx()
             full = video_graph(config, reference, t2v, flf2v)
             graph = ltx.stage(full, 'draft', 'inventory', 'inventory')

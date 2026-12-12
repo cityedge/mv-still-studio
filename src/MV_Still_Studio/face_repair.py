@@ -19,7 +19,7 @@ import video_progress
 
 APP = Path(__file__).resolve().parent
 INSTALL = "Install_Face_Repair.cmd"
-METHOD = "qwen21-ltx25"
+METHODS = {"2.3": "qwen21-ltx23", "2.5": "qwen21-ltx25"}
 TEMPLATE = APP / "comfy_nodes" / "mv_studio_face_fix" / "workflow_api.json"
 ANCHOR_INTERVALS = (8, 16, 24, 32, 48, 64, 96, 120)
 REFERENCE_INSTRUCTION = (
@@ -60,10 +60,9 @@ def redraw_prompt(repair):
 
 
 def workflow(options, repair=None):
+    from ltx_graph import video_loaders
     graph = json.loads(TEMPLATE.read_text(encoding="utf-8"))
-    for node, field, key in (("5285:215", "unet_name", "diffusion_model_name"),
-                             ("5285:216", "clip_name", "clip_name1"), ("5285:256", "vae_name", "vae_name")):
-        graph[node]["inputs"][field] = options[key]
+    graph["5285:215"], graph["5285:216"], graph["5285:256"] = video_loaders(options)
     if repair:
         prepare = graph["5370"]["inputs"]
         prepare["crop_padding"] = repair["crop_padding"]
@@ -126,7 +125,10 @@ def recipe(s, c, pid, body):
     if not source.is_file():
         raise ValueError("元動画がありません / Source video missing")
     cfg, audio, _ = motion.project(c,pid)
-    cfg = video_models.effective(cfg,"2.5")
+    # The source supplies timing and pixels only. A repair override lasts for this job.
+    selected = video_models.version(body["model"]) if "model" in body else video_models.override(cut)
+    cfg = video_models.effective(cfg, selected)
+    model = video_models.config_version(cfg)
     fields=json.loads(cut["fields"])
     fit=motion.boundary_timing.fit(row,fields,cfg,audio)
     if parent.get("external"):
@@ -136,7 +138,7 @@ def recipe(s, c, pid, body):
     if fit:a,b=fit["target"]
     if project_store.MANAGER:
         cfg.pop("url",None)
-    repair = {"method": METHOD, "source": row["job"], "source_sha256": project_store.digest(source), **settings(body)}
+    repair = {"method": METHODS[model], "source": row["job"], "source_sha256": project_store.digest(source), **settings(body)}
     name = body.get("reference_name", "")
     if not isinstance(name, str):
         raise ValueError("参照画像を選び直してください / Select a reference image")
@@ -222,7 +224,7 @@ def render(s,row,server):
     def report(text):
         s.update_job("clips", job, detail=text)
     repair = snap["face_repair"]
-    if repair.get("method") != METHOD:
+    if repair.get("method") != METHODS[video_models.config_version(snap["config"])]:
         raise ValueError("旧方式の予約です。元動画から補修を予約してください / Queue a new repair from the source clip")
     report("元動画を準備中 / Preparing source clip")
     count = snap["b"] - snap["a"]

@@ -1,5 +1,18 @@
 # Third-party notices / 第三者表示
 
+## Best Face ID · optional ComfyUI nodes (GPL-3.0)
+
+The independent `mv_studio_best_face_id` add-on includes source from
+[alisson-anjos/ComfyUI-BFSNodes](https://github.com/alisson-anjos/ComfyUI-BFSNodes/tree/4ea441825732e0c3966d594db8220cfdd4daa8bc).
+On 2026-12-12 we separated the identity nodes, removed unused ArcFace/projector helpers,
+changed registration and added face cropping. The complete add-on source is provided under
+[GPL-3.0](src/MV_Still_Studio/comfy_nodes/mv_studio_best_face_id/LICENSE) with the upstream NOTICE.
+The Studio MIT license does not cover this add-on. Model weights are separate downloads.
+
+この単独ノードはGPL-3.0です。Studio本体はComfyUIのAPI経由で利用します。
+LoRAは[作者の配布ページ](https://huggingface.co/Alissonerdx/LTX-Best-Face-ID)から別途取得してください。
+商用利用の条件は作者にご確認ください。ArcFace ProjectorやInsightFaceを使用しません。
+
 ## VRGameDevGirl AI Video Builder
 
 Upstream copyright notice for VRGameDevGirl AI Video Builder

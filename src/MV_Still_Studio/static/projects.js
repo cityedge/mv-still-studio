@@ -272,8 +272,8 @@ function projectRequirementsDialog() {
     for(const [group,title] of Object.entries(titles)){
       const section=el('section');section.append(el('h3','',title));
       if(group==='resume')section.append(el('p','info',tr(
-        '生成当時の保存ワークフローを確認します。現在のモデルやMSR設定を変えても、再開に必要な構成は変わりません。',
-        'Uses the workflow saved at generation time. Changing the current model or MSR setting does not change resume requirements.')));
+        '生成当時の保存ワークフローを確認します。現在のモデルや人物参照設定を変えても、再開に必要な構成は変わりません。',
+        'Uses the workflow saved at generation time. Changing the current model or character reference does not change resume requirements.')));
       if(group==='post')section.append(el('p','info',tr('超解像は、実行する場合に選択中のモデルが必要です。','The selected upscaler is needed only when running upscaling.')));
       const rows=report.rows.filter(r=>r.group===group);
       if(!rows.length)section.append(el('p','info',tr('該当なし','None')));

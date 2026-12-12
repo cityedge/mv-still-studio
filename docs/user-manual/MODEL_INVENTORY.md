@@ -23,8 +23,8 @@
 | 最初の1シーンを開始画像から指定解像度の動画まで作る | **Qwen Image 2.1 標準の3ファイル ＋ LTX 2.5 標準の5ファイル ＋ 動画共通の2つのノードパック ＋ FFmpeg／ffprobe** |
 | 静止画だけを作る | 下記の静止画モデルから1系統。人物参照・編集の対応範囲はモデル別 |
 | 外部で作った開始画像から動画を作る／T2Vで動画を作る | 使用するLTXの一式と動画共通のノード・ツール。静止画モデルの取得は任意 |
-| 動画の人物を参照写真に合わせる | LTX 2.5一式に「動画の人物参照 MSR」の1ファイルと1ノードパックを追加 |
-| 生成・取り込み済みの動画の顔を補修する | 動画の接続先にQwen Image 2.1、LTX 2.5（映像）、単独の顔補修ノード・OpenCV、ComfyUI-LTXVideo、VideoHelperSuite。Studio側にFFmpeg／ffprobe |
+| 動画の人物を参照写真に合わせる | 2.5はMSR、2.3はBest Face IDの各LoRAとノードを追加 |
+| 生成・取り込み済みの動画の顔を補修する | 動画の接続先にQwen Image 2.1、補修に使うLTX 2.3または2.5（映像）、単独の顔補修ノード・OpenCV、ComfyUI-LTXVideo、VideoHelperSuite。Studio側にFFmpeg／ffprobe |
 | 歌唱シーン用に原曲のボーカルを分離する | Studio側の `Install_Demucs.cmd` でCPU版Demucsとhtdemucsを導入。分離済みWAVを含む作品ではそのまま使えます。 |
 | 完成クリップ・完成MVを超解像する | Real-ESRGANをStudio側、またはKandinsky高速版を既定のComfyUI側に導入。どちらもStudio側にFFmpeg／ffprobeが必要 |
 | 外部で作った静止画・動画を取り込み、MVを書き出す | StudioとFFmpeg／ffprobe。生成モデルの取得は不要 |
@@ -130,6 +130,15 @@ LTX 2.3の標準構成は次の6本と動画共通2パックです。拡散モ�
 | 拡散モデル | `models/diffusion_models/ltx-2.3-22b-distilled-1.1-Q4_K_M.gguf` | [Unslothのdistilled-1.1 GGUF](https://huggingface.co/unsloth/LTX-2.3-GGUF/tree/main/distilled-1.1) |
 | Gemma 3 12B Sikaworld版 | `models/text_encoders/gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition.safetensors` | [Sikaworld1990のLTX向けGemma](https://huggingface.co/Sikaworld1990/gemma-3-12b-it-abliterated-sikaworld-high-fidelity-edition-Ltx-2/tree/main) |
 
+### LTX 2.3の動画の人物参照 Best Face ID（任意）
+
+1. LTX 2.3が動くComfyUIで、OpenCVの `FaceDetectorYN` が利用できることを確認します。
+2. Studio直下の **Install_Best_Face_ID.cmd** を実行し、動画用ComfyUIの `main.py` があるフォルダーを指定します。単独ノードが `custom_nodes/mv_studio_best_face_id/` に入り、顔検出器 `assets/face_detection_yunet_2023mar.onnx` が配置されます。顔補修の導入済みファイルも再利用でき、不足時はダウンロードしてハッシュを照合します。
+3. [作者の配布ページ](https://huggingface.co/Alissonerdx/LTX-Best-Face-ID/tree/main)から通常の顔写真用LoRAを取得し、`models/loras/Best_FaceID_v1.0_LoRA.safetensors` に置きます。CharacterSheet版、ArcFace Projector、InsightFace、BFSNodes一式、顔補修のインストールは不要です。
+4. ComfyUIを再起動し、Studioの「導入環境」で **LTX 2.3 · Best Face ID** を確認します。以前の試験ノードだけでは動きません。
+
+単独ノードはGPL-3.0で配布します。LoRAは別配布です。商用利用条件は[作者の案内](https://huggingface.co/Alissonerdx/LTX-Best-Face-ID/discussions/20)と[LTX-2のライセンス](https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2)をご確認ください。StudioではこのLoRAの商用利用許諾を確認できていません。
+
 ### LTX 2.5の動画の人物参照 MSR（標準）
 
 LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を追加します。人物参照を有効にしたシーンと、MSR付きで保存した1パスを仕上げる場合に使います。人物の顔写真1枚は作品で用意し、Studioでシーンに指定します。[LiconStudioのMSR V2重み](https://huggingface.co/LiconStudio/LTX-2.5-Multiple-Subject-Reference/tree/main)
@@ -143,11 +152,12 @@ LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を�
 | 用途 | 配置先・導入方法 |
 | --- | --- |
 | 代表フレームを描き直す | 動画の接続先の `models/diffusion_models/qwen_image_2.1_int8_convrot.safetensors`、`models/text_encoders/qwen3vl_8b_w4a8.safetensors`、`models/vae/qwen_image_2.1_vae_bf16.safetensors` |
-| 動画に戻す | 同じ接続先の `models/diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors`、`models/text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors`、`models/vae/ltx-2.5-video-vae-conv-bf16.safetensors`（標準構成）。実行時は作品のLTX 2.5モデル設定を使います。 |
+| 動画に戻す（LTX 2.5） | `models/diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors`、`models/text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors`、`models/vae/ltx-2.5-video-vae-conv-bf16.safetensors` |
+| 動画に戻す（LTX 2.3） | `models/diffusion_models/ltx-2.3-22b-distilled-1.1_transformer_only_int8_convrot.safetensors`、`models/text_encoders/gemma_3_12B_it_int8_convrot.safetensors`、`models/text_encoders/ltx-2.3_text_projection_bf16.safetensors`、`models/vae/LTX23_video_vae_bf16.safetensors` |
 | 顔の追跡と合成 | `Install_Face_Repair.cmd` を実行し、動画生成用ComfyUIを指定します。`custom_nodes/mv_studio_face_fix/` に単独ノード、ライセンスとワークフローが入ります。ComfyUIのPythonでOpenCV（`cv2`）が必要です。未導入の場合はそのPythonに `opencv-python` を導入します。 |
 | 検出器 | 初回セットアップで小型の検出器を取得し、SHA-256を照合します。`custom_nodes/mv_studio_face_fix/assets/` に `opencv_face_deploy.prototxt`、`opencv_face_res10_fp16.caffemodel`、`face_detection_yunet_2023mar.onnx` が入ります。 |
 
-静止画用と動画用でComfyUIを分けている場合も、動画用から上記6ファイルを読み込めるようにしてください。顔補修の参照画像はQwenが読み取るため、MSR LoRAの追加は不要です。Z-Image、Inpainting LoRA、VRGDGノード集も省略できます。
+動画用のComfyUIにQwenの3ファイルと、補修に使うLTXの一方を用意します。標準モデルでは2.5なら計6ファイル、2.3なら計7ファイルです。実行時は作品の選択モデルに対応する設定を使用します。顔補修だけなら音声VAEと潜在アップスケーラーは不要です。参照画像はQwenが読み取るため、MSR LoRAの追加も不要です。Z-Image、Inpainting LoRA、VRGDGノード集も省略できます。
 
 対象のComfyUIを再起動し、「導入環境」の **Qwen Image 2.1 + LTX 2.5 · Face repair** を開くと、接続先ごとに公開されているノード・モデルを確認できます。検出器3ファイルはインストーラーが照合します。検出器の読み込みに失敗した場合は、同じComfyUIを指定してインストーラーを再実行してください。
 
@@ -161,6 +171,7 @@ LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を�
 | LTX動画共通・1パス保存／再開と試運転 | `custom_nodes/mv_studio_next/` | Studio同梱。配布ルートの `Setup.cmd` または `Install_LTX_Nodes.cmd` で導入。目印は `MVStudioNextSaveAV`、`MVStudioNextLoadAV`、`MVStudioNextTrialVideo` |
 | QwenのGGUF構成、LTX 2.3の旧GGUF構成 | `custom_nodes/ComfyUI-GGUF/` | [city96のComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) · `UnetLoaderGGUF`、2.3の旧構成では `DualCLIPLoaderGGUF` も使用 |
 | Animaの人物参照（Ref-Adapter / SnapRef） | `custom_nodes/ComfyUI-Anima-Ref-Adapter/` | [ArcAnimaのRef Adapter](https://github.com/ArcAnima/ComfyUI-Anima-Ref-Adapter) · `AnimaRefAdapter` |
+| LTX 2.3のBest Face ID | `custom_nodes/mv_studio_best_face_id/` | Install_Best_Face_ID.cmd · `MVStudioFaceIDCrop`、`MVStudioBestFaceID` |
 | LTX 2.5のMSR | `custom_nodes/ComfyUI-LTX2.5-MSR/` | [LiconStudioのMSRノード](https://github.com/liconstudio/ComfyUI-LTX2.5-MSR) · `ComfyUILTX25MSRICLoRALoader`、`ComfyUILTX25MSRMultiReferenceGuide` |
 | 完成動画の顔補修 | `custom_nodes/mv_studio_face_fix/`、`custom_nodes/ComfyUI-LTXVideo/`、VideoHelperSuite | 同梱の `MVStudioFacePrepare`・`MVStudioFaceComposite`、[ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo) の `LTXVLoopingSampler`、VHSの動画入出力 |
 

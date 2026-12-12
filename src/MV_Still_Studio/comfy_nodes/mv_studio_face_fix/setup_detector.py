@@ -12,10 +12,12 @@ FILES = {
     "opencv_face_res10_fp16.caffemodel": "510ffd2471bd81e3fcc88a5beb4eae4fb445ccf8333ebc54e7302b83f4158a76",
 }
 
-def install(cache_dirs=()):
+def install(cache_dirs=(), *, yunet_only=False):
     folder = Path(__file__).resolve().parent / "assets"
     folder.mkdir(exist_ok=True)
     for name, expected in FILES.items():
+        if yunet_only and not name.endswith(".onnx"):
+            continue
         target = folder / name
         if target.is_file() and sha256(target.read_bytes()).hexdigest() == expected:
             continue
@@ -36,4 +38,4 @@ def install(cache_dirs=()):
         print(f"Installed {name}")
 
 if __name__ == "__main__":
-    install([Path(p) for p in sys.argv[1:]])
+    install([Path(p) for p in sys.argv[1:] if p != "--yunet-only"], yunet_only="--yunet-only" in sys.argv)

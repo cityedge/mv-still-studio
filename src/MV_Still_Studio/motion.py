@@ -303,7 +303,7 @@ def generation_plan(c,pid,body,root):
                 raise ValueError(cid+"：音源または区間が変更済み。1パスを作り直してください / Render a new draft for the current timing")
             reference=snap.get("video_reference",{})
             video_reference.check(reference,snap["config"],root,cid)
-            if reference.get("enabled"):
+            if reference.get("enabled") and video_models.config_version(snap["config"]) == "2.5":
                 snap["video_reference"]=video_reference.finish_reference(
                     reference,video_reference.settings(row),cfg["models"]["2.5"]["options"])
             saved_seed=ltx_config.saved_pass2_seed(root/"jobs"/parent/"full.json")
@@ -359,7 +359,7 @@ def generation_plan(c,pid,body,root):
         imported=still_snapshot.get("external")
         if imported: snap["image_external"]=imported["path"]
         if flf: check_saved_images(root,snap,cid)
-        snap["video_reference"]=video_reference.for_stage(current_reference,mode)
+        snap["video_reference"]=video_reference.for_stage(video_reference.for_model(current_reference,scene_cfg),mode)
         source=reviewed_source(cid,still,still_snapshot,f)
         snap.update(video_source_image=source,reviewed=bool(source),video_direction_ja=f.get("video_direction_ja",""))
         if rough_id:snap["source_rough"]=rough_id
@@ -465,10 +465,11 @@ def decorate(c,pid,cuts,root):
             card["started_at"] = r["started_at"] if "started_at" in r.keys() else None
         if "face_repair" in snap:
             repair = snap["face_repair"]
-            if repair.get("method") == face_repair.METHOD and "qwen_prompt" not in repair:
+            if repair.get("method") in face_repair.METHODS.values() and "qwen_prompt" not in repair:
                 repair["qwen_prompt"] = face_repair.redraw_prompt(repair)
             s["clips"].append({**card,"repair":repair,
-                               "parent":r["parent"],"model":"2.5","detail":r["detail"],"elapsed_ms":r["elapsed_ms"],
+                               "parent":r["parent"],"model":video_models.config_version(snap["config"]),
+                               "detail":r["detail"],"elapsed_ms":r["elapsed_ms"],
                                "stale":not fit and stale(snap,s["f"],cfg,audio)})
             continue
         if "external" in snap:

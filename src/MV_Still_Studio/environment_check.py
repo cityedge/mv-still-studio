@@ -35,6 +35,8 @@ PACKAGES = {
 
 
 def node_package(kind):
+    if kind in ("MVStudioFaceIDCrop", "MVStudioBestFaceID"):
+        return "Studio · Install_Best_Face_ID.cmd", ""
     if kind in ("MVStudioFacePrepare", "MVStudioFaceComposite"):
         return "Studio · " + face_repair.INSTALL, ""
     if kind == "LTXVLoopingSampler":
@@ -123,19 +125,25 @@ def ltx_bundles():
                 required.update(ltx.stage(graph, "final", "check", "check"))
             result.append({"id": "ltx"+version+"-"+stage, "group": "video", "label": "LTX "+version+" · INT8 ConvRot",
                            "subtitle": title, "graph": required, "media": True})
-        if version == "2.5":
-            snap["video_reference"] = {"enabled": True}
-            graph = ltx.ltx_graph.build(snap, options, "", Path("."), (384, 192), 0, 97)
-            required = ltx.stage(graph, "draft", "check", "check")
-            required.update(ltx.stage(graph, "final", "check", "check"))
-            result.append({"id": "ltx25-msr", "group": "optional", "label": "LTX 2.5 · MSR",
-                           "subtitle": ["人物参照（両パス）", "Character reference (both passes)"], "graph": required, "media": True})
-    result.append({"id":"face-repair","group":"optional","label":"Qwen Image 2.1 + LTX 2.5 · Face repair",
+        snap["video_reference"] = {"enabled": True}
+        graph = ltx.ltx_graph.build(snap, options, "", Path("."), (384, 192), 0, 97)
+        required = ltx.stage(graph, "draft", "check", "check")
+        required.update(ltx.stage(graph, "final", "check", "check"))
+        feature = {"id": "ltx25-msr", "group": "optional", "label": "LTX 2.5 · MSR",
+                   "subtitle": ["人物参照（両パス）", "Character reference (both passes)"], "graph": required, "media": True}
+        if version == "2.3":
+            feature.update(id="ltx23-face-id", label="LTX 2.3 · Best Face ID", install=ltx.ltx_face_id.INSTALL,
+                           setup_note=["動画生成用のComfyUIにOpenCVと単独ノード（YuNet付き）を導入し、Best Face IDのLoRAをmodels/lorasへ配置後、再起動してください。",
+                                       "Install OpenCV and the standalone nodes with YuNet, put the Best Face ID LoRA in models/loras and restart the video ComfyUI server."])
+        result.append(feature)
+    for version in ("2.5", "2.3"):
+        result.append({"id":"face-repair" if version == "2.5" else "face-repair-23",
+                   "group":"optional","label":f"Qwen Image 2.1 + LTX {version} · Face repair",
                    "subtitle":["完成動画の顔を補修","Repair a face in a final clip"], "media":True,
                    "install": face_repair.INSTALL,
                    "setup_note": ["動画生成用のComfyUIにQwenとLTXのモデル、VideoHelperSuite、ComfyUI-LTXVideo、OpenCVを用意します。インストーラーが単独ノードと顔検出器を配置します。ComfyUIを再起動して再確認してください。検出器ファイルの照合はインストール時に行います。",
                                   "Install the Qwen and LTX models, VideoHelperSuite, ComfyUI-LTXVideo and OpenCV on the video server. The installer places the standalone nodes and verifies the face detectors. Restart that ComfyUI server and check again."],
-                   "graph":face_repair.workflow(ltx.model_options({"ltx_version":"2.5"}))})
+                   "graph":face_repair.workflow(ltx.model_options({"ltx_version":version}))})
     return result
 
 

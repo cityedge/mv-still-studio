@@ -13,6 +13,7 @@ MSR_LORA = "LTX-2.5-Licon-MSR-V2.safetensors"
 MSR_REPO = "https://github.com/liconstudio/ComfyUI-LTX2.5-MSR"
 MSR_MODELS = "https://huggingface.co/LiconStudio/LTX-2.5-Multiple-Subject-Reference"
 GUIDE_STRENGTHS = {"msr_guide1_strength": 0.4, "msr_guide2_strength": 0.6}
+FACE_ID_DEFAULTS = {"face_id_lora_strength": 0.8, "face_id_guidance": 1.0}
 MSR_DEFAULTS = {"msr_lora_name": MSR_LORA, "msr_lora_strength": 1.0,
                 **GUIDE_STRENGTHS}
 
