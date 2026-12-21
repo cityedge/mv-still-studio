@@ -93,7 +93,7 @@ def import_canvas(c, pid, rows):
         return
     ratio = ratios.pop()
     # SRT-first imports contain placeholder scenes with empty prompts.
-    started = c.execute("SELECT 1 FROM cuts WHERE pid=? AND length(json_extract(fields,'$.image_prompt'))>0 LIMIT 1",
+    started = c.execute("SELECT 1 FROM cuts WHERE pid=? AND json_extract(fields,'$.cutin_ms') IS NULL AND length(json_extract(fields,'$.image_prompt'))>0 LIMIT 1",
                         (pid,)).fetchone()
     if not started:
         still, (width, height) = video_models.CANVAS_PRESETS[ratio]
@@ -192,6 +192,8 @@ def validate_request(c, pid, body, cfg):
 
 def stale(snap,f,cfg,audio):
     if snap.get("external"): return False
+    # Untimed footage remains usable after a change to the requested shot length.
+    if "cutin_ms" in f: return "cutin_ms" not in snap
     try:
         a,b=interval(f,cfg)
         timing=(a,b,cfg["fps"])!=(snap["a"],snap["b"],snap["config"]["fps"])
@@ -200,7 +202,13 @@ def stale(snap,f,cfg,audio):
         return True
 
 
+def length_changed(snap,f,cfg):
+    return "cutin_ms" in f and (snap["config"]["fps"] != cfg["fps"] or
+            snap["b"]-snap["a"] != video_format.frame(f["cutin_ms"],cfg["fps"]))
+
+
 def context_changed(snap,f,cfg):
+    if length_changed(snap,f,cfg): return True
     old=snap["config"]
     # Effective guide strengths are compared per stage, after scene overrides.
     model_keys=(old["options"].keys() | cfg["options"].keys()).difference(ltx_config.GUIDE_STRENGTHS)
@@ -267,9 +275,7 @@ def generation_plan(c,pid,body,root):
     """Resolve every scene before queueing; random seeds are assigned only on commit."""
     cfg,audio,_=project(c,pid)
     modes=validate_request(c,pid,body,cfg)
-    if not audio or not (root/"audio"/audio).is_file() or not timeline.load(c,pid)[0]:
-        raise ValueError("原曲とMV用SRTを登録してください / Set the audio and timeline")
-    total=round(media.duration(root/"audio"/audio)*cfg["fps"])
+    total=None
     stem_state=vocal_stems.status(c,pid,audio,root)
     entries=[];warnings=[];seen=set()
     for entry,mode in zip(body["entries"],modes):
@@ -281,16 +287,29 @@ def generation_plan(c,pid,body,root):
         scene_cfg=video_padding.effective(video_models.scene_config(cfg,row),row)
         requested_model=video_models.config_version(scene_cfg)
         current_reference=video_reference.snapshot(c,pid,row)
-        a,b=interval(f,scene_cfg)
-        if a>=b or b>total:
+        untimed="cutin_ms" in f
+        if untimed:
+            a,b=0,video_format.frame(f["cutin_ms"],scene_cfg["fps"])
+            timing={"cutin_ms":f["cutin_ms"],"audio":""}
+            if not b:
+                raise ValueError(cid+"：1フレーム以上の生成尺が必要です / Request at least one frame")
+        else:
+            if total is None:
+                if not audio or not (root/"audio"/audio).is_file() or not timeline.load(c,pid)[0]:
+                    raise ValueError("原曲とMV用SRTを登録してください / Set the audio and timeline")
+                total=round(media.duration(root/"audio"/audio)*cfg["fps"])
+            a,b=interval(f,scene_cfg)
+            timing={"start":int(f["start_ms"]),"end":int(f["end_ms"]),"audio":audio}
+        if not untimed and (a>=b or b>total):
             raise ValueError(cid+"：音源の範囲・尺を確認 / Cue outside audio or shorter than one frame")
         explicit=entry.get("restart") or any(k in entry for k in ("still","end_still","rough"))
         parent=(entry.get("draft") or (None if explicit else row["draft_pick"])) if mode=="final" else None
         if parent:
             draft=c.execute("SELECT * FROM clips WHERE pid=? AND cut=? AND job=? AND mode='draft' AND status='done'",(pid,cid,parent)).fetchone()
             # Keep the adopted render for playback; its latent belongs to the old song interval.
-            if draft and not entry.get("draft") and boundary_timing.fit(draft,f,cfg,audio):
-                parent=None
+            if draft and not entry.get("draft"):
+                if boundary_timing.fit(draft,f,cfg,audio) or (untimed and length_changed(json.loads(draft["snap"]),f,cfg)):
+                    parent=None
         if parent:
             if not draft or not draft["cache"] or not project_store.asset_path(root,draft["cache"]).is_file() or not (root/"jobs"/parent/"full.json").is_file():
                 raise ValueError(cid+"：採用した1パスの中間データがありません。1パスを作り直すか採用を解除してください / Select a draft with a saved checkpoint, or clear its choice")
@@ -315,6 +334,7 @@ def generation_plan(c,pid,body,root):
                            or ltx_config.pass1_dimensions(saved_cfg)!=ltx_config.pass1_dimensions(scene_cfg))
             snap.pop("handles",None)
             entries.append({"id":cid,"mode":mode,"route":"draft","source":parent,"snap":snap,"timing_fit":fit,"current_reference":video_reference.effective(current_reference,scene_cfg),"current_padding":video_padding.values(scene_cfg),"scale_changed":scale_changed,"guide_changed":guide_changed,"requested_model":requested_model,"current_t2v":text_input(row)})
+            entries[-1]["length_changed"] = length_changed(snap,f,cfg)
             entries[-1]["pair_changed"] = bool(snap.get("end_still") or first_last(row)) and (
                 bool(snap.get("end_still"))!=first_last(row) or snap.get("end_still")!=row["end_chosen"] or snap["still"]!=row["chosen"])
             continue
@@ -344,7 +364,7 @@ def generation_plan(c,pid,body,root):
                 raise ValueError(cid+"：開始画像を採用するかT2Vを選んでください / Choose a still or select T2V")
             image=take["image"]
             still_snapshot=json.loads(take["snapshot"])
-        snap={"config":scene_cfg,"audio":audio,"start":int(f["start_ms"]),"end":int(f["end_ms"]),"a":a,"b":b,
+        snap={"config":scene_cfg,**timing,"a":a,"b":b,
               "seed":seed,"prompt":f["video_prompt"],"t2v":t2v,"still":still,"image":image,**video_spec(f,cid)}
         if flf:
             last=c.execute("SELECT image,snapshot FROM takes WHERE pid=? AND cut=? AND job=? AND status IN ('done','imported')",(pid,cid,end)).fetchone()
@@ -354,7 +374,7 @@ def generation_plan(c,pid,body,root):
             imported_end=json.loads(last["snapshot"]).get("external")
             if imported_end: snap["end_image_external"]=imported_end["path"]
         video_reference.check(current_reference,scene_cfg,root,cid)
-        if vocal_stems.selected(row):
+        if not untimed and vocal_stems.selected(row):
             snap["vocal_stem"]=vocal_stems.require_stem(stem_state,cid)
         imported=still_snapshot.get("external")
         if imported: snap["image_external"]=imported["path"]
@@ -374,8 +394,11 @@ def generation_plan(c,pid,body,root):
             entries[-1]["pair_changed"] = (flf!=first_last(row) or (flf and (end!=row["end_chosen"] or still!=row["chosen"])))
         if mode=="final":
             snap["pass2_seed"]=video_models.require_ltx().project_pass2_seed(scene_cfg["options"])
-            unused=[r["job"] for r in c.execute("SELECT job,snap FROM clips WHERE pid=? AND cut=? AND mode='draft' AND status='done' ORDER BY n",(pid,cid))
-                    if not stale(json.loads(r["snap"]),f,cfg,audio)]
+            unused=[]
+            for r in c.execute("SELECT job,snap FROM clips WHERE pid=? AND cut=? AND mode='draft' AND status='done' ORDER BY n",(pid,cid)):
+                saved=json.loads(r["snap"])
+                if not stale(saved,f,cfg,audio) and not length_changed(saved,f,cfg):
+                    unused.append(r["job"])
             if unused:warnings.append({"id":cid,"drafts":unused})
     plan={"mode":body["mode"],"entries":entries,"warnings":warnings}
     # Verify the inputs the dialog originally showed before binding its one-run edits.
@@ -397,7 +420,8 @@ def generation_plan(c,pid,body,root):
 def generation_summary(plan):
     return {"mode":plan["mode"],"token":plan["token"],"warnings":[x["id"] for x in plan["warnings"]],
             "entries":[{"id":x["id"],"mode":x["mode"],"route":x["route"],"source":x["source"],"seed":x["snap"]["seed"],
-                        "pass2_seed":x["snap"].get("pass2_seed"),
+                        "pass2_seed":x["snap"].get("pass2_seed"),"cutin_ms":x["snap"].get("cutin_ms"),
+                        "length_changed":x.get("length_changed",False),
                         "use_vocals":bool(x["snap"].get("vocal_stem")),"guide_changed":x.get("guide_changed",False),
                         "model":video_models.config_version(x['snap']['config']),"requested_model":x['requested_model'],
                         "model_changed":video_models.config_version(x['snap']['config'])!=x['requested_model'],
@@ -457,6 +481,8 @@ def decorate(c,pid,cuts,root):
         snap=json.loads(r["snap"])
         s=by_id[r["cut"]]
         card={"job":r["job"],"mode":r["mode"],"status":r["status"],"created_us":(r["created"] or 0)//1000}
+        if "cutin_ms" in snap:
+            card.update(cutin_ms=snap["cutin_ms"],length_changed=length_changed(snap,s["f"],cfg))
         fit=boundary_timing.fit(r,s["f"],cfg,audio)
         if fit:card["timing_fit"]=fit
         handles=media.available_handles(root/"videos"/(r["job"]+".mp4"),snap.get("handles"))
@@ -492,7 +518,7 @@ def decorate(c,pid,cuts,root):
                            "use_vocals":bool(snap.get("vocal_stem")),
                            "changed":vocal_stems.guide_changed(snap,s["use_vocals"],stem_state) or context_changed(snap,s["f"],configs[s['id']]) or reference!=video_reference.for_stage(references[s['id']],stage),
                            "cached":bool(r["cache"] and project_store.asset_path(root,r["cache"]).is_file() and (root/"jobs"/r["job"]/"full.json").is_file())})
-    exports=[dict(r) for r in c.execute("SELECT * FROM exports WHERE pid=? ORDER BY rowid DESC LIMIT 5",(pid,))]
+    exports=[dict(r) for r in c.execute("SELECT * FROM exports WHERE pid=? ORDER BY status='running' DESC,rowid DESC LIMIT 5",(pid,))]
     last_final=c.execute("SELECT * FROM exports WHERE pid=? AND mode='final' ORDER BY rowid DESC LIMIT 1",(pid,)).fetchone()
     final_output=dict(last_final) if last_final else None
     for item in exports+([final_output] if final_output else []):
@@ -500,6 +526,9 @@ def decorate(c,pid,cuts,root):
         ctx=project_store.current()
         item['path']=ctx.paths.relative(output_path) if ctx and ctx.id else str(output_path)
         item['available']=item['status']=='done' and output_path.is_file()
+        if item["status"] == "running":
+            item["cancelling"] = item["detail"] == CANCEL_EXPORT
+            item["cancellable"] = not item["cancelling"] and item["detail"] != media.VERIFY_EXPORT
     cuts[:]=[x for x in cuts if not rows[x["id"]]["archived"]]
     post=postprocess.decorate(c,pid,cuts,root)
     windows=frame_windows(((scene["id"],scene["f"]) for scene in cuts),cfg)
@@ -600,7 +629,9 @@ def choose_latest(c,pid,mode,root,ids=None):
     if not key:
         raise ValueError("動画の種類を選択 / Choose a video type")
     cuts={r["id"]:r for r in c.execute("SELECT * FROM cuts WHERE pid=? AND archived=0",(pid,))}
-    if ids is not None:
+    if ids is None:
+        cuts={cid:r for cid,r in cuts.items() if "cutin_ms" not in json.loads(r["fields"])}
+    else:
         if not isinstance(ids,list) or not ids or any(not isinstance(x,str) or x not in cuts for x in ids):
             raise ValueError("対象シーンを確認 / Select active scenes in this project")
         cuts={cid:cuts[cid] for cid in dict.fromkeys(ids)}
@@ -726,15 +757,19 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=Fa
         choices = bundle_choices(z, prefix, rows, s.MAX_SEED)
         def count(table,condition="1"):
             return c.execute(f"SELECT count(*) FROM {table} WHERE pid=? AND {condition}",(pid,)).fetchone()[0]
-        current={"scenes":count("cuts"), "images":count("takes","status!='deleted'"),
-                 "videos":count("clips","status!='deleted'"), "upscales":count("post_jobs","kind='clip' AND status!='deleted'")}
+        # A handoff only describes the main song. Never replace untimed footage with it.
+        main="json_extract(fields,'$.cutin_ms') IS NULL"
+        song_rows="cut IN (SELECT id FROM cuts WHERE "+main+")"
+        live=song_rows+" AND status!='deleted'"
+        current={"scenes":count("cuts",main), "images":count("takes",live),
+                 "videos":count("clips",live), "upscales":count("post_jobs",live+" AND kind='clip'")}
         replacing=bool(current["scenes"])
         supplement=initial and replacing
         images=[(r,field,r[field]) for r in rows for field in adopted_image_fields(r) if r.get(field)]
         if initial and images:
             raise ValueError("採用画像を含むZIPは「完成画像セットZIPを開く」で読み込めます / Use Open cut bundle ZIP for adopted stills")
         if supplement:
-            existing={r[0] for r in c.execute("SELECT id FROM cuts WHERE pid=?",(pid,))}
+            existing={r[0] for r in c.execute("SELECT id FROM cuts WHERE pid=? AND "+main,(pid,))}
             if existing!={r["cut_id"] for r in rows}:
                 raise ValueError("ZIPと作品のシーンIDが一致しません / Scene IDs differ from the project")
         token=None
@@ -749,9 +784,15 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=Fa
             timeline.require_idle(c,pid)
             if count("exports","status IN ('queued','running')"):
                 raise ValueError("書き出し完了までお待ちください / Wait for the export to finish")
-            for table in ("takes","clips","exports","timelines","cuts"):
+            import edit_store
+            if edit_store.protected_jobs(c):
+                raise ValueError("MV編集または編集履歴で使用中の素材があります。先にMV編集を空にして履歴を消去してください / Clear the MV edit and its history before replacing sources")
+            for table in ("takes","clips"):
+                c.execute("DELETE FROM "+table+" WHERE pid=? AND "+song_rows,(pid,))
+            c.execute("DELETE FROM post_jobs WHERE pid=? AND kind='clip' AND "+song_rows,(pid,))
+            for table in ("exports","timelines"):
                 c.execute("DELETE FROM "+table+" WHERE pid=?",(pid,))
-            c.execute("DELETE FROM post_jobs WHERE pid=? AND kind='clip'",(pid,))
+            c.execute("DELETE FROM cuts WHERE pid=? AND "+main,(pid,))
         references=bundle_references(s,c,pid,z,prefix,preview,created)
         planned=rows
         if supplement:
@@ -872,6 +913,10 @@ def original_song(root, master):
 
 def plan_export(s,c,pid,mode,options=None):
     options=options or {}
+    if mode=="final" and "edit_revision" in options:
+        import edit_store
+        return edit_store.export_plan(s,c,pid,options)
+    raw=mode=="preview" and options.get("generation",False)
     cfg,audio,_=video_format.read_project(c,pid)
     cues=timeline.load(c,pid)[0]
     if not audio or not cues or mode not in ("preview","final"):
@@ -929,7 +974,7 @@ def plan_export(s,c,pid,mode,options=None):
             if mode=="final":
                 missing.append(cue["id"])
         segment_options[str(len(segments))]={"scene":cue["id"],**{k:v for k,v in (imported or {}).items() if k in ("fit","timing_fit","handles")}}
-        color=scene_color.read(r)
+        color={} if raw else scene_color.read(r)
         if color and kind!="black":
             segment_options[str(len(segments))]["color"]=color
         segments.append((media_path,kind,b-a))
@@ -938,7 +983,7 @@ def plan_export(s,c,pid,mode,options=None):
         raise ValueError("本番採用が必要 / Choose current final clips: "+", ".join(missing))
     if head<total:
         segments.append(("","black",total-head))
-    boundaries=scene_transition.boundaries(cues,cfg["fps"],cue_rows)
+    boundaries={} if raw else scene_transition.boundaries(cues,cfg["fps"],cue_rows)
     edges=scene_transition.export_edges(segments,segment_options,boundaries,fps,cfg["fps"])
     delivery={}
     if mode=="final":
@@ -959,20 +1004,49 @@ def export_path(root,mode,job):
     return root/'exports'/(job+'.mp4')
 
 
+CANCEL_EXPORT = "取り消し待ち / Cancelling after the current step"
+
+
+class ExportCancelled(Exception):
+    pass
+
+
+def cancel_export(c, pid, job):
+    # Keep the running status until the worker has cleaned up. This also
+    # retains the duplicate-export, project-close and media-deletion guards.
+    changed = c.execute("UPDATE exports SET detail=? WHERE pid=? AND job=? AND status='running' AND detail<>?",
+                        (CANCEL_EXPORT, pid, job, media.VERIFY_EXPORT))
+    if not changed.rowcount:
+        raise ValueError("書き出しは確定中または終了済みです / Export is finalizing or already finished")
+
+
 def assemble(s,pid,mode,options=None):
     with s.db() as c:
         s.project(c,pid)
         pending=c.execute("SELECT job FROM exports WHERE pid=? AND mode=? AND status='running'",(pid,mode)).fetchone()
         if pending:return {'job':pending[0],'reused':True}
+        # All review MP4s follow the ungraded generation board, including
+        # requests from clients that predate the third workspace.
+        if mode=="preview":
+            options=dict(options or {},generation=True)
         plan=plan_export(s,c,s.project(c,pid),mode,options)
         if mode=="final" and options:
             postprocess.save_export_settings(c,pid,postprocess.delivery_settings(c,pid,options))
         job=s.uid()
         c.execute("INSERT INTO exports VALUES(?,?,?,'running','')",(job,pid,mode))
+        if mode=="final" and plan.get("edit_revision"):
+            # Pin the version at submission, even if editing continues while muxing.
+            c.execute("CREATE TABLE IF NOT EXISTS mv_edit_exports(job TEXT PRIMARY KEY, revision TEXT NOT NULL)")
+            c.execute("INSERT INTO mv_edit_exports VALUES(?,?)", (job, plan["edit_revision"]))
     def work():
         def report(message):
             with s.db() as c:
-                c.execute("UPDATE exports SET detail=? WHERE job=? AND status='running'",(message,job))
+                # The final verification report and cancel request serialize on
+                # the same transaction, before the output is atomically published.
+                updated=c.execute("UPDATE exports SET detail=? WHERE job=? AND pid=? AND status='running' AND detail<>?",
+                                  (message,job,pid,CANCEL_EXPORT))
+                if not updated.rowcount:
+                    raise ExportCancelled
         try:
             output=export_path(s.DATA,mode,job)
             result=media.assemble(plan,output,report)
@@ -997,9 +1071,11 @@ def assemble(s,pid,mode,options=None):
                     value=f"{q['value']/1000:g} Mbps" if q["mode"] in ("cbr","vbr") else str(q["value"])
                     detail+=f" · {q['mode'].upper()} {value}"
                 detail+=" · "+("原音源コピー / Song copied" if plan.get("original_song") else f"AAC {plan['audio_kbps']} kbps")
+        except ExportCancelled:
+            stat,detail="cancelled",""
         except Exception as e:
             stat,detail="failed",str(e)
         with s.db() as c:
-            c.execute("UPDATE exports SET status=?,detail=? WHERE job=?",(stat,detail,job))
+            c.execute("UPDATE exports SET status=?,detail=? WHERE job=? AND pid=?",(stat,detail,job,pid))
     s.background(work)
     return {"job":job}

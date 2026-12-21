@@ -132,7 +132,10 @@ def recipe(s, c, pid, body):
     fields=json.loads(cut["fields"])
     fit=motion.boundary_timing.fit(row,fields,cfg,audio)
     if parent.get("external"):
-        a,b = fit["origin"] if fit else motion.interval(fields,cfg)
+        if "cutin_ms" in fields:
+            a,b,audio = 0,max(1,round(parent["external"]["duration"]*cfg["fps"])),""
+        else:
+            a,b = fit["origin"] if fit else motion.interval(fields,cfg)
     else:
         a,b,audio,cfg["fps"] = parent["a"],parent["b"],parent["audio"],parent["config"]["fps"]
     if fit:a,b=fit["target"]
@@ -153,7 +156,10 @@ def recipe(s, c, pid, body):
     if fit:
         repair["source_window"]=fit
         if parent.get("handles"):repair["source_handles"]=parent["handles"]
-    return {"face_repair":repair,"a":a,"b":b,"audio":audio,"config":cfg}
+    result = {"face_repair":repair,"a":a,"b":b,"audio":audio,"config":cfg}
+    if "cutin_ms" in fields:
+        result["cutin_ms"]=round((b-a)*1000/cfg["fps"])
+    return result
 
 
 @contextmanager

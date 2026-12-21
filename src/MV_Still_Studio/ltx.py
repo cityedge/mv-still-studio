@@ -229,7 +229,10 @@ def execute(root, job, mode, parent, snap, progress, server=None, *, on_enhanced
         snap["prompt_enhancement"] = result_snapshot["prompt_enhancement"] = result
         if on_enhanced:
             on_enhanced()
-    before, frames = media.ltx_window(snap["a"],snap["b"],cfg["pre_frames"],cfg["tail_loss_frames"])
+    length = snap["b"] - snap["a"]
+    # Silence can extend before the local clip; only timed scenes clamp to the song start.
+    first = cfg["pre_frames"] if "cutin_ms" in snap else snap["a"]
+    before, frames = media.ltx_window(first, first+length, cfg["pre_frames"], cfg["tail_loss_frames"])
     if full is None or legacy:
         if legacy:
             full = ltx_graph.convert_saved_draft(full, image, work, snap, before)
@@ -262,8 +265,11 @@ def execute(root, job, mode, parent, snap, progress, server=None, *, on_enhanced
     if guide and not guide.is_file():
         raise ValueError("生成時に指定した分離ボーカルがありません / Recorded vocal stem is missing")
     progress("シーンの音声を準備 / Preparing scene audio")
-    media.ltx_audio(root/"audio"/snap["audio"],work,snap["a"],snap["b"],cfg["fps"],before,cfg["tail_loss_frames"],
-                    guide=guide,playback_only=not needs_guide)
+    if "cutin_ms" in snap:
+        media.silent_audio(work,length,frames,cfg["fps"],playback_only=not needs_guide)
+    else:
+        media.ltx_audio(root/"audio"/snap["audio"],work,snap["a"],snap["b"],cfg["fps"],before,cfg["tail_loss_frames"],
+                        guide=guide,playback_only=not needs_guide)
     if "msr:loader" in graph or "faceid:loader" in graph:
         if info is None:
             info = comfy.api(server, "/object_info")

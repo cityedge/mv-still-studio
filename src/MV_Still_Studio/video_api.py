@@ -134,6 +134,11 @@ def post(s,h,path,query,raw):
     body=json.loads(raw)
     pid=body.get("pid","")
     op=path.rsplit("/",1)[-1]
+    if op=="cutin-save":
+        return timeline.save_cutin(s,pid,body)
+    if op in ("edit-plan", "edit-save"):
+        import edit_store
+        return edit_store.operation(s,pid,body,preview=op=="edit-plan")
     if op=="vocal-separate":
         return vocal_stems.start(s,pid,body.get("audio"))
     if op=="vocal-status":
@@ -184,6 +189,10 @@ def post(s,h,path,query,raw):
         raise ValueError("Unknown file upscaling command")
     if op=="assemble":
         return motion.assemble(s,pid,body["mode"],body)
+    if op=="cancel-export":
+        with s.db() as c:
+            motion.cancel_export(c, s.project(c,pid), body["job"])
+        return {}
     if op=="ltx-models":
         return video_models.require_ltx().model_catalog(comfy.normalize_url(body["url"]), body.get("options", {}))
     if op in ("render","render-plan"):
@@ -302,6 +311,8 @@ def post(s,h,path,query,raw):
                 prompt_enhancer.save_scene(c,pid,body["cut"],"ltx_enhancer",prompt_enhancer.LTX,
                                            body["ltx_enhancer"],body.get("original_ltx_enhancer"))
             if "use_vocals" in body:
+                if "cutin_ms" in json.loads(s.record(c,pid,body["cut"])["fields"]):
+                    raise ValueError("カットインは無音で生成します / Cut-ins use silent audio")
                 enabled,original=body["use_vocals"],body.get("original_vocals")
                 if type(enabled) is not bool or type(original) is not bool or audio!=body.get("audio"):
                     raise ValueError("音源設定を開き直してください / Reopen the scene audio settings")

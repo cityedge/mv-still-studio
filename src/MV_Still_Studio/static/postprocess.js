@@ -151,13 +151,13 @@ function upscaleDialog(entries=null) {
   if(entries) {
     const list=el("div","generation-plan");
     for(const item of entries) {
-      const scene=state.cuts.find(s=>s.id===item.id);
+      const scene=boardScenes().find(s=>s.id===item.id);
       list.append(el("p","",item.id+" · "+(scene?.final===item.source?tr("採用した完成動画","Adopted final clip"):tr("未採用の完成候補","Unadopted final clip"))+" · …"+item.source.slice(-8)));
     }
     p.append(list);
     actions(p,btn(tr("超解像を開始","Start upscaling"),()=>queue(entries),"primary"));
   } else {
-    const adopted=state.cuts.filter(s=>s.upscale_source).map(s=>({id:s.id,source:s.upscale_source.job}));
+    const adopted=boardScenes().filter(s=>s.upscale_source).map(s=>({id:s.id,source:s.upscale_source.job}));
     const selected=adopted.filter(s=>marked.has(s.id));
     const all=btn(tr("全シーンの完成動画を超解像","Upscale all final clips")+" ("+adopted.length+")",()=>queue(adopted),"primary");
     const part=btn(tr("選択シーンの完成動画を超解像","Upscale selected final clips")+" ("+selected.length+")",()=>queue(selected));
@@ -188,7 +188,7 @@ function upscaleCard(s,x,strip,simple=false) {
   const chosen=s.upscaled===x.job;
   const box=el("div","tile vcard"+(chosen?" chosen":""));
   // Look up current progress when opening a card retained across polling updates.
-  const inspect=()=>upscaleDetails(s,state.cuts.find(c=>c.id===s.id)?.upscales.find(c=>c.job===x.job)||x);
+  const inspect=()=>upscaleDetails(s,boardScenes().find(c=>c.id===s.id)?.upscales.find(c=>c.job===x.job)||x);
   if(x.status==="done") {
     if(x.missing_file) box.append(btn(tr("詳細","Details"),inspect));
     else box.append(videoCandidatePreview(simple,upscaleSrc(x.job),tr("超解像を再生・比較","Play and compare upscale"),inspect));

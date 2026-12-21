@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 FORMAT = "mv-studio-project"
-VERSION = 1
+VERSION = 2  # First format that protects material referenced by an MV edit.
 BOUND = contextvars.ContextVar("mv_project", default=None)
 MANAGER = None
 LAYOUT = {"studio.sqlite": "_studio/state.sqlite", "images": "generated/images", "videos": "generated/clips",
@@ -170,7 +170,7 @@ class Project:
                 return self.details(conn)
         row = c.execute("SELECT revision,updated_at FROM project_meta WHERE id=1").fetchone() if self.id else None
         return {"id": self.id, "name": self.name, "path": str(self.marker or ""), "folder": str(self.root),
-                "readonly": self.readonly, "revision": row[0] if row else 0, "saved_at": row[1] if row else ""}
+                "readonly": self.readonly, "format_version": self.info.get("version"), "revision": row[0] if row else 0, "saved_at": row[1] if row else ""}
 
     def reserve(self, category, name):
         if self.readonly:
@@ -186,7 +186,7 @@ class Project:
         temp.write_bytes(data); os.replace(temp, target)
         return self.paths.relative(target)
 
-    def missing(self, c):
+    def missing(self, c, edit_master=None):
         result = []
         from external_media import candidate_path
         paths = [candidate_path(self.paths,"images",r[0],r[1]) for r in c.execute("SELECT image,snapshot FROM takes WHERE image IS NOT NULL AND status IN ('done','imported')")]
@@ -195,6 +195,13 @@ class Project:
         paths += [candidate_path(self.paths,"videos",r[0]+".mp4",r[1]) for r in c.execute("SELECT job,snap FROM clips WHERE status='done'")]
         paths += [self.paths.resolve(r[0]) for r in c.execute("SELECT cache FROM clips WHERE cache != '' AND status!='deleted'")]
         paths += [self.paths/"upscaled"/(r[0]+".mp4") for r in c.execute("SELECT job FROM post_jobs WHERE status='done'")]
+        # Replacing the generation song leaves the editor on its own master.
+        if edit_master is None:
+            import edit_store
+            saved = edit_store.load(c)
+            edit_master = saved.edit.master if saved else ""
+        if edit_master:
+            paths.append(self.paths.resolve(edit_master))
         # Export history records deliveries. A delivery used as an input is checked by that input's reference.
         paths += [self.paths.resolve(r[0]) for r in c.execute("SELECT source FROM post_jobs WHERE kind='file'")]
         for p in paths:
@@ -242,11 +249,27 @@ class Project:
         atomic_json(self.marker, self.info)
 
 
+def matches_marker(c, info, meta):
+    if not meta or meta[0] != info["project_id"]:
+        return False
+    if meta[1] == info["version"]:
+        return True
+    # Old Studio also checks project_meta, so even this crash window is write-protected.
+    if info["version"] != 1 or meta[1] != VERSION:
+        return False
+    tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "mv_edit" in tables and c.execute("SELECT 1 FROM mv_edit WHERE id=1").fetchone():
+        return True
+    return "cuts" in tables and bool(c.execute(
+        "SELECT 1 FROM cuts WHERE pid=? AND json_type(fields,'$.cutin_ms')='integer' LIMIT 1",
+        (info["project_id"],)).fetchone())
+
+
 def read_marker(marker):
     if marker.suffix.lower() != ".mvproj" or not marker.is_file():
         raise ValueError(".mvproj を選んでください / Choose a .mvproj file")
     info = json.loads(marker.read_text("utf-8"))
-    if not isinstance(info,dict) or info.get("format")!=FORMAT or info.get("version")!=VERSION or not re.fullmatch("[a-f0-9]{32}",str(info.get("project_id",""))):
+    if not isinstance(info,dict) or info.get("format")!=FORMAT or info.get("version") not in (1, VERSION) or not re.fullmatch("[a-f0-9]{32}",str(info.get("project_id",""))):
         raise ValueError("対応していないプロジェクト形式です / Unsupported project format")
     if not isinstance(info.get("name"),str) or not info["name"].strip(): raise ValueError("Invalid project name")
     return info
@@ -311,14 +334,16 @@ class Manager:
             try:
                 with bind(ctx): self.initialize()
                 with ctx.connection(True) as c:
-                    c.executescript("CREATE TABLE project_meta(id INTEGER PRIMARY KEY,project_id TEXT,version INTEGER,revision INTEGER,updated_at TEXT); CREATE TABLE assets(id TEXT PRIMARY KEY,path TEXT UNIQUE,size INTEGER,mtime_ns INTEGER,sha256 TEXT);")
+                    c.execute("BEGIN IMMEDIATE")
+                    c.execute("CREATE TABLE project_meta(id INTEGER PRIMARY KEY,project_id TEXT,version INTEGER,revision INTEGER,updated_at TEXT)")
+                    c.execute("CREATE TABLE assets(id TEXT PRIMARY KEY,path TEXT UNIQUE,size INTEGER,mtime_ns INTEGER,sha256 TEXT)")
                     c.execute("INSERT INTO project_meta VALUES(1,?,?,0,?)",(ctx.id, VERSION, now()))
                     c.execute("INSERT INTO projects VALUES(?,?)",(ctx.id,ctx.name))
                     import video_models
                     video_cfg=video_models.new_config()
                     video_cfg.pop("url",None)
                     c.execute("INSERT INTO motion_projects VALUES(?,?,?,?)",(ctx.id,json.dumps(video_cfg),"",""))
-                    c.execute("PRAGMA user_version=1"); c.commit()
+                    c.execute(f"PRAGMA user_version={VERSION}"); c.commit()
                 for rel in ("generated/images","generated/clips","generated/upscaled","exports/previews","exports/final","exports/scene-audio","handoff/outgoing","handoff/incoming","inputs","refs","_studio/latents"):
                     ctx.paths.resolve(rel).mkdir(parents=True,exist_ok=True)
                 atomic_json(marker, info)
@@ -338,7 +363,7 @@ class Manager:
             with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as c:
                 meta = c.execute("SELECT project_id,version FROM project_meta WHERE id=1").fetchone()
                 ids = c.execute("SELECT id FROM projects").fetchall()
-                if meta != (info["project_id"],VERSION) or ids != [(info["project_id"],)]: raise ValueError("Project identity mismatch")
+                if not matches_marker(c, info, meta) or ids != [(info["project_id"],)]: raise ValueError("Project identity mismatch")
                 if c.execute("PRAGMA quick_check").fetchone()[0] != "ok": raise ValueError("Project database is damaged")
         except sqlite3.Error as e:
             if database_busy(e):
@@ -353,6 +378,10 @@ class Manager:
             ctx = Project(marker.parent,marker,info,lock)
             try:
                 if not ctx.readonly:
+                    # Recover a first edit committed before the marker could be replaced.
+                    if info["version"] != meta[1]:
+                        info["version"] = meta[1]
+                        atomic_json(marker, info)
                     # ZIPs may omit empty runtime directories (notably the thumbnail cache).
                     for key in LAYOUT:
                         if key!='studio.sqlite':(paths/key).mkdir(parents=True,exist_ok=True)
@@ -452,7 +481,7 @@ class Manager:
         """Prepare an independent project and its checkpoint in a private staging folder."""
         for path in source.root.rglob("*"):
             rel=path.relative_to(source.root)
-            if rel==source.marker.relative_to(source.root) or rel.parts[:2]==("_studio","checkpoints"): continue
+            if rel==source.marker.relative_to(source.root) or rel.parts[:2] in (("_studio","checkpoints"), ("_studio","before-v3")): continue
             if rel.parent==Path("_studio") and path.name in ("project.lock", "state.sqlite", "state.sqlite-journal", "state.sqlite-wal", "state.sqlite-shm"): continue
             if rel.parts[0] in ("_studio","generated") and path.suffix in (".part",".tmp"): continue
             resolved=source.paths.resolve(rel)

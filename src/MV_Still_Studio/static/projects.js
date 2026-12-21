@@ -44,7 +44,7 @@ function folderAssignments(files,scenes) {
 }
 function importSceneMedia(scene,kind) {
   const projectId=pid,isVideo=kind==="video";
-  const title=isVideo?tr("動画を取り込む","Import video"):tr("静止画を取り込む","Import still");
+  const title=(cutinBoard?tr("カットイン · ","Cut-ins · "):"")+(isVideo?tr("動画を取り込む","Import video"):tr("静止画を取り込む","Import still"));
   const folder=!scene;
   const panel=openDlg(folder?$(isVideo?"folderClips":"folderStills").textContent:scene.id+" · "+title);
   panel.append(el("p","info",isVideo?tr("H.264 MP4・WebM。音声は原曲を使います。","H.264 MP4 or WebM. The timeline uses the song audio."):tr("PNG・JPEG・WebP","PNG, JPEG or WebP")));
@@ -57,23 +57,24 @@ function importSceneMedia(scene,kind) {
       await act("projects/media-inspect",{pid:projectId,kind,paths:values});
     if(!paths.isConnected||!$("dialog").open||pid!==projectId)return;
     const p=openDlg(title);
-    const plan=folder?folderAssignments(files,state.cuts):null;
+    const plan=folder?folderAssignments(files,boardScenes()):null;
     const reasons={number:tr("番号・ID一致","Number / ID match"),name:tr("名前順","Filename order"),duplicate:tr("対象が重複","Conflicting match"),unmatched:tr("番号を確認","Check number")};
     if(folder)p.append(el("p","info",tr("対応を確認してください。番号・IDを優先し、番号のないファイルは名前順で空きシーンに割り当てました。","Review the assignments. Numbers and IDs take priority; unnumbered files fill remaining scenes in filename order.")));
     const mapping=files.map((file,index)=>{
       const select=field(p,file.name+(plan?" · "+reasons[plan[index].reason]:""),"","select");
-      select.append(option("",folder?tr("取り込まない","Skip"):tr("シーンを選ぶ","Choose scene")),...state.cuts.map(s=>option(s.id,s.id+" · "+(s.f.lyric||s.f.section||""))));
+      select.append(option("",folder?tr("取り込まない","Skip"):tr("シーンを選ぶ","Choose scene")),...boardScenes().map(s=>option(s.id,s.id+" · "+(s.f.lyric||s.f.section||s.f.shot_ja||""))));
       if(plan)select.value=plan[index].id;
       else if(files.length===1)select.value=scene.id;
       else{
         const tokens=file.name.split(/[^a-z0-9]+/i).map(v=>v.toLowerCase());
-        const matches=state.cuts.filter(s=>tokens.includes(s.id.toLowerCase()));
+        const matches=boardScenes().filter(s=>tokens.includes(s.id.toLowerCase()));
         select.value=matches.length===1?matches[0].id:"";
       }
       p.append(el("small","project-path",file.path+" · "+(file.bytes/1048576).toFixed(2)+" MiB · "+(file.outside?tr("作品内にコピー","Copy into project"):tr("直接参照","Use in place"))));
       return {file,select};
     });
-    const fit=isVideo?fitSelector(p):null;
+    const fit=isVideo&&!cutinBoard?fitSelector(p):null;
+    if(isVideo&&cutinBoard)p.append(el("p","info",tr("動画は元の長さで取り込みます。","Imported clips retain their full length.")));
     const selected=()=>mapping.filter(row=>!folder||row.select.value);
     const summary=el("p","info");p.append(summary);
     const commit=btn("",async()=>{
@@ -230,6 +231,16 @@ function projectHeader() {
   }
 }
 function setupProjects() {
+  window.addEventListener("beforeunload",e=>{
+    if(editMode&&manualEdit.draft){e.preventDefault();e.returnValue="";}
+  });
+  window.addEventListener("click",e=>{
+    if(!editMode||!manualEdit.draft)return;
+    const b=e.target.closest("#projectNew,#projectOpen,#projectClose,#projectSaveAs,#studioExit,#new");
+    if(!b)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    manualEdit.guard(()=>b.click());
+  },true);
   $("generationDiagnostics").onclick=()=>perform(()=>diagnosticsDialog());
   $("projectNew").onclick=()=>portableNewProject();$("projectOpen").onclick=portableOpenProject;
   $("projectSave").onclick=()=>perform(portableSave);$("projectSaveAs").onclick=portableSaveAs;

@@ -124,6 +124,17 @@ def ltx_window(first, last, before, tail):
     return before, 1 + 8 * ((natural - 1 + 7) // 8)
 
 
+def silent_audio(work, length, frames, fps, *, playback_only=False):
+    """Match the existing LTX playback and 8n+1 conditioning inputs without reading the song."""
+    with wave.open(str(work / "scene.wav"), "wb") as dest:
+        dest.setparams((2, 2, 48000, 0, "NONE", "not compressed"))
+        dest.writeframes(bytes(4 * round(Fraction(length * 48000, fps))))
+    if not playback_only:
+        samples = round(Fraction(frames * 44100, fps))
+        run("ffmpeg", ["-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+                       "-af", f"atrim=end_sample={samples}", "-c:a", "pcm_f32le", work / "conditioning.wav"])
+
+
 def ltx_audio(master, work, first, last, fps, before, tail, *, guide=None, playback_only=False):
     """Produce a natural playback WAV and audio conditioning on the LTX frame grid."""
     before, frames = ltx_window(first,last,before,tail)
@@ -487,6 +498,9 @@ def transition_color_tags(segments, inspect):
     return common
 
 
+VERIFY_EXPORT = "書き出した動画の尺を確認 / Verifying exported video"
+
+
 def assemble(plan,output,report=None):
     w,h = plan["size"]
     fps = Fraction(str(plan["fps"]))
@@ -545,7 +559,8 @@ def assemble(plan,output,report=None):
             options=plan.get("segment_options",{}).get(str(i),{})
             timing=options.get("timing_fit")
             lead,tail=transition_margins(edges,i)
-            window_args=dict(offset=-lead,handles=options.get("handles"))
+            freeze=options.get("freeze")
+            window_args=dict(offset=0 if freeze else -lead,handles=options.get("handles"))
             color=scene_color.normalize(options.get("color",{}))
             label=options.get("scene",f"区間 / Segment {i+1}")
             copy_segment=copy_video
@@ -600,6 +615,9 @@ def assemble(plan,output,report=None):
                     source,temporal=fit_video(path,info,lead+frames+tail,fps,options.get("fit","hold"),work,str(i),timing,**window_args)
                 elif info["frames"]!=frames:
                     raise ValueError(label+" · クリップの尺が一致しません / Frame count mismatch")
+            if freeze:
+                # Repeat the selected visible frame, including both effect margins.
+                temporal+=f",trim=end_frame=1,tpad=stop_mode=clone:stop={lead+frames+tail-1}"
             if copy_segment and kind=="video" and not color and i not in transitioning:
                 timescale=["-video_track_timescale",str(Fraction(reference["time_base"]).denominator)] if match else []
                 command=["-y",*source,"-map","0:v:0","-an","-c:v","copy",*timescale,target]
@@ -656,6 +674,16 @@ def assemble(plan,output,report=None):
         if report:
             report("映像を結合・音声を処理 / Joining segments and muxing audio")
         join_timescale=["-video_track_timescale",str(Fraction(reference["time_base"]).denominator)] if match else []
+        # A 1-2 frame H.264 fragment can have zero decoder delay even
+        # when adjacent GOPs reorder two frames. Keep the presentation times
+        # and normalize the decoding clock across the join, without encoding.
+        if plan.get("edit_revision") and any(n <= 2 for _,_,n in plan["segments"]):
+            stream=json.loads(run("ffprobe",["-select_streams","v:0","-show_entries",
+                "stream=codec_name,has_b_frames,time_base","-of","json",work/"0.mp4"]))["streams"][0]
+            ticks=1/(fps*Fraction(stream["time_base"]))
+            delay=stream.get("has_b_frames",0)
+            if stream["codec_name"]=="h264" and delay and ticks.denominator==1:
+                join_timescale+=["-bsf:v",f"setts=pts=PTS:dts=(N-{delay})*{ticks}:duration={ticks}"]
         run("ffmpeg",["-y","-f","concat","-safe",1,"-i",manifest,"-i",song or plan["audio"],"-map","0:v:0","-map","1:a:0",
                       "-c:v","copy",*join_timescale,*audio_args,"-movflags","+faststart",target])
         if song:
@@ -664,7 +692,7 @@ def assemble(plan,output,report=None):
                 raise ValueError("原音源が変更されました / Original song changed during export")
             check_song_copy(target,plan["audio"])
         if report:
-            report("書き出した動画の尺を確認 / Verifying exported video")
+            report(VERIFY_EXPORT)
         if inspect_clip(target)[2]!=sum(x[2] for x in plan["segments"]):
             raise ValueError("書き出しのフレーム数が不一致 / Export frame count differs")
         if match:

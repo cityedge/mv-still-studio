@@ -117,16 +117,15 @@ def init():
     for folder in ("images","refs","cache","thumbs"):
         (DATA/folder).mkdir(parents=True,exist_ok=True)
     with db() as c:
-        c.executescript("""
-          CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,name TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS cuts(pid TEXT,id TEXT,ord INTEGER,fields TEXT,bindings TEXT,chosen TEXT,PRIMARY KEY(pid,id));
-          CREATE TABLE IF NOT EXISTS refs(pid TEXT,name TEXT,blob TEXT,PRIMARY KEY(pid,name));
-          CREATE TABLE IF NOT EXISTS takes(n INTEGER PRIMARY KEY AUTOINCREMENT,pid TEXT,cut TEXT,job TEXT UNIQUE,status TEXT,
-            snapshot TEXT,seed INTEGER,editseed INTEGER,image TEXT,detail TEXT DEFAULT '',ticket TEXT DEFAULT '');
-          CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY,config TEXT);
-          CREATE TABLE IF NOT EXISTS setting_forms(id TEXT PRIMARY KEY,contract TEXT NOT NULL);
-        """)
-        c.execute("BEGIN IMMEDIATE")
+        # Keep db()'s write transaction through schema changes and recovery.
+        # executescript would commit it before running the CREATE statements.
+        c.execute("CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,name TEXT NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS cuts(pid TEXT,id TEXT,ord INTEGER,fields TEXT,bindings TEXT,chosen TEXT,PRIMARY KEY(pid,id))")
+        c.execute("CREATE TABLE IF NOT EXISTS refs(pid TEXT,name TEXT,blob TEXT,PRIMARY KEY(pid,name))")
+        c.execute("""CREATE TABLE IF NOT EXISTS takes(n INTEGER PRIMARY KEY AUTOINCREMENT,pid TEXT,cut TEXT,job TEXT UNIQUE,status TEXT,
+            snapshot TEXT,seed INTEGER,editseed INTEGER,image TEXT,detail TEXT DEFAULT '',ticket TEXT DEFAULT '')""")
+        c.execute("CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY,config TEXT)")
+        c.execute("CREATE TABLE IF NOT EXISTS setting_forms(id TEXT PRIMARY KEY,contract TEXT NOT NULL)")
         if "anima_settings" not in {r["name"] for r in c.execute("PRAGMA table_info(cuts)")}:
             c.execute("ALTER TABLE cuts ADD COLUMN anima_settings TEXT DEFAULT '{}'")
         for column in ("qwen_enhancer", "ltx_enhancer", "end_chosen", "end_settings"):
@@ -286,7 +285,7 @@ def parse_input(raw, *, completed=False):
 def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,completed=False):
     if from_import and initialize_canvas:
         motion.import_canvas(c, pid, rows)
-    nextord=c.execute("SELECT coalesce(max(ord),0)+1 FROM cuts WHERE pid=?",(pid,)).fetchone()[0]
+    nextord=c.execute("SELECT coalesce(max(ord),0)+1 FROM cuts WHERE pid=? AND json_extract(fields,'$.cutin_ms') IS NULL",(pid,)).fetchone()[0]
     active_timeline={x["id"]:x for x in timeline.load(c,pid)[0]}
     # A cue created from SRT has no input-mode decision yet. A later import
     # must respect both previous cut sheets and a mode chosen on the board.
@@ -297,6 +296,8 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,com
         cid=row["cut_id"]
         old=c.execute("SELECT * FROM cuts WHERE pid=? AND id=?",(pid,cid)).fetchone()
         f=json.loads(old["fields"]) if old else {"image_method":"direct","image_profile":"qwen21-comfy"}
+        if from_import and ("cutin_ms" in f or "cutin_ms" in row):
+            raise ValueError(cid+"：カットインのIDは本編に使えません / Reserved cut-in scene")
         invalidates = any(k in row and f.get(k)!=row[k] for k in ("reference_assets","image_bindings","image_method"))
         video_changed = any(k in row and f.get(k, "") != row[k] for k in
                             ("video_direction_ja", "video_prompt", "video_profile", "video_controls"))
@@ -448,23 +449,31 @@ def state(c,pid):
         by_id[r["cut"]]["takes"].append(dict(r))
     configs = {p:render_config(c,p) for p in CONFIG_IDS}
     video=motion.decorate(c,pid,cuts,DATA)
+    cutins=[cut for cut in cuts if "cutin_ms" in cut["f"]]
+    cuts=[cut for cut in cuts if "cutin_ms" not in cut["f"]]
     workflow_sizes = {p: [cfg.get("workflow_settings", {}).get("values", {}).get("6." + axis,
                           comfy.TEMPLATES[p]["6"]["inputs"][axis]) for axis in ("width", "height")]
                       for p, cfg in configs.items()}
-    result={"gpt":{"preset":gpt_image.preset(c)},"video":video,"projects":projects,"pid":pid,"cuts":cuts,"refs":list(refs),"config":configs[comfy.QWEN21],"configs":configs,
+    result={"gpt":{"preset":gpt_image.preset(c)},"video":video,"projects":projects,"pid":pid,"cuts":cuts,"cutins":cutins,"refs":list(refs),"config":configs[comfy.QWEN21],"configs":configs,
             "workflow_sizes":workflow_sizes,"anima_loras":comfy.anima.registry(anima_registry_path()),
             "enhancer_presets":{comfy.ANIMA: comfy.anima.ENHANCER["presets"], comfy.QWEN21: prompt_enhancer.QWEN["presets"],
                                 "ltx25": prompt_enhancer.LTX["presets"]}}
     if project_store.MANAGER:
         manager=project_store.MANAGER;ctx=project_store.current()
         import project_home
+        if ctx.id:
+            import edit_store
+            saved_edit = edit_store.load(c)
+            result["edit"] = edit_store.view(ctx.paths, saved_edit)
+            if saved_edit:
+                edit_store.mark_exports(c, video, saved_edit.revision)
         with manager.guard:
             projects=[{"id":x.id,"name":x.name,"path":str(x.marker),"readonly":x.readonly} for x in manager.opened.values()]
             result["endpoints"] = project_store.endpoint_settings(manager.runtime)
             if not ctx.id:result['home']={'recent':project_home.cards(manager)}
             result["recent"]=manager.runtime.get("recent",[])
         result.update(projects=projects,
-                      project=ctx.details(c) if ctx.id else None,missing=ctx.missing(c) if ctx.id else [])
+                      project=ctx.details(c) if ctx.id else None,missing=ctx.missing(c, saved_edit.edit.master if saved_edit else "") if ctx.id else [])
     return result
 
 
@@ -863,19 +872,20 @@ def choose_take(c,pid,job,clear=False,role=None):
         c.execute("UPDATE cuts SET chosen=?,t2v=0 WHERE pid=? AND id=?",(job,pid,tk["cut"]))
 
 
-def choose_latest(c,pid):
+def choose_latest(c,pid,cutins=False):
     project(c,pid)
     rows = c.execute("""
         SELECT takes.job, latest.cut, latest.role FROM (
             SELECT t.cut, COALESCE(json_extract(t.snapshot,'$.still_role'),'start') AS role, MAX(t.n) AS n FROM takes t
             JOIN cuts s ON s.pid=t.pid AND s.id=t.cut
-            WHERE t.pid=? AND s.archived=0 AND s.t2v=0 AND t.image IS NOT NULL
+            WHERE t.pid=? AND s.archived=0 AND s.t2v=0
+              AND (json_extract(s.fields,'$.cutin_ms') IS NOT NULL)=? AND t.image IS NOT NULL
               AND (t.status='done' OR (t.status='imported' AND json_extract(t.snapshot,'$.external.path') IS NOT NULL))
               AND ((role='start' AND s.chosen IS NULL AND t.job IS NOT s.end_chosen)
                 OR (role='end' AND s.flf2v=1 AND s.end_chosen IS NULL AND t.job IS NOT s.chosen))
             GROUP BY t.cut,role
         ) AS latest JOIN takes ON takes.n=latest.n
-    """, (pid,)).fetchall()
+    """, (pid,int(cutins))).fetchall()
     for role,column in (("start","chosen"),("end","end_chosen")):
         c.executemany(f"UPDATE cuts SET {column}=? WHERE pid=? AND id=? AND {column} IS NULL",
                       ((r["job"],pid,r["cut"]) for r in rows if r["role"]==role))
@@ -886,7 +896,7 @@ def export_project(c,pid):
     project(c,pid)
     cfg = motion.project(c,pid)[0]
     rows=[]; files=[]; log=[]
-    for cut in c.execute("SELECT * FROM cuts WHERE pid=? AND archived=0 ORDER BY ord,id",(pid,)):
+    for cut in c.execute("SELECT * FROM cuts WHERE pid=? AND archived=0 AND json_extract(fields,'$.cutin_ms') IS NULL ORDER BY ord,id",(pid,)):
         f=json.loads(cut["fields"])
         f["selected_image"]=""
         reference = video_reference.settings(cut)
@@ -1040,7 +1050,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_bytes((APP/"static/face-repair.js").read_bytes(),"application/javascript; charset=utf-8")
             if path=="/scene-vignette.png":
                 return self.send_bytes((APP/"static/scene-vignette.png").read_bytes(),"image/png")
-            if path in ("/gpt-image.js", "/boundary-timing.js", "/motion.js", "/workflows.js", "/postprocess.js", "/preview-model.js", "/preview.js", "/workflow-guide.js", "/workspace.js", "/projects.js", "/exports.js", "/preview-expanded.js", "/diagnostics.js", "/environment.js", "/scene-temperature.js", "/scene-color.js"):
+            if path in ("/edit-boundary.js", "/edit-manual.js", "/edit.js", "/gpt-image.js", "/boundary-timing.js", "/motion.js", "/workflows.js", "/postprocess.js", "/preview-model.js", "/preview.js", "/workflow-guide.js", "/workspace.js", "/projects.js", "/exports.js", "/preview-expanded.js", "/diagnostics.js", "/environment.js", "/scene-temperature.js", "/scene-color.js"):
                 return self.send_bytes((APP/"static"/path.lstrip("/")).read_bytes(),"application/javascript; charset=utf-8")
             if path=="/api/diagnostics":
                 job=q.get("job",[""])[0]
@@ -1062,6 +1072,10 @@ class Handler(BaseHTTPRequestHandler):
             if path=="/api/preview-audio":
                 with db() as c:
                     _,audio,_=video_format.read_project(c,project(c,q.get("pid",[""])[0]))
+                    if "edit" in q:
+                        import edit_store
+                        saved=edit_store.load(c)
+                        audio=Path(saved.edit.master).name if saved else ""
                 if not audio or q.get("key",[""])[0]!=audio or Path(audio).name!=audio:
                     raise ValueError("原曲を再読み込みしてください / Refresh the audio master")
                 return video_api.file_response(self,DATA/"audio"/audio,content_type="audio/wav")
@@ -1236,7 +1250,7 @@ class Handler(BaseHTTPRequestHandler):
                 raw=self.rfile.read(length);body=json.loads(raw)
                 pid=body.get("pid",pid)
                 self.rfile=io.BytesIO(raw)
-            read_ops={"gpt-status","clip","post-info","file-post-state","file-post-inspect","ltx-models","cleanup-plan","msr-status","vocal-status","anima-files"}
+            read_ops={"edit-plan","gpt-status","clip","post-info","file-post-state","file-post-inspect","ltx-models","cleanup-plan","msr-status","vocal-status","anima-files"}
             write=u.path.rsplit("/",1)[-1] not in read_ops
             with manager.use(pid,write): return self.post_bound()
         except (KeyError,ValueError,OSError,sqlite3.Error,RuntimeError) as e: return self.answer({"error":str(e)},400)
@@ -1376,7 +1390,7 @@ class Handler(BaseHTTPRequestHandler):
                         save_end_settings(c,body["pid"],body["end_update"])
                     res={"count":enqueue(c,body,verified_configs)}
                 elif u.path=="/api/choose-latest":
-                    res={"count":choose_latest(c,body["pid"])}
+                    res={"count":choose_latest(c,body["pid"],body.get("cutins") is True)}
                 elif u.path=="/api/choose":
                     choose_take(c,body["pid"],body["job"],body.get("clear",False),body.get("role"))
                 elif u.path=="/api/stop":

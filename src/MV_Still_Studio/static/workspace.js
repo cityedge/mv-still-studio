@@ -15,7 +15,7 @@ function workspaceHeader() {
   for(const [id,ja,eng,fn] of controls) {
     const b=$(id);b.textContent=tr(ja,eng);b.onclick=()=>perform(fn);
     b.disabled=["projectVideoSettings","videoExport","clipUpscale","separateVocals"].includes(id)&&!pid;
-    if(id==="folderStills"||id==="folderClips")b.disabled=!state.cuts.length||!!state.project?.readonly;
+    if(id==="folderStills"||id==="folderClips")b.disabled=!boardScenes().length||!!state.project?.readonly;
   }
   for(const menu of document.querySelectorAll(".appmenu")) {
     menu.onclick=e=>{if(e.target.closest("button")) menu.open=false;};
@@ -81,6 +81,7 @@ async function vocalSeparationDialog() {
   await update();
 }
 function stopDialogMedia() {
+  if(typeof editBoundary!=="undefined")editBoundary.dispose();
   if(typeof disposeBoundaryTiming==="function")disposeBoundaryTiming();
   if(typeof dialogColorView!=="undefined"&&dialogColorView){dialogColorView.close();dialogColorView=null;}
   for(const media of $("dialog").querySelectorAll("video,audio")) media.pause();

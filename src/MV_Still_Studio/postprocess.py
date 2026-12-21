@@ -160,6 +160,8 @@ def source_snapshot(c,pid,row):
 
 def import_timing(fields,cfg,asset):
     import motion
+    if "cutin_ms" in fields:
+        return {"frames":max(1,round(asset["duration"]*cfg["fps"])),"fps":cfg["fps"],"fit":"hold"}
     a,b=motion.interval(fields,cfg)
     if b<=a: raise ValueError("シーンの尺を確認 / Invalid scene duration")
     fit=asset["fit"] if asset["duration"] < (b-a)/cfg["fps"] else "hold"
@@ -335,7 +337,9 @@ def pick(c,pid,body,root=None):
 
 def choose_latest(c,pid,root=None,ids=None):
     cuts={r['id']:r for r in c.execute('SELECT * FROM cuts WHERE pid=? AND archived=0',(pid,))}
-    if ids is not None:
+    if ids is None:
+        cuts={cid:r for cid,r in cuts.items() if "cutin_ms" not in json.loads(r["fields"])}
+    else:
         if not isinstance(ids,list) or not ids or any(not isinstance(cid,str) or cid not in cuts for cid in ids):
             raise ValueError('現在のシーンを選んでください / Select active scenes')
         cuts={cid:cuts[cid] for cid in ids}

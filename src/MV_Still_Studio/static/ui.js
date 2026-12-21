@@ -275,8 +275,9 @@ async function refresh(force = false) {
   }
   const snapshot = JSON.stringify(s);
   if (snapshot === lastState && !force) return;
+  if(state?.pid!==s.pid)cutinBoard=!s.cuts.length&&!!s.cutins?.length;
   state = s;
-  const activeIds=new Set(s.cuts.map(c=>c.id));
+  const activeIds=new Set(boardScenes().map(c=>c.id));
   marked=new Set([...marked].filter(id=>activeIds.has(id)));
   pid = s.pid || "";
   localStorage.setItem("studio:last", pid);
@@ -290,6 +291,92 @@ function clock(ms) {
   const sec = ms / 1000;
   return Math.floor(sec / 60) + ":" + String(Math.floor(sec) % 60).padStart(2, "0");
 }
+// Production queues are shared. Selections and batch actions belong to the visible board.
+let cutinBoard=false;
+const boardScenes=()=>cutinBoard?(state.cutins||[]):state.cuts;
+const allScenes=()=>state.cuts.concat(state.cutins||[]);
+function showBoard(cutins){
+  if(cutinBoard===cutins)return;
+  timelinePreview?.pause();
+  cutinBoard=cutins;marked.clear();
+  draw();
+  $("rows").scrollTop=0;
+}
+function boardTabs(){
+  const tabs=$("productionTabs"),empty=$("startCutin");
+  empty.textContent=tr("＋ カットインを作成","＋ Create cut-in");
+  empty.disabled=!!state.project?.readonly;
+  empty.onclick=()=>perform(()=>cutinDialog());
+  tabs.hidden=editMode;
+  if(editMode)return;
+  const main=btn(tr("本編","Main"),()=>showBoard(false));
+  const extras=btn(tr("カットイン","Cut-ins"),()=>showBoard(true));
+  main.id="mainBoard";extras.id="cutinBoard";
+  main.setAttribute("aria-pressed",String(!cutinBoard));
+  extras.setAttribute("aria-pressed",String(cutinBoard));
+  tabs.replaceChildren(main,extras);
+  if(cutinBoard){
+    const create=btn(tr("＋ 作成","＋ New"),()=>cutinDialog());
+    create.id="newCutin";create.title=tr("カットインを作成","Create cut-in");
+    create.disabled=!!state.project?.readonly;
+    tabs.append(create);
+  }
+}
+function cutinDialog(scene=null){
+  if(editMode&&manualEdit.draft)return manualEdit.guard(()=>cutinDialog(scene));
+  const upgrade=state.project?.format_version===1;
+  const panel=openDlg(scene?scene.id+" · "+tr("素材名と生成尺","Name and duration"):tr("カットインを作成","Create cut-in"));
+  panel.append(el("p","info",tr("曲の時刻に紐づかない素材です。動画は無音で生成し、使う位置と長さはMV編集で決めます。",
+    "Cut-ins are independent of song timing. Generate silent clips, then set their position and length in MV edit.")));
+  const name=field(panel,tr("素材名（任意）","Name (optional)"),scene?.f.shot_ja);
+  name.id="cutinName";name.maxLength=100;
+  const length=field(panel,tr("生成尺（秒）","Generation length (s)"),(scene?.f.cutin_ms||4000)/1000);
+  Object.assign(length,{id:"cutinLength",type:"number",min:"0.1",max:"60",step:"0.001"});
+  const frames=el("p","info");panel.append(frames);
+  length.required=true;
+  length.oninput=()=>{
+    const fps=state.video.cfg.fps;
+    const n=Math.round(length.valueAsNumber*1000)*fps/1000;
+    // Match video_format.frame (nearest frame, ties to even).
+    const count=n%1===.5?Math.round(n/2)*2:Math.round(n);
+    length.setCustomValidity(count===0?tr("1フレーム以上の尺を指定してください","Choose at least one frame"):"");
+    frames.textContent=length.checkValidity()?fps+" fps · "+count+tr(" フレーム"," frames"):tr("0.1～60秒、1フレーム以上","0.1–60 seconds, at least one frame");
+  };
+  length.oninput();
+  let mode;
+  if(!scene){
+    mode=field(panel,tr("動画の入力方式","Video input"),"","select");mode.id="cutinMode";
+    for(const [k,ja,eng] of [["i2v","開始画像","First frame"],["flf2v","開始＋終了画像","First and last frames"],["t2v","画像なし","Text only"]])
+      mode.append(option(k,k.toUpperCase()+" · "+tr(ja,eng)));
+    panel.append(el("p","info",tr("作成後、静止画・動画の生成や素材の取り込みができます。","Generate or import stills and clips after creating this entry.")));
+  }else panel.append(el("p","info",tr("生成尺を変更しても、予約済みの処理、取り込んだ動画、過去の候補、MV編集の配置は維持します。",
+    "Changing length keeps queued jobs, imported clips, existing takes and placements.")));
+  let agree;
+  if(upgrade){
+    panel.append(el("p","warn",tr("作成すると、この作品はv2.6で開けなくなります。更新前のDBと作品マーカーを _studio/before-v3 に退避します。",
+      "Creation upgrades this project in place. v2.6 cannot reopen it. The previous database and marker are backed up under _studio/before-v3.")));
+    const label=el("label","checkline");agree=el("input");agree.type="checkbox";
+    label.append(agree,document.createTextNode(tr("作品形式を更新する","Upgrade this project")));panel.append(label);
+  }
+  const save=btn(scene?t("save"):tr("作成","Create"),async()=>{
+    if(!length.reportValidity()||agree&&!agree.checked)return;
+    const result=await V("cutin-save",{cut:scene?.id,name:name.value,duration_ms:Math.round(length.valueAsNumber*1000),
+      original:scene?[scene.f.cutin_ms,scene.f.shot_ja]:undefined,mode:mode?.value,upgrade});
+    closeDlg();
+    if(!scene){
+      cutinBoard=true;marked.clear();
+      switchPhase(mode.value==="t2v"?"video":"image");
+    }
+    await refresh(true);
+    $("rows").querySelector('[data-cut="'+result.id+'"]')?.scrollIntoView({block:"nearest"});
+    toast(result.id+tr(" を保存しました"," saved"));
+  },"primary");
+  save.id="saveCutin";save.disabled=!!state.project?.readonly||upgrade;
+  if(agree)agree.onchange=()=>{save.disabled=!agree.checked;};
+  actions(panel,btn(tr("閉じる","Close"),closeDlg),save);
+  name.focus();
+}
+
 function sceneTiming(start, end) {
   function milliseconds(value) {
     if (value == null || String(value).trim() === "") return null;
@@ -333,7 +420,7 @@ function reconcileRows(board,nodes) {
 }
 function updateSceneRows(projectChanged) {
   const board=$("rows"),existing=new Map(projectChanged?[]:[...board.children].map(n=>[n.dataset.cut,n]));
-  const nodes=state.cuts.map(s=>{
+  const nodes=boardScenes().map(s=>{
     const key=sceneRowKey(s);let row=existing.get(s.id);
     if(!row||row.boardKey!==key){row=sceneRow(s);row.boardKey=key;}
     const progress=new Map([...(s.clips||[]),...(s.upscales||[])].map(x=>[x.job,x]));
@@ -350,30 +437,33 @@ function draw() {
   if(typeof studioLifecycle!=="undefined" && studioLifecycle!=="running") return;
   const boardPosition=captureBoardPosition();
   const projectChanged=$("rows").dataset.pid!==pid;
+  if(editOwner!==pid){editMode=false;editOwner=pid;}
   textAll();
   workspaceHeader();
-  videoHeader(); videoBar();
+  videoHeader(); videoBar(); boardTabs();
   const project = $("project");
   project.replaceChildren();
   if (!pid || !state.projects.length) project.append(option("", t("noProject")));
   state.projects.forEach(p => project.append(option(p.id, p.name)));
   project.append(option('__open__',tr('プロジェクトを開く…','Open project…')));
   project.value = pid;
-  const n = state.cuts.length,
-    choices = state.cuts.filter(s => s.chosen).length;
-  const all = state.cuts.flatMap(s => [...s.takes,...(s.clips||[]),...(s.upscales||[])]);
+  const n = boardScenes().length,
+    choices = boardScenes().filter(s => s.chosen).length;
+  const all = allScenes().flatMap(s => [...s.takes,...(s.clips||[]),...(s.upscales||[])]);
   const queued = all.filter(x => x.status === "queued").length,
     active = all.filter(x => x.status === "running").length;
-  $("summary").textContent = [n + " " + t("summary"), state.cuts.reduce((n,s)=>n+s.takes.filter(x=>x.image).length,0) + " " + t("takes"), choices + " / " + n + " " + t("adopted")].join("   ·   ");
-  $("empty").hidden = !pid || !!n;
+  $("summary").textContent = [n + " " + t("summary"), boardScenes().reduce((n,s)=>n+s.takes.filter(x=>x.image).length,0) + " " + t("takes"), choices + " / " + n + " " + t("adopted")].join("   ·   ");
+  if(cutinBoard&&!n)$("summary").textContent=tr("「＋ 作成」で素材を追加","Use ＋ New to add footage");
+  const hasScenes=!!allScenes().length;
+  $("empty").hidden = !pid || hasScenes;
   drawProjectHome();
-  $("loaded").hidden = !n;
+  $("loaded").hidden = !hasScenes;
   $("refs").disabled = !pid;
-  $("export").disabled = !choices && !state.cuts.some(s=>s.t2v);
-  $("chooseLatest").disabled = !state.cuts.some(s => !s.t2v && s.takes.some(x => x.image && (x.status==="done" || x.external_path) &&
+  $("export").disabled = !state.cuts.some(s=>s.chosen||s.t2v);
+  $("chooseLatest").disabled = !boardScenes().some(s => !s.t2v && s.takes.some(x => x.image && (x.status==="done" || x.external_path) &&
     (x.still_role==="end" ? s.flf2v && !s.end_chosen && x.job!==s.chosen : !s.chosen && x.job!==s.end_chosen)));
-  $("allrun").disabled = !state.cuts.some(s=>!s.t2v);
-  if(state.cuts.some(s=>s.t2v)) $("allrun").textContent=tr("画像を使う全シーンを生成","Generate all scenes using stills");
+  $("allrun").disabled = !boardScenes().some(s=>!s.t2v);
+  if(boardScenes().some(s=>s.t2v)) $("allrun").textContent=tr("画像を使う全シーンを生成","Generate all scenes using stills");
   $("queue").textContent = queued || active ? [active + " " + t("active"), queued + " " + t("queue")].join(" · ") : "";
   $("stop").hidden = !queued;
   $("settings").classList.toggle("online", verified);
@@ -386,6 +476,7 @@ function draw() {
   });
   selection();
   updatePreview();
+  drawEdit();
   updateWorkflowGuide();
   updateExportViews();
   refreshVideoDetail();
@@ -394,10 +485,10 @@ function draw() {
 }
 function selection() {
   const all = $("allcheck");
-  all.checked = state.cuts.length > 0 && marked.size === state.cuts.length;
+  all.checked = boardScenes().length > 0 && marked.size === boardScenes().length;
   all.indeterminate = marked.size > 0 && !all.checked;
   $("selected").textContent = marked.size + t("picked");
-  $("batch").disabled = !state.cuts.some(s=>marked.has(s.id)&&!s.t2v);
+  $("batch").disabled = !boardScenes().some(s=>marked.has(s.id)&&!s.t2v);
 }
 function sceneRow(s) {
   const mode=videoView(s), video=mode==="video";
@@ -414,16 +505,19 @@ function sceneRow(s) {
     r.classList.toggle("marked", ch.checked);
     selection();
   };
-  const jump=btn(s.id+(s.num?" · #"+s.num:""),()=>timelinePreview?.seek(timelinePreview.scenes.find(x=>x.id===s.id)?.start??Number(s.f.start_ms)/1000),"scene-jump");
-  jump.title=tr("ここからプレビュー","Preview from this scene");
-  const title = el("h3", "", s.f.lyric || s.f.section || s.id);
+  const extra=!!s.f.cutin_ms;
+  const jump=extra?btn(s.id+" ✎",()=>cutinDialog(s),"scene-jump"):
+    btn(s.id+(s.num?" · #"+s.num:""),()=>timelinePreview?.seek(timelinePreview.scenes.find(x=>x.id===s.id)?.start??Number(s.f.start_ms)/1000),"scene-jump");
+  jump.title=extra?tr("素材名と生成尺を変更","Change name and duration"):tr("ここからプレビュー","Preview from this scene");
+  const title = el("h3", "", extra?s.f.shot_ja||tr("カットイン","Cut-in"):s.f.lyric||s.f.section||s.id);
   title.title = title.textContent;
   const utilities=el("div","scene-utilities");
   top.append(ch,jump,title,utilities);
   const meta=el("div","scene-meta");
-  const desc = el("div", "description", s.f.shot_ja || s.f.image_prompt);
+  const desc = el("div", "description", extra?(video?s.f.video_prompt:s.f.image_prompt)||tr("生成または素材を取り込み","Generate or import footage"):s.f.shot_ja || s.f.image_prompt);
   desc.title = desc.textContent;
-  meta.append(desc,el("span", "timing", sceneTiming(s.f.start_ms, s.f.end_ms)));
+  meta.append(desc,extra?btn(tr("生成尺 ","Length ")+s.f.cutin_ms/1000+" s",()=>cutinDialog(s),"cutin-length"):
+    el("span", "timing", sceneTiming(s.f.start_ms, s.f.end_ms)));
   const tools = el("div", "rowtools");
   sceneControls(s,video,utilities,tools);
   rail.append(top,meta,tools);
@@ -592,10 +686,10 @@ async function generate(ids, fixed = null, sceneUpdate = null,role="start",endUp
 function confirmRun(ids) {
   if(!ids.length){toast(tr("静止画生成の対象シーンがありません","No scenes require stills"));return;}
   const p = openDlg(t("review"));
-  const count=Number($("count").value), ends=state.cuts.filter(s=>ids.includes(s.id)&&s.flf2v).length*count;
-  p.append(el("p","",ids.length+tr("シーン · 開始 "," scenes · First ")+ids.length*count+tr("枚、終了 "," · Last ")+ends+tr("枚","")),el("p","info",state.cuts.some(s=>ids.includes(s.id)&&(s.f.image_profile===GPT_IMAGE||s.flf2v&&s.end_settings?.profile===GPT_IMAGE))?tr("GPT Imageは次の画面で料金の目安を確認します。","Review the GPT Image estimate next."):t("queueMore")));
+  const count=Number($("count").value), ends=boardScenes().filter(s=>ids.includes(s.id)&&s.flf2v).length*count;
+  p.append(el("p","",ids.length+tr("シーン · 開始 "," scenes · First ")+ids.length*count+tr("枚、終了 "," · Last ")+ends+tr("枚","")),el("p","info",boardScenes().some(s=>ids.includes(s.id)&&(s.f.image_profile===GPT_IMAGE||s.flf2v&&s.end_settings?.profile===GPT_IMAGE))?tr("GPT Imageは次の画面で料金の目安を確認します。","Review the GPT Image estimate next."):t("queueMore")));
   const modes = new Map();
-  for (const s of state.cuts.filter(s=>ids.includes(s.id) && s.f.image_profile===ANIMA)) {
+  for (const s of boardScenes().filter(s=>ids.includes(s.id) && s.f.image_profile===ANIMA)) {
     const defaults = state.configs[ANIMA]?.anima_defaults;
     const enhancement = s.anima?.enhancer ?? defaults?.enhancer;
     const mode = animaEffective(defaults, s.anima, s.f.image_method)
@@ -667,7 +761,7 @@ function frameEditorTabs(panel,s,current,save) {
   let initial;
   async function switchFrame(open) {
     if(initial!==values()){await save();await refresh(true);}
-    open(state.cuts.find(c=>c.id===s.id)||s);
+    open(boardScenes().find(c=>c.id===s.id)||s);
   }
   const first=btn(tr("開始画像","First frame"),()=>switchFrame(edit)),last=btn(tr("終了画像","Last frame"),()=>switchFrame(endDialog));
   (current==="start"?first:last).disabled=true;
@@ -947,7 +1041,7 @@ function settings(selectedProfile) {
   const renderer = field(p, t("profile"), "", "select");
   const profiles = [QWEN21, GPT_IMAGE, ORIGINAL, ANIMA, HIDREAM];
   profiles.forEach(key => renderer.append(option(key,profileName(key))));
-  const preferred = state.cuts.find(s => marked.has(s.id)) || state.cuts[0];
+  const preferred = boardScenes().find(s => marked.has(s.id)) || boardScenes()[0];
   renderer.value = profiles.includes(selectedProfile) ? selectedProfile : profiles.includes(preferred?.f.image_profile) ? preferred.f.image_profile : QWEN21;
   const modelFields = el("div");
   p.append(modelFields);
@@ -1013,6 +1107,7 @@ $("files").onchange = () => perform(async () => {
     return;
   } else {
     const result = await act("import", {raw,filename:f.name});
+    cutinBoard=false;
     marked = new Set(result.ids);
     await refresh(true);
   }
@@ -1040,20 +1135,24 @@ $("lang").onclick = () => {
 };
 $("project").onchange = () => {
   const value=$("project").value;
+  if(editMode&&manualEdit.draft){
+    $("project").value=pid;
+    return manualEdit.guard(()=>value==="__open__"?portableOpenProject():switchTo(value));
+  }
   if(value==='__open__'){$("project").value=pid;portableOpenProject();}
   else perform(() => switchTo(value));
 };
 $("allcheck").onchange = () => {
-  marked = $("allcheck").checked ? new Set(state.cuts.map(s => s.id)) : new Set();
+  marked = $("allcheck").checked ? new Set(boardScenes().map(s => s.id)) : new Set();
   draw();
 };
-$("batch").onclick = () => confirmRun([...marked].filter(id=>!state.cuts.find(s=>s.id===id)?.t2v));
-$("allrun").onclick = () => confirmRun(state.cuts.filter(s=>!s.t2v).map(s => s.id));
+$("batch").onclick = () => confirmRun([...marked].filter(id=>!boardScenes().find(s=>s.id===id)?.t2v));
+$("allrun").onclick = () => confirmRun(boardScenes().filter(s=>!s.t2v).map(s => s.id));
 $("chooseLatest").onclick = () => perform(async () => {
   const button = $("chooseLatest");
   button.disabled = true;
   try {
-    const result = await act("choose-latest");
+    const result = await act("choose-latest",cutinBoard?{cutins:true}:{});
     await refresh(true);
     toast(result.count + t("latestChosen"));
   } catch (error) {

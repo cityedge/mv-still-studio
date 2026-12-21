@@ -61,7 +61,7 @@ async function gptControls(host){
       option("all",tr("全シーンの開始・終了をGPT Imageに変更","Use GPT Image for all first/last frames")));
     panel.append(el("small","info",tr("個別に変えるにはシーンの「画像の文・参照」で生成先を選びます。保存だけでは生成しません。","Change individual models in Image prompt & refs. Saving settings does not generate images.")));
     actions(panel,btn(tr("作品設定を保存","Save project settings"),async()=>{
-      const ids=scope.value==="none"?[]:state.cuts.filter(s=>!s.t2v&&(scope.value==="all"||marked.has(s.id))).map(s=>s.id);
+      const ids=scope.value==="none"?[]:boardScenes().filter(s=>!s.t2v&&(scope.value==="all"||marked.has(s.id))).map(s=>s.id);
       if(scope.value!=="none"&&!ids.length)throw Error(tr("対象シーンがありません","No applicable scenes"));
       if(ids.length&&!confirm(tr(ids.length+"シーンの生成モデルを変更します。FLF2Vの終了画像も対象です。既存の候補と予約は維持します。", "Change models for "+ids.length+" scenes including FLF2V last frames? Existing takes and jobs stay unchanged.")))return;
       await act("gpt-settings",{preset:quality.value,original:preset,ids});

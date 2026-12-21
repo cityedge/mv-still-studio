@@ -70,7 +70,7 @@ def examine(c,pid,cues):
     old,_,rev,_ = load(c,pid)
     registered = bool(old)
     cue_numbers = {x["id"]:x["num"] for x in old}
-    rows = c.execute("SELECT id,ord,fields,archived FROM cuts WHERE pid=? ORDER BY ord,id",(pid,)).fetchall()
+    rows = c.execute("SELECT id,ord,fields,archived FROM cuts WHERE pid=? AND json_extract(fields,'$.cutin_ms') IS NULL ORDER BY ord,id",(pid,)).fetchall()
     available = []
     for r in rows:
         f = json.loads(r["fields"])
@@ -114,8 +114,14 @@ def has_production_prompt(fields):
 def production_scene_ids(c,pid):
     """Scenes with a decided input mode, prompts or candidates, including archived work."""
     rows = c.execute("SELECT id,fields,chosen,t2v,input_mode_set FROM cuts WHERE pid=?", (pid,))
-    ids = {r["id"] for r in rows if r["input_mode_set"] or r["t2v"] or r["chosen"] or has_production_prompt(json.loads(r["fields"]))}
-    ids.update(r[0] for r in c.execute("SELECT cut FROM takes WHERE pid=? UNION SELECT cut FROM clips WHERE pid=?", (pid,pid)))
+    active = {r[0] for r in c.execute("SELECT cut FROM takes WHERE pid=? UNION SELECT cut FROM clips WHERE pid=?", (pid,pid))}
+    ids = set()
+    for row in rows:
+        fields = json.loads(row["fields"])
+        if "cutin_ms" in fields:
+            continue
+        if row["input_mode_set"] or row["t2v"] or row["chosen"] or row["id"] in active or has_production_prompt(fields):
+            ids.add(row["id"])
     return ids
 
 
@@ -135,7 +141,7 @@ def from_cut_table(c,pid,rows):
     except (ValueError,TypeError):
         raise ValueError("CSVの順序・時刻を確認してください / Invalid cut-table order or timing") from None
     mapping = [r["cut_id"] for r in rows]
-    existing = {r["id"]:r for r in c.execute("SELECT id,fields,archived FROM cuts WHERE pid=?",(pid,))}
+    existing = {r["id"]:r for r in c.execute("SELECT id,fields,archived FROM cuts WHERE pid=? AND json_extract(fields,'$.cutin_ms') IS NULL",(pid,))}
     if len(set(mapping))!=len(mapping) or not set(mapping)<=set(existing):
         raise ValueError("この作品の既存cut_idを持つCSVを選択してください / CSV must refer to existing scene IDs")
     missing = sorted(production_scene_ids(c,pid).difference(mapping))
@@ -157,14 +163,14 @@ def require_idle(c,pid):
 def snapshot(c,pid):
     return [{"id":r["id"],"ord":r["ord"],"archived":r["archived"],"timing":{
         k:v for k,v in json.loads(r["fields"]).items() if k in ("order","start_ms","end_ms","lyric")}}
-        for r in c.execute("SELECT * FROM cuts WHERE pid=?",(pid,))]
+        for r in c.execute("SELECT * FROM cuts WHERE pid=? AND json_extract(fields,'$.cutin_ms') IS NULL",(pid,))]
 
 
 def apply(c,pid,cues,path,revision,mapping):
     old,oldpath,current,_ = load(c,pid)
     if revision!=current:
         raise ValueError("SRTが更新されました / Reload the mapping")
-    ids = {r[0] for r in c.execute("SELECT id FROM cuts WHERE pid=?",(pid,))}
+    ids = {r[0] for r in c.execute("SELECT id FROM cuts WHERE pid=? AND json_extract(fields,'$.cutin_ms') IS NULL",(pid,))}
     used = [x for x in mapping if x]
     if len(mapping)!=len(cues) or len(used)!=len(set(used)) or not set(used)<=ids:
         raise ValueError("対応が重複または不明 / Invalid mapping")
@@ -174,7 +180,7 @@ def apply(c,pid,cues,path,revision,mapping):
     prior = c.execute("SELECT previous FROM timelines WHERE pid=?",(pid,)).fetchone()
     history = json.loads(prior[0]) if prior and prior[0] else None
     previous = json.dumps([old,oldpath,snapshot(c,pid),history],ensure_ascii=False)
-    c.execute("UPDATE cuts SET archived=1 WHERE pid=?",(pid,))
+    c.execute("UPDATE cuts SET archived=1 WHERE pid=? AND json_extract(fields,'$.cutin_ms') IS NULL",(pid,))
     result = []
     for i,(cue,cid) in enumerate(zip(cues,mapping),1):
         if not cid:
@@ -186,7 +192,7 @@ def apply(c,pid,cues,path,revision,mapping):
             c.execute("INSERT INTO cuts(pid,id,fields,bindings,prompt_defaults,ord) VALUES(?,?,?,'null',?,?)",
                       (pid,cid,json.dumps(f),json.dumps({"image_prompt":"","image_edit_prompt":""}),i))
         else:
-            f = json.loads(c.execute("SELECT fields FROM cuts WHERE pid=? AND id=?",(pid,cid)).fetchone()[0])
+            f = json.loads(c.execute("SELECT fields FROM cuts WHERE pid=? AND json_extract(fields,'$.cutin_ms') IS NULL AND id=?",(pid,cid)).fetchone()[0])
         f.update(start_ms=str(cue["start"]),end_ms=str(cue["end"]),order=str(i),lyric=lyric_text(cue["text"],f))
         c.execute("UPDATE cuts SET archived=0,ord=?,fields=? WHERE pid=? AND id=?",(i,json.dumps(f,ensure_ascii=False),pid,cid))
         result.append({**cue,"id":cid})
@@ -208,9 +214,9 @@ def undo(c,pid,revision=None):
         return
     cues,path,rows = saved[:3]
     previous = json.dumps(saved[3],ensure_ascii=False) if len(saved)>3 and saved[3] else None
-    c.execute("UPDATE cuts SET archived=1 WHERE pid=?",(pid,))
+    c.execute("UPDATE cuts SET archived=1 WHERE pid=? AND json_extract(fields,'$.cutin_ms') IS NULL",(pid,))
     for r in rows:
-        f = json.loads(c.execute("SELECT fields FROM cuts WHERE pid=? AND id=?",(pid,r["id"])).fetchone()[0])
+        f = json.loads(c.execute("SELECT fields FROM cuts WHERE pid=? AND json_extract(fields,'$.cutin_ms') IS NULL AND id=?",(pid,r["id"])).fetchone()[0])
         for key in ("order","start_ms","end_ms","lyric"):
             f.pop(key,None)
         f.update(r["timing"])
@@ -223,3 +229,51 @@ def undo(c,pid,revision=None):
 
 def as_srt(cues):
     return "\n\n".join(f"{x['num']}\n{stamp(x['start'])} --> {stamp(x['end'])}\n{x['text']}" for x in cues)+"\n"
+
+
+def save_cutin(s, pid, body):
+    """A production scene with its own duration, never a song cue."""
+    import edit_store
+    ctx = project_store.current()
+    if not ctx or not pid or ctx.id != pid:
+        raise ValueError("Invalid project")
+    duration = body.get("duration_ms")
+    name = body.get("name", "")
+    cid = body.get("cut")
+    if type(duration) is not int or not 100 <= duration <= 60000:
+        raise ValueError("生成尺は0.1〜60秒で指定してください / Choose 0.1–60 seconds")
+    if not isinstance(name, str) or len(name.strip()) > 100:
+        raise ValueError("素材名は100文字まで / Use up to 100 characters")
+    with ctx.mutex:
+        with s.db() as c:
+            new = cid is None
+            if new:
+                mode = body.get("mode", "i2v")
+                if mode not in ("i2v", "flf2v", "t2v"):
+                    raise ValueError("入力方式を確認 / Check input mode")
+                order = c.execute("SELECT COALESCE(MAX(ord),0)+1 FROM cuts WHERE pid=? "
+                                  "AND json_extract(fields,'$.cutin_ms') IS NOT NULL", (pid,)).fetchone()[0]
+                while c.execute("SELECT 1 FROM cuts WHERE pid=? AND id=? COLLATE NOCASE",
+                                (pid, f"KI{order:02d}")).fetchone():
+                    order += 1
+                cid = f"KI{order:02d}"
+                fields = dict(cut_id=cid, order=str(order), image_profile="qwen21-comfy",
+                              image_method="direct", image_prompt="", video_prompt="")
+            else:
+                row = s.record(c,pid,cid)
+                fields = json.loads(row["fields"])
+                if row["archived"] or "cutin_ms" not in fields:
+                    raise ValueError("カットインを選択してください / Select a cut-in")
+                if "original" in body and body["original"] != [fields["cutin_ms"], fields["shot_ja"]]:
+                    raise ValueError("素材名または生成尺が変更されました / Reopen cut-in settings")
+            fields.update(cutin_ms=duration, shot_ja=name.strip())
+            backup = edit_store.prepare_v3(c, ctx, body)
+            if new:
+                defaults = {"image_prompt":"", "image_edit_prompt":""}
+                c.execute("INSERT INTO cuts(pid,id,ord,fields,bindings,prompt_defaults,t2v,flf2v,input_mode_set) "
+                          "VALUES(?,?,?,?,'null',?,?,?,1)",
+                          (pid,cid,order,s.dump(fields),s.dump(defaults),int(mode=="t2v"),int(mode=="flf2v")))
+            else:
+                c.execute("UPDATE cuts SET fields=? WHERE pid=? AND id=?", (s.dump(fields),pid,cid))
+        edit_store.finish_v3(ctx, backup)
+    return {"id":cid, "backup":backup}

@@ -133,6 +133,8 @@ def plan(c, pid, root, kind, target=None, *, include_unpicked=False):
                 if image['job'] in (snap.get('still'),snap.get('end_still')) or (image['image'] and image['image'] in (snap.get('image'),snap.get('end_image'))):
                     dependencies.setdefault(image['job'], []).append({'job':row['job'], 'cut':row['cut'], 'mode':row['mode']})
 
+    import edit_store
+    placed = edit_store.protected_jobs(c)
     entries, protected_images = [], []
     # Bulk cleanup also retries failed file removal after an individual dialog was closed.
     eligible = {'unadopted': set(PICKS)|{'upscale'}, 'finished-bases': {'draft'}, 'unadopted-stills': {'image'}, **CANCELLED_MODES}
@@ -142,6 +144,9 @@ def plan(c, pid, root, kind, target=None, *, include_unpicked=False):
         retry = bool(prior and retry_scope and prior.get("pending") and
                      (kind not in CANCELLED_MODES or prior.get("previous_status") == "cancelled"))
         if job not in selected and not retry:
+            continue
+        if job in placed:
+            protected_images.append(dict(job=job, cut=row["cut"], placement=placed[job], dependencies=[]))
             continue
         if row['mode'] == 'image' and row['image'] not in (None, '', job+'.png'):
             raise ValueError("画像の保存先を確認してください / Unexpected candidate image path")
@@ -192,6 +197,8 @@ def execute(s, pid, body):
         if not body.get("token") or prepared["token"] != body["token"]:
             raise ValueError("採用または動画が変更されました。対象を確認し直してください / Candidates changed; review cleanup again")
         if prepared['kind'] == 'single' and prepared['protected']:
+            if prepared["protected"][0].get("placement"):
+                raise ValueError("MV編集中の素材です / This material is used in the MV edit")
             raise ValueError("動画の続行に必要な開始・終了画像です / This still is needed to continue an existing rough/pass-1 clip")
         for item in prepared["entries"]:
             table = TABLES[item['mode']]

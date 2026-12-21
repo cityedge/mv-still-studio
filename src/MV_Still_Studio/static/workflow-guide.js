@@ -36,11 +36,14 @@ class WorkflowGuide {
     }
     root.append(head,this.flow);
   }
-  titles() {return [tr("企画・カット割り","Plan & cuts"),tr("制作準備","Project setup"),tr("開始画像を作る","Create stills"),tr("動画指示を確認","Video prompts"),tr("動画クリップを作る","Create clips"),tr("超解像・結合","Upscale & export")];}
+  titles() {return [tr("企画・カット割り","Plan & cuts"),tr("制作準備","Project setup"),tr("開始画像を作る","Create stills"),tr("動画指示を確認","Video prompts"),tr("動画クリップを作る","Create clips"),tr("MV編集・出力","Edit & export")];}
   outputStatus(p,compact=false) {
     if(!p.output)return compact?tr("未出力","Not yet"):tr("本番MP4 未出力","No final MP4 yet");
+    if(p.output.status==="cancelled")return compact?tr("取消済み","Cancelled"):tr("本番MP4 取消済み","Final MP4 cancelled");
+    if(p.output.cancelling)return tr("取消待ち","Cancelling");
     if(p.output.status==="running")return compact?tr("出力中","Exporting"):tr("本番MP4 書き出し中","Exporting final MP4");
     if(p.output.status==="done"){
+      if(p.output.available&&p.output.other_edit)return compact?tr("別の版","Other edit"):tr("本番MP4 別の版","MP4 from other version");
       if(p.output.available)return compact?tr("保存済み","Saved"):tr("本番MP4 保存済み","Final MP4 saved");
       return compact?tr("ファイルなし","Missing"):tr("本番MP4 ファイルなし","Final MP4 missing");
     }
@@ -62,7 +65,7 @@ class WorkflowGuide {
     this.root.classList.toggle("workflow-standalone",!this.progress.total);
     this.heading.textContent=tr("制作フロー","Production flow");this.hint.textContent=tr("どの工程からでも · クリックで案内","Any stage · click for guidance");
     this.flow.setAttribute("aria-label",tr("MV制作の6ステップ","Six steps to make an MV"));
-    const p=this.progress,titles=this.titles(),metrics=this.metrics(p),ratios=[p.total?1:0,(Number(p.audio)+Number(p.srt))/2,(p.chosenImages+p.textScenes)/(p.total||1),p.prompts/(p.total||1),p.chosenFinal/(p.total||1),p.output?.available?1:0];
+    const p=this.progress,titles=this.titles(),metrics=this.metrics(p),ratios=[p.total?1:0,(Number(p.audio)+Number(p.srt))/2,(p.chosenImages+p.textScenes)/(p.total||1),p.prompts/(p.total||1),p.chosenFinal/(p.total||1),p.output?.available&&!p.output.other_edit?1:0];
     const notes=[tr("スキルで準備","Plan with the skill"),tr("素材と生成設定を登録","Load assets & settings"),tr("生成 ","Generated: ")+p.images+" / "+p.total,tr("スキルと確認してください","Review with the skill"),tr("完成動画 ","Final clips: ")+p.final+" / "+p.total,tr("超解像採用 ","Upscales adopted: ")+p.chosenUpscales+" / "+p.total];
     const shortTitles=[tr("企画","Plan"),tr("準備","Setup"),tr("画像","Stills"),tr("指示","Prompts"),tr("動画","Clips"),tr("仕上げ","Export")];
     const shortMetrics=[String(p.total), (Number(p.audio)+Number(p.srt))+"/2",
@@ -91,8 +94,8 @@ class WorkflowGuide {
        "This stage is ready when every scene has an executable video prompt, including provisional prompts from skill step 6. Export adopted stills for the skill to check framing, mouths and motion. Import only its updates.json to preserve your still-prompt edits."],
       ["ラフ → 1パス → 2パスを試し、好きな描写を段階ごとに採用します。採用ラフは画像・Seedを、採用1パスは潜在データを次へ引き継ぎます。シーンのLTXボタンでモデルと生成倍率を、追加フレームで前後の余白を変更できます。新しい文や倍率を反映するには1パスから生成し直します。",
        "Try rough → pass 1 → pass 2 and adopt the depiction you prefer at each stage. Adopted roughs carry their still and seed. Pass 1 carries its latent checkpoint. Use the scene’s LTX button for the model and generation scale, and Frame padding for the lead and tail. Generate a new pass 1 to apply a new prompt or scale."],
-      ["必要なら完成動画（取り込みを含む）を超解像します。採用した候補を優先し、未採用なら最新の完成候補を使います。結果を確認・採用してから本番MP4を書き出します。超解像は任意です。プレビュー動画は未採用や途中段階も含む通し確認用で、本番出力とは異なります。",
-       "Optionally upscale final clips, including imports. Studio uses the adopted candidate, or the latest completed candidate if none is adopted. Review and adopt the results, then export the final MP4. Preview movies can include unadopted or intermediate material; they serve a different purpose from final export."]
+      ["必要なら完成動画（取り込みを含む）を超解像します。採用した候補を優先し、未採用なら最新の完成候補を使います。MV編集で初期配置を保存したら、カラーと切替を調整して本番MP4を書き出します。生成プレビューでは編集中も元の素材を確認できます。",
+       "Optionally upscale final clips, including imports. Studio uses the adopted candidate, or the latest completed candidate if none is adopted. Save a layout in MV edit, adjust colors and transitions, then export the final MP4. The generation preview shows the original footage."]
     ];
     p.append(el("p","workflow-description",tr(...descriptions[index])));
     const node=el("div","workflow-detail-progress");node.setAttribute("role","status");p.append(node);
@@ -107,7 +110,7 @@ class WorkflowGuide {
     if(index===2){add("静止画ボードへ","Go to stills",()=>board("image"),true);add("差分を読み込む","Import updates",importer,true);}
     if(index===3){const b=btn(tr("スキル用セットを書き出す","Export handoff for the skill"),()=>{closeDlg();$("export").click();});b.disabled=!(this.progress.chosenImages||this.progress.textScenes);actionsBox.append(b);add("updates.jsonを読み込む","Import updates.json",importer,true);add("動画ボードへ","Go to video",()=>board("video"),true);}
     if(index===4){add("動画ボードへ","Go to video",()=>board("video"),true);add("動画生成設定","Video settings",()=>videoSettings("model"),true);}
-    if(index===5){add("超解像の対象を選ぶ","Choose clips to upscale",()=>upscaleDialog(),true);add("本番MP4を書き出す","Export final MP4",exportsDialog,true);}
+    if(index===5){add("超解像の対象を選ぶ","Choose clips to upscale",()=>upscaleDialog(),true);add("MV編集へ","Go to MV edit",()=>board("edit"),true);add("本番MP4を書き出す","Export final MP4",exportsDialog,true);}
     this.detail={node,index,pid:pid||""};this.paintDetail();
   }
   paintDetail() {

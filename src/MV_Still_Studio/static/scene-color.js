@@ -158,9 +158,10 @@ class SoftFocus {
   }
 }
 
-function sceneColorDialog(s){
+function sceneColorDialog(s,edit=null){
   const owner=pid,original=s.color||{},readonly=!!state.project?.readonly;
-  const index=state.cuts.findIndex(c=>c.id===s.id),prev=state.cuts[index-1],next=state.cuts[index+1];
+  const cuts=edit?edit.cuts.filter(c=>c.preview_source.kind!=="empty"):state.cuts;
+  const index=cuts.findIndex(c=>c.id===s.id),prev=cuts[index-1],next=cuts[index+1];
   const panel=openDlg(s.id+" · "+tr("カラー","Color"));
   const layout=el("div","color-editor"),visual=el("div","color-visual"),stage=el("div","preview-stage color-stage");
   const sliders=el("div","color-sliders"),transport=el("div","color-transport"),tools=el("div","color-tools");
@@ -206,7 +207,7 @@ function sceneColorDialog(s){
       if(video.currentTime>=last())video.currentTime=0;
       return video.play();
     });
-    const fps=Number(src.external?.fps||src.handles?.fps||src.timing_fit?.fps||state.video?.cfg?.fps)||24;
+    const fps=Number(src.external?.fps||src.handles?.fps||src.timing_fit?.fps||edit?.cfg.fps||state.video?.cfg?.fps)||24;
     const last=()=>Math.max(0,video.duration-.001);
     function jump(t){
       pause();meter.mode(false);
@@ -289,7 +290,7 @@ function sceneColorDialog(s){
   mirrorLabel.append(mirror,flipHorizontalLabel());
   sync.push(()=>{mirror.checked=!!values.flip_horizontal;});
   const copy=btn(tr("前のシーンからコピー","Copy previous colors"),()=>{
-    const previous=state.cuts.find(c=>c.id===prev.id);
+    const previous=cuts.find(c=>c.id===prev.id);
     if(previous)replace(previous.color||{});
   });
   copy.disabled=readonly||!prev;
@@ -302,11 +303,12 @@ function sceneColorDialog(s){
     if(owner!==pid)throw Error(tr("プロジェクトが変わりました","Project changed"));
     saving=true;layout.inert=true;footer.inert=true;pause();
     try{
-      await V("scene-color",{pid:owner,cut:s.id,color:values,original});
+      if(edit)await V("edit-save",{pid:owner,action:"color",cut:s.id,color:values,edit_revision:edit.revision});
+      else await V("scene-color",{pid:owner,cut:s.id,color:values,original});
       await refresh(true);
       if(owner!==pid||dialogColorView!==view)return;
-      const scene=target&&state.cuts.find(c=>c.id===target.id);
-      if(scene)sceneColorDialog(scene);else closeDlg();
+      const scene=target&&(edit?state.edit.cuts:state.cuts).find(c=>c.id===target.id);
+      if(scene)sceneColorDialog(scene,edit?state.edit:null);else closeDlg();
     }finally{saving=false;layout.inert=false;footer.inert=false;}
   }
   const reset=btn(tr("リセット","Reset"),()=>replace({}));

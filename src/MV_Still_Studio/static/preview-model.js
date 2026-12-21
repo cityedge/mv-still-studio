@@ -62,11 +62,12 @@ function previewPlan(cuts,fps=24) {
     const source=previewSource(s);
     let thumbnail="";
     if(still) thumbnail="/thumb/"+still.image;
+    else if(source.kind==="image"&&source.url) thumbnail=source.url.replace("/img/","/thumb/");
     else if(source.kind==="video") {
       const folder=source.mode==="upscale"?"upscaled":"videos";
       thumbnail="/thumb/"+folder+"/"+source.job+".jpg";
     }
-    scenes.push({id:s.id,num:s.num||Number(s.f.order)||scenes.length+1,start,end,label:s.f.lyric||s.f.section||s.f.shot_ja||s.id,
+    scenes.push({id:s.id,...(s.placement?{scene:s.scene}:{}),num:s.num||Number(s.f.order)||scenes.length+1,start,end,label:s.f.lyric||s.f.section||s.f.shot_ja||s.id,
       thumbnail,source,color:s.color||{},boundary:s.boundary||null});
   }
   scenes.sort((a,b)=>a.start-b.start);
@@ -76,6 +77,7 @@ function previewPlan(cuts,fps=24) {
 function previewSceneAt(scenes,time) {return scenes.find(s=>s.start<=time&&time<s.end)||null;}
 function previewClipTime(source,local,duration){
   const fit=source.timing_fit,handles=source.handles||{};
+  if(source.freeze)local=.5/fit.fps;
   if(fit)local+=(fit.target[0]-fit.origin[0])/fit.fps;
   duration=source.external?.duration??(fit?(fit.origin[1]-fit.origin[0])/fit.fps:duration);
   if(Math.abs(local)<1e-9)local=0;
@@ -89,7 +91,7 @@ function previewClipTime(source,local,duration){
     local-=duration;duration=handles.after/handles.fps;
   }
   if(local>=0&&source.external?.fit==="loop"&&duration>0)local%=duration;
-  return {url,time:Math.max(0,Math.min(local,duration-.0001)),hold:local<0?"head":local>=duration?"tail":""};
+  return {url,time:Math.max(0,Math.min(local,duration-.0001)),hold:source.freeze?"freeze":local<0?"head":local>=duration?"tail":""};
 }
 function previewSample(scene,songTime){
   return previewClipTime(scene.source,songTime-scene.start,scene.end-scene.start);

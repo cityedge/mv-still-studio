@@ -3,7 +3,7 @@ let timelinePreview=null;
 function updatePreview() {
   if(typeof requestAnimationFrame!=="function") return;
   if(!timelinePreview) timelinePreview=new TimelinePreview($("preview"));
-  timelinePreview.update(state);
+  timelinePreview.update(previewWorkspace(state));
 }
 // Neighbouring footage has independent players so a seek cannot move the main video.
 class BoundaryPreview {
@@ -12,12 +12,15 @@ class BoundaryPreview {
     this.canvas.hidden=true;stage.append(this.canvas);
     this.foreground=document.createElement("canvas");this.edges=[];
   }
-  releasePlates(){
-    for(const plate of this.plates||[]){
+  disposePlates(plates){
+    for(const plate of plates){
       plate.grade?.close();
       const v=plate.media;
       if(v){v.onloadedmetadata=v.onerror=null;if(v.tagName==="VIDEO"){v.removeAttribute("src");v.load();}}
     }
+  }
+  releasePlates(){
+    this.disposePlates(this.plates||[]);
     this.plates=[];this.edge=null;this.canvas.hidden=true;this.lastKey="";
   }
   reset(){this.releasePlates();this.edges=[];}
@@ -180,7 +183,7 @@ class TimelinePreview {
     this.audio.onended=()=>{this.audioDone=true;this.stamp=performance.now();};
     this.audio.onerror=()=>{this.pause();this.warning.textContent=tr("原曲を読み込めません。素材メニューで確認してください。","Cannot load the song. Check Materials.");};
     const controls=el("div","preview-controls");
-    this.playButton=btn("",()=>this.running?this.pause():this.play(),"primary");this.playButton.id="previewPlay";
+    this.playButton=btn("",()=>this.latest?.editing&&manualEdit.trial?manualEdit.stopTrial():this.running?this.pause():this.play(),"primary");this.playButton.id="previewPlay";
     this.prev=btn("",()=>this.step(-1));this.next=btn("",()=>this.step(1));
     this.time=el("span","preview-time");
     this.seekbar=el("input","preview-seek");this.seekbar.id="previewSeek";this.seekbar.type="range";this.seekbar.min=0;this.seekbar.step=.001;
@@ -207,7 +210,7 @@ class TimelinePreview {
     const tick=now=>{this.tick(now);requestAnimationFrame(tick);};requestAnimationFrame(tick);
   }
   labels() {
-    this.heading.textContent=tr("タイムラインプレビュー","Timeline preview");
+    this.heading.textContent=this.latest?.editing?tr("MV編集プレビュー","Edit preview"):tr("生成プレビュー","Generation preview");
     this.collapse.textContent=this.collapsed?tr("プレビューを開く","Show preview"):tr("プレビューをたたむ","Collapse preview");
     this.collapse.setAttribute("aria-expanded",String(!this.collapsed));this.body.hidden=this.collapsed&&!this.expanded;
     this.expand.textContent=tr("拡大プレビュー","Expand preview");this.expand.disabled=!this.duration;
@@ -224,12 +227,14 @@ class TimelinePreview {
     this.less.title=tr("時間軸を縮小","Zoom out timeline");this.more.title=tr("時間軸を拡大","Zoom in timeline");
     this.less.setAttribute("aria-label",this.less.title);this.more.setAttribute("aria-label",this.more.title);
     this.caption.textContent=tr("超解像 → 完成（取り込みを含む）→ 1パス → ラフ · 各段階で採用、なければ最新を再生","Upscale → final (including imports) → pass 1 → rough · adopted, otherwise latest in each stage");
+    if(this.latest?.editing)this.caption.textContent=tr("保存した配置・カラー・切替を再生","Saved placements, colors and transitions");
+    if(this.latest?.editing&&manualEdit.trial)this.caption.textContent=tr("仮試写中 · 未保存","Test playback · not saved");
     this.scroll.title=this.caption.textContent;
     this.paint();
   }
   update(data) {
     this.latest=data;
-    const audioKey=data.video?.audioKey||"",identity=data.pid+"/"+audioKey;
+    const audioKey=data.video?.audioKey||"",identity=data.pid+"/"+audioKey+(data.editing?"/edit":"");
     if(this.identity!==identity) {
       if(this.expanded)this.expander.close(false);
       this.colorView.set(null);
@@ -238,7 +243,7 @@ class TimelinePreview {
         v.pause();v.dataset.key="";v.dataset.failed="";v.removeAttribute("src");v.load();
       });
       this.position=0;this.identity=identity;this.mediaKey="";this.signature="";this.audioDone=false;this.hasAudio=!!audioKey;
-      if(audioKey) this.audio.src="/api/preview-audio?"+new URLSearchParams({pid:data.pid,key:audioKey});
+      if(audioKey) this.audio.src="/api/preview-audio?"+new URLSearchParams({pid:data.pid,key:audioKey,...(data.editing?{edit:1}:{})});
       else this.audio.removeAttribute("src");
       this.audio.load();this.stamp=performance.now();
     }
@@ -256,10 +261,12 @@ class TimelinePreview {
     }
   }
   exportLabels() {
-    const items=state.video?.exports||[],running=items.some(x=>x.mode==='preview'&&x.status==='running');
-    this.generate.textContent=running?tr("プレビュー動画を生成中…","Generating preview video…"):tr("プレビュー動画を生成","Generate preview video");
-    this.generate.disabled=previewExportPending||running||!this.hasAudio||!this.scenes.length||!!this.invalid?.length||!!state.project?.readonly;
-    this.exportResults.textContent=tr("生成結果","Results");this.exportResults.hidden=!items.some(x=>x.mode==='preview');
+    const items=state.video?.exports||[],running=items.find(x=>x.mode==='preview'&&x.status==='running');
+    this.generate.hidden=!!this.latest?.editing;
+    this.generate.textContent=running?.cancelling?tr("プレビュー動画の取り消し待ち…","Cancelling preview video…"):
+      running?tr("プレビュー動画を生成中…","Generating preview video…"):tr("プレビュー動画を生成","Generate preview video");
+    this.generate.disabled=previewExportPending||!!running||!this.hasAudio||!this.scenes.length||!!this.invalid?.length||!!state.project?.readonly;
+    this.exportResults.textContent=tr("生成結果","Results");this.exportResults.hidden=!!this.latest?.editing||!items.some(x=>x.mode==='preview');
   }
   updateDuration() {
     this.duration=Math.max(0,...this.scenes.map(x=>x.end),Number.isFinite(this.audio.duration)?this.audio.duration:0);
@@ -360,7 +367,7 @@ class TimelinePreview {
       } else {
         this.setBuffer(false);
         if(source?.kind==="image") {this.image.src=mediaURL(source.url);this.image.alt=scene.id;this.image.hidden=false;}
-        else this.blank.hidden=false;
+        else this.blank.hidden=source?.kind==="black";
       }
       this.mark(follow,true);this.paint();
       this.applyColor();
@@ -394,25 +401,29 @@ class TimelinePreview {
     if(this.running&&!this.buffering) {
       if(this.hasAudio&&!this.audioDone) {if(!this.audio.paused)this.position=this.audio.currentTime;}
       else this.position=Math.min(this.duration,this.position+dt);
+      if(this.latest?.editing&&manualEdit.tick(this.position))return;
       this.display();this.paint();
       if(this.position>=this.duration-.005) {this.position=this.duration;this.pause();}
     }else if(this.transitions.edge)this.transitions.draw(this);
   }
   paint() {
+    if(this.latest?.editing)manualEdit.cursor(this.position);
     this.root.dataset.time=this.position.toFixed(3);this.root.dataset.running=String(this.running);
     this.root.dataset.kind=this.scene?.source.kind||"empty";
     this.time.textContent=this.format(this.position)+" / "+this.format(this.duration);
     this.seekbar.value=this.position;this.cursor.style.left=(this.duration?100*this.position/this.duration:0)+"%";
     const s=this.scene,kind=s?.source.mode==='upscale'?tr("超解像","Upscaled"):s?.source.kind==='video'?modeName(s.source.mode):s?.source.kind==='image'?tr("静止画","Still"):tr("音声のみ","Audio only");
-    this.current.textContent=s?s.id+" · "+kind+" · "+s.label:tr("シーンのない区間","Between scenes");
+    this.current.textContent=s?.source.kind==="black"?tr("黒画面","Black"):s?(s.scene||s.id)+" · "+kind+" · "+s.label:tr("シーンのない区間","Between scenes");
     if(this.expanded)this.expander.current.textContent=this.current.textContent;
     this.current.title=this.current.textContent;
     this.blank.textContent=tr("画像・動画なし · 音声のみ","No visuals · audio only");
     const message=this.invalid?.length?tr("時刻が未設定・重複のシーン：","Missing or overlapping timing: ")+this.invalid.join(", ")
       :this.imageError?tr("画像を読み込めません。音声のみ再生します。","Image unavailable; playing audio only.")
-      :this.mediaError?tr("動画を読めないため開始画像を表示しています。","Video unavailable; showing the starting still.")
+      :this.mediaError?(s?.source.fallback?tr("動画を読めないため開始画像を表示しています。","Video unavailable; showing the starting still."):
+        tr("動画を読み込めません。音声のみ再生します。","Video unavailable; playing audio only."))
       :this.buffering?tr("映像を読み込み中…","Loading video…")
       :s?.source.stale?tr("この動画は以前の時刻・音源で生成されています。","This clip was generated with earlier timing or audio.")
+      :this.shortClip==="freeze"?tr("隙間を静止画で補完しています。","Holding a frame across the gap.")
       :this.shortClip==="head"?tr("動画の先頭を静止表示しています。","Holding the first frame.")
       :this.shortClip?tr("動画の末尾を静止表示しています。","Holding the last frame.")
       :!this.hasAudio?tr("原曲未登録 · 無音プレビュー","No song loaded · silent preview"):"";
@@ -422,11 +433,12 @@ class TimelinePreview {
     const scene=previewSceneAt(this.scenes,this.position),id=scene?.id||"";
     if(this.marked===id&&!force&&!follow) return;
     this.marked=id;
-    for(const row of $("rows").querySelectorAll(".row")) {
-      const active=row.dataset.cut===id;row.classList.toggle("playing-scene",active);
+    const list=this.latest?.editing?$("editList"):$("rows");
+    for(const row of list?.querySelectorAll(this.latest?.editing?".edit-row":".row")||[]) {
+      const active=row.dataset.cut===(this.latest?.editing?id.split("~")[0]:id);row.classList.toggle("playing-scene",active);
       if(active&&follow&&this.follow.checked) {
-        const a=row.getBoundingClientRect(),b=$("rows").getBoundingClientRect();
-        if(a.top<b.top||a.bottom>b.bottom) $("rows").scrollTop+=a.top-b.top-8;
+        const a=row.getBoundingClientRect(),b=list.getBoundingClientRect();
+        if(a.top<b.top||a.bottom>b.bottom) list.scrollTop+=a.top-b.top-8;
       }
       for(const card of row.querySelectorAll(".tile")) card.classList.toggle("previewing",active&&card.dataset.job===scene?.source.job);
     }
