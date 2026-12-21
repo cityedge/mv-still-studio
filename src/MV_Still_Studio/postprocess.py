@@ -6,7 +6,10 @@ import uuid
 from pathlib import Path
 
 import upscale
+import upscale_stream
+from sr_delivery import DEFAULT_QUALITY, video_quality
 import kandinsky_sr
+import efrlfn_sr
 import kandinsky_file
 import external_media
 import media
@@ -26,7 +29,7 @@ def init(c,root):
     c.execute("INSERT OR IGNORE INTO post_runtime VALUES(1,'')")
     c.execute("CREATE TABLE IF NOT EXISTS post_config(pid TEXT PRIMARY KEY,size TEXT)")
     for table,columns in (
-        ("post_config",(("model",f"TEXT DEFAULT '{upscale.MODEL}'"),("audio_mode","TEXT DEFAULT 'keep'"))),
+        ("post_config",(("model",f"TEXT DEFAULT '{upscale.MODEL}'"),("audio_mode","TEXT DEFAULT 'keep'"),("quality","TEXT"),("audio_kbps","INTEGER DEFAULT 256"))),
         ("post_jobs",(("kind","TEXT DEFAULT 'clip'"),("cancel_requested","INTEGER DEFAULT 0"),("source_name","TEXT DEFAULT ''"),("started_at","INTEGER"))),
     ):
         existing={r[1] for r in c.execute("PRAGMA table_info("+table+")")}
@@ -44,14 +47,39 @@ def initialize_output_size(c, pid, aspect_ratio):
     c.execute("INSERT OR IGNORE INTO post_config(pid,size) VALUES(?,?)",(pid,json.dumps(size)))
 
 
+def delivery_settings(c,pid,changes=None):
+    # A project shares video quality between full conversion and scene upscaling.
+    # Standalone jobs use a separate row. Read-only older projects lack the new columns.
+    row=c.execute("SELECT * FROM post_config WHERE pid=?", (pid,)).fetchone()
+    saved=dict(row) if row else {}
+    changes=changes or {}
+    quality=video_quality(changes.get("quality",json.loads(saved.get("quality") or "null")))
+    mode=saved.get("audio_mode","keep")
+    if pid and mode in ("keep","none"):
+        mode="aac"
+    mode=changes.get("audio_mode",mode)
+    if mode not in (("copy","aac") if pid else ("keep","none","copy","aac")):
+        raise ValueError("音声の指定を確認 / Invalid audio mode")
+    bitrate=media.audio_bitrate(changes.get("audio_kbps",saved.get("audio_kbps",256)))
+    return {"quality":quality,"audio_mode":mode,"audio_kbps":bitrate}
+
+
+def save_export_settings(c,pid,settings):
+    c.execute("INSERT INTO post_config(pid,size,quality,audio_mode,audio_kbps) VALUES(?,?,?,?,?) "
+              "ON CONFLICT(pid) DO UPDATE SET quality=excluded.quality,"
+              "audio_mode=excluded.audio_mode,audio_kbps=excluded.audio_kbps",
+              (pid,json.dumps(upscale.OUTPUT_SIZES["landscape"][0]),json.dumps(settings["quality"]),
+               settings["audio_mode"],settings["audio_kbps"]))
+
+
 def settings(c,pid):
     exe=c.execute("SELECT executable FROM post_runtime WHERE id=1").fetchone()[0]
     if project_store.MANAGER: exe=project_store.MANAGER.runtime.get("upscale_executable","")
-    row=c.execute("SELECT size,model,audio_mode FROM post_config WHERE pid=?",(pid,)).fetchone()
+    row=c.execute("SELECT size,model FROM post_config WHERE pid=?",(pid,)).fetchone()
     model=row[1] if row else upscale.MODEL
     result={"executable":exe,"size":json.loads(row[0]) if row else list(upscale.OUTPUT_SIZES["landscape"][0]),
             "sizes":upscale.SIZES,"model":model,
-            "audio_mode":row[2] if row else "keep", "models":[],
+            **delivery_settings(c,pid), "models":[],
             "server":project_store.endpoint_settings(project_store.MANAGER.runtime if project_store.MANAGER else {})["default"]}
     if pid:
         dims = video_format.project_size(video_format.read_project(c,pid)[0])
@@ -60,7 +88,9 @@ def settings(c,pid):
         result["output_size"] = result["factor_sizes"][result["size"]] if isinstance(result["size"],str) else result["size"]
     for key,profile in upscale.MODELS.items():
         item={"id":key,"label_ja":profile["label_ja"],"label_en":profile["label_en"]}
-        if key==kandinsky_sr.MODEL:
+        if key==efrlfn_sr.MODEL:
+            item["extra_sizes"]=upscale.WQHD
+        if key in upscale.REMOTE:
             item["ready"]=None  # A state refresh never probes remote servers.
             result["models"].append(item)
             continue
@@ -69,7 +99,7 @@ def settings(c,pid):
         except ValueError:
             item["ready"]=False
         result["models"].append(item)
-    if model==kandinsky_sr.MODEL:
+    if model in upscale.REMOTE:
         result["ready"]=None
         return result
     try:
@@ -87,21 +117,21 @@ def configure(c,pid,body):
             raise ValueError("この倍率にはKandinskyが必要です / Select Kandinsky for this scale")
     else:
         size = tuple(int(n) for n in size) if isinstance(size,(tuple,list)) else ()
-        if size not in upscale.SIZES:
+        if size not in upscale.SIZES and not (model==efrlfn_sr.MODEL and size in upscale.WQHD):
             raise ValueError("Unsupported output size")
     exe=str(body.get("executable","")).strip().strip('"')
-    audio_mode=body.get("audio_mode","keep")
-    if model!=kandinsky_sr.MODEL:
+    changes=body if not pid else ({"quality":body["quality"]} if "quality" in body else {})
+    delivery=delivery_settings(c,pid,changes)
+    if model not in upscale.REMOTE:
         upscale.executable(exe,model)
-    if audio_mode not in ("keep","none"):
-        raise ValueError("Unknown audio mode")
-    if model!=kandinsky_sr.MODEL and project_store.MANAGER:
+    if model not in upscale.REMOTE and project_store.MANAGER:
         with project_store.MANAGER.guard:
             project_store.MANAGER.runtime["upscale_executable"]=exe
             project_store.MANAGER.persist_runtime()
-    elif model!=kandinsky_sr.MODEL:
+    elif model not in upscale.REMOTE:
         c.execute("UPDATE post_runtime SET executable=? WHERE id=1",(exe,))
-    c.execute("INSERT OR REPLACE INTO post_config(pid,size,model,audio_mode) VALUES(?,?,?,?)",(pid,json.dumps(size),model,audio_mode))
+    c.execute("INSERT OR REPLACE INTO post_config(pid,size,model,quality,audio_mode,audio_kbps) VALUES(?,?,?,?,?,?)",
+              (pid,json.dumps(size),model,json.dumps(delivery["quality"]),delivery["audio_mode"],delivery["audio_kbps"]))
 
 
 def source_candidate(c,pid,cut,root,source=None):
@@ -167,10 +197,17 @@ def valid_result(c,pid,row,root=None):
 
 
 def engine_settings(config):
-    if config["model"] == kandinsky_sr.MODEL:
-        kandinsky_sr.installed_models(config["server"])
-        return {"server": config["server"]}
-    return {"executable":str(upscale.executable(config["executable"],config["model"]))}
+    # Omit legacy defaults to preserve exact JSON deduplication and old node support.
+    quality=config.get("quality",DEFAULT_QUALITY)
+    options={"quality":quality} if quality!=DEFAULT_QUALITY else {}
+    if config["model"] in upscale.REMOTE:
+        engine = efrlfn_sr if config["model"]==efrlfn_sr.MODEL else kandinsky_sr
+        if engine is efrlfn_sr and options:
+            engine.installed_models(config["server"], custom_quality=True)
+        else:
+            engine.installed_models(config["server"])
+        return {"server": config["server"],**options}
+    return {"executable":str(upscale.executable(config["executable"],config["model"])),**options}
 
 
 def enqueue(s,c,pid,entries):
@@ -240,7 +277,7 @@ def render(s,row):
         with s.db(read_only=True) as c:
             return bool(c.execute("SELECT cancel_requested FROM post_jobs WHERE job=?",(row["job"],)).fetchone()[0])
     source=file_source(row["source"]) if row["kind"]=="file" else s.DATA/"videos"/(row["source"]+".mp4")
-    if project_store.MANAGER and snap["model"]!=kandinsky_sr.MODEL:
+    if project_store.MANAGER and snap["model"] not in upscale.REMOTE:
         snap["executable"]=str(upscale.executable(project_store.MANAGER.runtime.get("upscale_executable",""),snap["model"]))
     output=s.DATA/"upscaled"/(row["job"]+".mp4")
     needs_fit=False
@@ -272,7 +309,7 @@ def render(s,row):
             if upscale.digest(source)!=snap["source_sha256"]:
                 raise ValueError("処理中に元動画が変更されました / Source changed during processing")
             result=upscale.execute(fitted,output,{**snap,"source_sha256":upscale.digest(fitted)},report,cancelled)
-    elif row["kind"]=="file" and snap["model"]==kandinsky_sr.MODEL:
+    elif row["kind"]=="file" and snap["model"] in upscale.REMOTE:
         result=upscale.execute(source,output,snap,report,cancelled,file_segments=True)
     else:
         result=upscale.execute(source,output,snap,report,cancelled)
@@ -280,7 +317,7 @@ def render(s,row):
     output.with_suffix(".json").write_text(json.dumps({"source":snap.get("source_path",str(source)),"settings":snap,"result":result},ensure_ascii=False,indent=2),encoding="utf-8")
     s.update_job("post_jobs", row["job"], status="done", result=json.dumps(result),
                  elapsed_ms=round((time.monotonic()-started)*1000), detail="")
-    if row["kind"]=="file" and snap["model"]==kandinsky_sr.MODEL:
+    if row["kind"]=="file" and snap["model"] in upscale.REMOTE:
         kandinsky_file.clear_completed_cache(output)
 
 
@@ -331,6 +368,7 @@ def decorate(c,pid,cuts,root):
             "source_available":bool(parent and any(x['job']==row['source'] and x['status']=='done' for x in cut['clips'])
                                     and external_media.candidate_path(root,"videos",row['source']+".mp4",parent).is_file()),
             "detail":row["detail"],"elapsed_ms":row["elapsed_ms"],"size":snap["size"],"model":snap.get("model",upscale.MODEL),
+            "quality":snap.get("quality",DEFAULT_QUALITY),
             "missing_file":missing_file,"stale":missing_file or not parent or timing_changed(parent,snap,original,cfg,audio)})
     for cut in cuts:
         record=c.execute('SELECT * FROM cuts WHERE pid=? AND id=?',(pid,cut['id'])).fetchone()
@@ -369,6 +407,10 @@ def enqueue_file(s,c,body):
     engine=engine_settings(config)
     spec=upscale.parameters(source,config["size"],model=config["model"])
     snap={**spec,**engine,"source_sha256":upscale.digest(source),"audio_mode":config["audio_mode"]}
+    if config["audio_mode"]=="aac":
+        snap["audio_kbps"]=config["audio_kbps"]
+    if config["audio_mode"] in ("copy","aac"):
+        upscale_stream.audio_options(source,config["audio_mode"],config["audio_kbps"])
     # A portable source copy has a different path; identify an already queued input by name and content/settings.
     key="source_name" if ctx and ctx.id else "source"
     duplicate=c.execute("SELECT job FROM post_jobs WHERE kind='file' AND "+key+"=? AND snap=? AND status IN ('queued','running')",
@@ -395,6 +437,7 @@ def file_state(c):
                      "detail":row["detail"],"elapsed_ms":row["elapsed_ms"],"size":snap["size"],
                      "started_at":row["started_at"] if "started_at" in row.keys() else None,
                      "model":snap.get("model",upscale.MODEL),"audio_mode":snap.get("audio_mode","keep"),
+                     "quality":snap.get("quality",DEFAULT_QUALITY),"audio_kbps":snap.get("audio_kbps",256),
                      "cancel_requested":bool(row["cancel_requested"]),"result":json.loads(row["result"])})
     return {"config":settings(c,""),"jobs":jobs}
 
@@ -409,8 +452,8 @@ def cancel_file(c,job):
 
 def resume_file(c,job):
     row=c.execute("SELECT snap FROM post_jobs WHERE kind='file' AND job=?",(job,)).fetchone()
-    if not row or json.loads(row["snap"])["model"]!=kandinsky_sr.MODEL:
-        raise ValueError("Kandinskyの単体処理を選択 / Choose a Kandinsky file job")
+    if not row or json.loads(row["snap"])["model"] not in upscale.REMOTE:
+        raise ValueError("区間処理に対応する単体動画を選択 / Select a segmented file job")
     changed=c.execute("UPDATE post_jobs SET status='queued',cancel_requested=0,started_at=NULL,"
                       "elapsed_ms=NULL,detail='' WHERE job=? AND status IN ('failed','cancelled')",(job,))
     if not changed.rowcount:

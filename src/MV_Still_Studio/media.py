@@ -12,6 +12,7 @@ from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
 import scene_color
+from sr_delivery import delivery_args
 
 
 def run(tool,args):
@@ -45,6 +46,27 @@ def _decode_thumbnail(path, mtime_ns, size):
     if not jpeg:
         raise ValueError("先頭フレームを取得できません / No first frame was decoded")
     return jpeg
+
+
+COPY_AUDIO = ("aac","mp3","alac")
+
+
+def audio_bitrate(value):
+    if type(value) is not int or value not in (128,192,256,320):
+        raise ValueError("AACは128・192・256・320 kbpsから選択 / Invalid AAC bitrate")
+    return value
+
+
+def check_song_copy(path, master):
+    streams=json.loads(run("ffprobe",["-select_streams","a:0","-show_entries",
+        "stream=codec_name,start_time,duration","-of","json",path]))["streams"]
+    if not streams or streams[0]["codec_name"] not in COPY_AUDIO:
+        raise ValueError("原音源コピーはAAC・MP3・ALACに対応します。AAC変換を選択してください / Choose AAC encoding for this source")
+    audio=streams[0]
+    # MP3 priming and AAC padding can account for about one audio frame.
+    if abs(float(audio.get("start_time",0)))>.05 or (Path(path).suffix.lower()!=".aac" and "duration" in audio and
+            abs(float(audio["duration"])-duration(master))>.06):
+        raise ValueError("原音源の先頭または尺が一致しません。AAC変換を選択してください / Song timing differs. Choose AAC encoding.")
 
 
 def normalize(src,dst):
@@ -159,22 +181,6 @@ def video_info(path):
     return info
 
 
-def delivery_args(fps, crf=16, size=None, *, reference_level=None):
-    """A fixed H.264 delivery contract shared by upscaling and gap generation."""
-    rate=Fraction(str(fps))
-    level=["-level:v",reference_level or "4.2"]
-    if size and not reference_level:
-        blocks=((size[0]+15)//16)*((size[1]+15)//16)
-        if blocks>8704 or blocks*rate>522240:
-            level=[]  # Let libx264 signal the level required by this larger output.
-    return ["-c:v","libx264","-preset","medium","-crf",str(crf),"-pix_fmt","yuv420p",
-            "-profile:v","high",*level,"-g",str(round(float(rate)*2)),
-            "-keyint_min",str(round(float(rate)*2)),"-sc_threshold","0",
-            "-x264-params","open-gop=0:force-cfr=1","-colorspace","bt709",
-            "-color_primaries","bt709","-color_trc","bt709","-color_range","tv",
-            "-video_track_timescale",str(rate.numerator*1000)]
-
-
 SIGNATURE_FIELDS=("codec_name","codec_tag_string","profile","level","width","height","pix_fmt",
                   "sample_aspect_ratio","time_base","fps","color_range","color_space","color_transfer",
                   "color_primaries","extradata_hash")
@@ -277,12 +283,19 @@ def encoding_like(path,info,fps):
     options=re.search(rb"x264 - core [^\x00]*?options: ([^\x00]+)",first)
     params=dict(re.findall(r"(\w+)=([\w.:-]+)",options[1].decode("ascii","ignore"))) if options else {}
     crf=params.get("crf","19")
-    if (info["pix_fmt"]=="yuv420p" and info["time_base"]==f"1/{fps*1000}" and info["level"]>=42
+    quality=None
+    if params.get("rc")=="cqp" and params.get("qp","").isdigit():
+        quality={"mode":"cqp","value":int(params["qp"])}
+    if params.get("rc") in ("abr","cbr") and params.get("bitrate","").isdigit():
+        value=int(params["bitrate"])
+        if 100<=value<=200000:
+            quality={"mode":"cbr" if params["rc"]=="cbr" else "vbr","value":value}
+    if (info["pix_fmt"]=="yuv420p" and info["time_base"]==f"1/{Fraction(fps).numerator*1000}" and info["level"]>=42
             and info.get("color_space")=="bt709"
             and all(info.get(key) in (None,"bt709") for key in ("color_transfer","color_primaries"))
             and info.get("color_range")=="tv" and info.get("sample_aspect_ratio")=="1:1"
-            and params.get("keyint")==str(fps*2) and (info["level"]==42 or params.get("scenecut")=="0")):
-        return delivery_args(fps,crf,reference_level=f"{info['level']/10:.1f}"), "1", info
+            and params.get("keyint")==str(round(float(fps)*2)) and (info["level"]==42 or params.get("scenecut")=="0")):
+        return delivery_args(fps,crf,quality=quality,reference_level=f"{info['level']/10:.1f}"), "1", info
     args=["-c:v","libx264","-preset","medium","-crf",crf,"-pix_fmt",info["pix_fmt"],
           "-level:v",f"{info['level']/10:.1f}","-video_track_timescale",str(Fraction(info["time_base"]).denominator)]
     keys=("ref","bframes","b_pyramid","weightp","weightb","cabac","8x8dct","open_gop","keyint","keyint_min","scenecut")
@@ -478,6 +491,9 @@ def assemble(plan,output,report=None):
     w,h = plan["size"]
     fps = Fraction(str(plan["fps"]))
     mode=plan.get("encoding","convert")
+    song=plan.get("original_song")
+    audio_kbps=audio_bitrate(plan.get("audio_kbps",256))
+    audio_args=["-c:a","copy"] if song else ["-c:a","aac","-b:a",f"{audio_kbps}k"]
     copy_video=mode=="copy"
     match=mode=="match"
     reference=None
@@ -499,8 +515,11 @@ def assemble(plan,output,report=None):
         if (w,h)!=(reference["width"],reference["height"]) or fps!=Fraction(reference["fps"]):
             raise ValueError(reference_label+" · 基準動画が変更されました / Reference video changed; reopen export")
         encoding,sar,output_info=encoding_like(ref_path,reference,fps)
+    elif copy_video and (has_color or edges or shifted or any(kind=="black" for _,kind,_ in plan["segments"])):
+        encoding,sar,output_info=color_encoding(plan,fps,transitioning|shifted)
     else:
-        encoding,sar,output_info=(color_encoding(plan,fps,transitioning|shifted) if copy_video and (has_color or edges or shifted) else (delivery_args(fps,size=(w,h)),"1",None))
+        quality=plan.get("quality") if mode=="convert" and not plan.get("preview") else None
+        encoding,sar,output_info=delivery_args(fps,size=(w,h),quality=quality),"1",None
     # Scope the probe cache to this export so replacing an imported asset is visible on retry.
     inspect=lru_cache(maxsize=None)(video_info)
     tags=output_info
@@ -637,8 +656,13 @@ def assemble(plan,output,report=None):
         if report:
             report("映像を結合・音声を処理 / Joining segments and muxing audio")
         join_timescale=["-video_track_timescale",str(Fraction(reference["time_base"]).denominator)] if match else []
-        run("ffmpeg",["-y","-f","concat","-safe",1,"-i",manifest,"-i",plan["audio"],"-map","0:v:0","-map","1:a:0",
-                      "-c:v","copy",*join_timescale,"-c:a","aac","-b:a","256k","-movflags","+faststart",target])
+        run("ffmpeg",["-y","-f","concat","-safe",1,"-i",manifest,"-i",song or plan["audio"],"-map","0:v:0","-map","1:a:0",
+                      "-c:v","copy",*join_timescale,*audio_args,"-movflags","+faststart",target])
+        if song:
+            import project_store
+            if project_store.digest(song)!=Path(plan["audio"]).stem:
+                raise ValueError("原音源が変更されました / Original song changed during export")
+            check_song_copy(target,plan["audio"])
         if report:
             report("書き出した動画の尺を確認 / Verifying exported video")
         if inspect_clip(target)[2]!=sum(x[2] for x in plan["segments"]):
@@ -650,4 +674,4 @@ def assemble(plan,output,report=None):
         os.replace(target,output)
     return {"encoding":mode, "copied_clips":copied,"colored_clips":colored,"transition_count":len(edges),"shifted_clips":len(shifted),
             "reencoded_clips":converted, "size":[w,h], "fps":plan["fps"],
-            "audio":"continuous master encoded once to AAC 256k"}
+            "audio":"original song stream copied" if song else f"continuous master encoded once to AAC {audio_kbps}k"}

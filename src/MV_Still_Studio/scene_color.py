@@ -3,7 +3,8 @@ import json
 import math
 from pathlib import Path
 
-LIMITS = {"mono": (0, 100), "sepia": (0, 100), "hue": (-180, 180), "temperature": (-100, 100),
+LIMITS = {"mono": (0, 100), "sepia": (0, 100), "hue": (-180, 180), "temperature": (-150, 150),
+          "saturation": (-100, 100), "gamma": (-100, 100),
           "brightness": (-100, 100), "contrast": (-100, 100),
           "soft": (0, 100), "vignette": (0, 100), "flip_horizontal": (0, 1)}
 MASK = Path(__file__).parent / "static" / "scene-vignette.png"
@@ -15,7 +16,13 @@ def normalize(values):
         for key, value in values.items()
     ):
         raise ValueError("カラーの設定値を確認してください / Invalid scene color settings")
-    return {key: values[key] for key in LIMITS if values.get(key)}
+    result = {key: values[key] for key in LIMITS if values.get(key)}
+    # Old scenes used a positive grayscale amount at this exact point in the chain.
+    if "mono" in result:
+        if "saturation" in result:
+            raise ValueError("モノクロと彩度は同時に指定できません / Conflicting saturation settings")
+        result["saturation"] = -result.pop("mono")
+    return result
 
 
 def ensure_schema(c):
@@ -32,6 +39,8 @@ def save(c, pid, cut, values, original):
     row = c.execute("SELECT * FROM cuts WHERE pid=? AND id=? AND archived=0", (pid, cut)).fetchone()
     if not row or read(row) != normalize(original):
         raise ValueError("シーンが更新されています。開き直してください / Scene changed. Reopen the color settings.")
+    if updated == read(row):
+        return
     changed = c.execute("UPDATE cuts SET scene_color=? WHERE pid=? AND id=? AND archived=0 AND scene_color=?",
                         (json.dumps(updated),pid,cut,row["scene_color"])).rowcount
     if not changed:
@@ -66,9 +75,10 @@ def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, 
     grading = []
     if "temperature" in values:
         shift = .003 * values["temperature"]
-        grading.append(mix_matrix([[1+shift,0,0], [0,1,0], [0,0,1-shift]]))
-    if "mono" in values:
-        grading.append(mix_matrix([[.2126,.7152,.0722]]*3, values["mono"]/100))
+        scale = min(1, 1.3 / (1 + abs(shift)))
+        grading.append(mix_matrix([[(1+shift)*scale,0,0], [0,scale,0], [0,0,(1-shift)*scale]]))
+    if "saturation" in values:
+        grading.append(mix_matrix([[.2126,.7152,.0722]]*3, -values["saturation"]/100))
     if "sepia" in values:
         grading.append(mix_matrix([[.393,.769,.189],[.349,.686,.168],[.272,.534,.131]], values["sepia"]/100))
     if "hue" in values:
@@ -83,6 +93,9 @@ def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, 
             factor = 1 + values[key]/100
             expr = f"val*{factor}" if key == "brightness" else f"(val-maxval/2)*{factor}+maxval/2"
             grading.append("lutrgb="+":".join(c+"="+expr for c in "rgb"))
+    if "gamma" in values:
+        exponent = 2 ** (-values["gamma"]/100)
+        grading.append("lutrgb="+":".join(f"{c}=maxval*(val/maxval)^{exponent}" for c in "rgb"))
     if values.get("flip_horizontal"):
         grading.append("hflip")
     if grading:

@@ -1,10 +1,12 @@
 # ZIPから最初の1シーンを作る
 
-対象は **MV Still Studio 2.5.0**（Windows 64ビット版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。制作スキルと相談して開始・終了画像を両方使う場合は、初回制作ZIPを読み込んでFLF2Vの手順に進んでください。[FLF2Vの手順](docs/user-manual/04-video.md#開始と終了を描き分けるflf2v) · [T2Vの操作](docs/user-manual/04-video.md) · [開発・検証環境](docs/user-manual/02-environment.md)
+対象は **MV Still Studio 2.6.0**（Windows 64ビット版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。制作スキルと相談して開始・終了画像を両方使う場合は、初回制作ZIPを読み込んでFLF2Vの手順に進んでください。[FLF2Vの手順](docs/user-manual/04-video.md#開始と終了を描き分けるflf2v) · [T2Vの操作](docs/user-manual/04-video.md) · [開発・検証環境](docs/user-manual/02-environment.md)
 
 これからPCを用意する方は、[環境構築　最小構成から標準構成まで](docs/user-manual/00-installation.md)から始めてください。この試運転では、同梱のカット表を使って朝の窓辺をQwen Image 2.1で描き、カーテンが揺れる4秒の動画をLTX 2.5で作ります。第1パスで動きを確認し、第2パスで768×384に仕上げ、音声付きの本番MP4を保存します。RTX 5060 Ti 16GBを基準にしています。
 
 最小構成には制作スキルも含まれます。Studio本体と同じリリースの **Assets** から、企画のみなら `plan-music-video.zip`、画像生成も相談したい場合は `mv-still-studio-workflow.zip` を選んでください。ChatGPT・Codexそれぞれの追加手順と、最初に曲を渡す依頼例があります。[自分の曲で最初のMVを作る](docs/user-manual/quick-guide.md)
+
+**GPT Image 2.6で開始画像を作る場合**　手順1のあとに[APIキーを登録](docs/user-manual/00-installation.md#gpt-image-26で静止画を作る)します。手順2～3のうちQwen Image用のモデルと接続確認は省けます。手順4で作品を準備し、手順5の静止画生成では「画像の文・参照」でGPT Image 2.6を選び、[送信内容と料金](docs/user-manual/03-stills-and-preview.md#料金の目安と確認方法)を確認して1枚だけ試します。Studioから動画も生成する場合はLTX用のComfyUI・ノード・モデルが引き続き必要です。
 
 ## 1. Studioを起動する
 
@@ -82,9 +84,11 @@ ffprobe -version
 
 ## 試運転が終わったら
 
+**WQHDや高速処理を使いたい場合**は、任意機能の `Install_EfRLFN.cmd` で既定のComfyUIにノードを追加します。[4倍モデルの配置・導入確認](docs/user-manual/MODEL_INVENTORY.md#efrlfn)を済ませると、シーン単位でも単体動画でもEfRLFNを選べます。
+
 **標準構成**へ進むには、今作った4秒の動画でReal-ESRGANとKandinskyの超解像を試します。人物参照MSRと顔補修は顔が映るカット、Demucsは歌のある原曲で確かめます。[標準構成の導入と確認手順](docs/user-manual/00-installation.md#標準構成を仕上げる)
 
-**任意**のLTX 2.3、初代Qwen Image、Anima、HiDream、GGUF、生成診断を使う場合は、対象の行から取得元とファイルを確認します。[モデル・機能別の配置一覧](docs/user-manual/MODEL_INVENTORY.md)
+**任意**のGPT Image 2.6、EfRLFN、LTX 2.3、初代Qwen Image、Anima、HiDream、GGUF、生成診断を使う場合は、対象の行から取得元とファイルを確認します。[モデル・機能別の配置一覧](docs/user-manual/MODEL_INVENTORY.md)
 
 ## 途中で止まったとき
 
@@ -100,7 +104,7 @@ ffprobe -version
 
 ## English quick start
 
-The **minimum setup** includes the planner skill, Studio, FFmpeg/ffprobe, ComfyUI, Qwen Image 2.1, LTX 2.5 (both passes), VideoHelperSuite and the bundled LTX nodes. The **standard setup** adds MSR, face repair, Demucs and both upscalers (Real-ESRGAN and Kandinsky fast). Other generation models, GGUF alternatives and detailed diagnostics are **optional**. [Installation and model downloads](docs/user-manual/00-installation.md)
+The **minimum setup** includes the planner skill, Studio, FFmpeg/ffprobe, ComfyUI, Qwen Image 2.1, LTX 2.5 (both passes), VideoHelperSuite and the bundled LTX nodes. For optional WQHD upscaling, run Install_EfRLFN.cmd, place the [4× model](docs/user-manual/MODEL_INVENTORY.md#efrlfn) in `models/upscale_models` and restart ComfyUI. The **standard setup** adds MSR, face repair, Demucs and both upscalers (Real-ESRGAN and Kandinsky fast). Other generation models, GGUF alternatives and detailed diagnostics are **optional**. [Installation and model downloads](docs/user-manual/00-installation.md)
 
 For the Demucs singing guide, run **Install_Demucs.cmd** beside **Start.cmd**, then choose **Tools → Separate song vocals (Demucs)**. Select **Isolated vocals** in the scene’s LTX settings and generate a new first pass. Playback and export use the original mix.
 

@@ -8,6 +8,7 @@ import diagnostics
 
 
 NODE_LABELS = {
+    "MVStudioEfRLFN4": "EfRLFNで超解像中 / Upscaling with EfRLFN",
     "KandinskyVideoSRLoader": "Kandinskyのモデルを読み込み / Loading Kandinsky models",
     "KandinskyVideoSRUpscale": "Kandinskyで超解像中 / Upscaling with Kandinsky",
     "LoadVideo": "元動画を読み込み / Loading source video",
@@ -57,6 +58,8 @@ def node_label(graph, mode, live):
 
 def wait(server, ticket, graph, mode, report, *, check_cancel=None):
     repair = mode == "repair"
+    efrlfn = mode == "upscale" and any(n.get("class_type") == "MVStudioEfRLFN4" for n in graph.values())
+    poll_seconds = .3 if efrlfn else 2
     deadline = time.monotonic() + (2 if repair else 12) * 3600
     poll_nodes = True
     previous = None
@@ -78,7 +81,7 @@ def wait(server, ticket, graph, mode, report, *, check_cancel=None):
         except (RuntimeError, ValueError):
             stage = "unknown"  # An unavailable queue probe does not invalidate a submitted job.
         missing = missing + 1 if stage is None and history_error is None else 0
-        if missing > 20:
+        if missing * poll_seconds > 40:
             raise RuntimeError("ComfyUIのキューと履歴にジョブが見つかりません / ComfyUI job disappeared: " + ticket)
         if stage == "unknown" or (history_error is not None and stage is None):
             if unavailable_since is None:
@@ -103,7 +106,7 @@ def wait(server, ticket, graph, mode, report, *, check_cancel=None):
             label = "ComfyUIで順番待ち / Queued in ComfyUI"
         elif stage == "running":
             if mode == "upscale":
-                label = NODE_LABELS["KandinskyVideoSRUpscale"]
+                label = NODE_LABELS["MVStudioEfRLFN4" if efrlfn else "KandinskyVideoSRUpscale"]
             else:
                 label = "ComfyUIで顔補修中 / Running face repair in ComfyUI" if repair else "ComfyUIで動画を生成中 / Generating video in ComfyUI"
         else:
@@ -111,5 +114,5 @@ def wait(server, ticket, graph, mode, report, *, check_cancel=None):
         if label != previous:
             report(label)
             previous = label
-        time.sleep(2)
+        time.sleep(poll_seconds)
     raise RuntimeError("ComfyUI timeout: " + ticket)

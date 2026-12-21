@@ -1,12 +1,31 @@
 "use strict";
 const sceneColorControls=[
-  ["mono","モノクロ","Monochrome",0,100],["sepia","セピア","Sepia",0,100],
-  ["temperature","色温度（← 寒色 ／ 暖色 →）","Temperature (← Cool / Warm →)",-100,100],
+  ["temperature","色温度","Temperature",-150,150],["saturation","彩度","Saturation",-100,100],
   ["hue","色合い","Hue",-180,180],["brightness","明るさ","Brightness",-100,100],
-  ["contrast","コントラスト","Contrast",-100,100],["soft","ソフトフォーカス","Soft focus",0,100],
+  ["gamma","ガンマ","Gamma",-100,100],["contrast","コントラスト","Contrast",-100,100],
+  ["sepia","セピア","Sepia",0,100],["soft","ソフトフォーカス","Soft focus",0,100],
   ["vignette","ビネット","Vignette",0,100]
 ];
+const gammaCurves=new Map();
+function gradeGamma(ctx,w,h,value){
+  if(!gammaCurves.has(value)){
+    const exponent=2**(-value/100);
+    gammaCurves.set(value,Uint8ClampedArray.from({length:256},(_,i)=>255*(i/255)**exponent));
+  }
+  const curve=gammaCurves.get(value),frame=ctx.getImageData(0,0,w,h),pixels=frame.data;
+  for(let i=0;i<pixels.length;i+=4){
+    pixels[i]=curve[pixels[i]];pixels[i+1]=curve[pixels[i+1]];pixels[i+2]=curve[pixels[i+2]];
+  }
+  ctx.putImageData(frame,0,0);
+}
 let vignetteMask, dialogColorView;
+function loadVignette(){
+  if(!vignetteMask){
+    vignetteMask=new Image();
+    vignetteMask.src="/scene-vignette.png";
+  }
+  return vignetteMask;
+}
 const flipHorizontalLabel=()=>tr("左右反転","Flip horizontally");
 
 // The normal, expanded and settings previews use the same renderer. A neutral
@@ -23,7 +42,7 @@ class SceneColorView {
     this.events=["load","loadeddata","play","pause","seeked","error"];
   }
   set(source,color={}){
-    if(!Object.keys(color).length)source=null;
+    if(!this.meter&&!Object.keys(color).length)source=null;
     if(this.source===source&&this.color===color)return;
     if(this.source!==source){
       const old=this.source;
@@ -53,6 +72,8 @@ class SceneColorView {
     if(!src)return;
     const iw=src.videoWidth||src.naturalWidth, ih=src.videoHeight||src.naturalHeight;
     if(!iw||!ih||src.error||src.readyState<2||!this.stage.clientWidth){this.canvas.hidden=true;return;}
+    this.meter?.measure(src,iw,ih);
+    if(!Object.keys(c).length){this.canvas.hidden=true;return;}
     const native=this.stage.classList.contains("native-size");
     const ratio=native?1:Math.min(1,devicePixelRatio*this.stage.clientWidth/iw,devicePixelRatio*this.stage.clientHeight/ih);
     const w=Math.max(1,Math.round(iw*ratio)),h=Math.max(1,Math.round(ih*ratio));
@@ -61,9 +82,14 @@ class SceneColorView {
       Object.assign(canvas.style,{width:iw+"px",height:ih+"px",left:src.offsetLeft+"px",top:src.offsetTop+"px"});
     }else if(canvas.style.width)canvas.removeAttribute("style");
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
-    const ctx=canvas.getContext("2d");
+    this.paint(canvas,src,c,iw,ih);
+    canvas.hidden=false;this.revision++;
+  }
+  paint(canvas,src,c,iw,ih){
+    const {width:w,height:h}=canvas,ctx=canvas.getContext("2d");
     const filters=[];
-    if(c.mono)filters.push("grayscale("+c.mono+"%)");
+    if(c.saturation<0)filters.push("grayscale("+(-c.saturation)+"%)");
+    if(c.saturation>0)filters.push("saturate("+(100+c.saturation)+"%)");
     if(c.sepia)filters.push("sepia("+c.sepia+"%)");
     if(c.hue)filters.push("hue-rotate("+c.hue+"deg)");
     if(c.brightness)filters.push("brightness("+(100+c.brightness)+"%)");
@@ -83,7 +109,7 @@ class SceneColorView {
     if(c.temperature){
       // Canvas multiply can only attenuate. Normalize the RGB gains to their
       // peak, then restore that gain before applying the other color filters.
-      const shift=.003*c.temperature, peak=1+Math.abs(shift);
+      const shift=sceneTemperatureGain*c.temperature, peak=1+Math.abs(shift);
       this.balanced??=document.createElement("canvas");
       if(this.balanced.width!==w||this.balanced.height!==h){this.balanced.width=w;this.balanced.height=h;}
       const balance=this.balanced.getContext("2d");
@@ -91,13 +117,14 @@ class SceneColorView {
       balance.save();balance.globalCompositeOperation="multiply";
       const channels=[1+shift,1,1-shift].map(gain=>Math.round(255*gain/peak));
       balance.fillStyle="rgb("+channels.join(",")+")";balance.fillRect(0,0,w,h);balance.restore();
-      picture=this.balanced;filters.unshift("brightness("+peak+")");
+      picture=this.balanced;filters.unshift("brightness("+Math.min(peak,1.3)+")");
     }
     ctx.save();
     if(c.flip_horizontal){ctx.translate(w,0);ctx.scale(-1,1);}
     ctx.globalCompositeOperation="copy";ctx.filter=filters.join(" ")||"none";ctx.drawImage(picture,0,0,w,h);ctx.restore();
+    if(c.gamma)gradeGamma(ctx,w,h,c.gamma);
     if(c.vignette){
-      if(!vignetteMask){vignetteMask=new Image();vignetteMask.src="/scene-vignette.png";}
+      loadVignette();
       if(vignetteMask.complete&&vignetteMask.naturalWidth){
         ctx.save();ctx.globalCompositeOperation="multiply";ctx.globalAlpha=c.vignette/100;
         ctx.drawImage(vignetteMask,0,0,w,h);ctx.restore();
@@ -105,9 +132,9 @@ class SceneColorView {
         vignetteMask.addEventListener("load",this.changed,{once:true});
       }
     }
-    canvas.hidden=false;this.revision++;
   }
   close(){
+    this.meter?.close();
     this.set(null);this.resize.disconnect();vignetteMask?.removeEventListener("load",this.changed);
   }
 }
@@ -132,59 +159,161 @@ class SoftFocus {
 }
 
 function sceneColorDialog(s){
-  const owner=pid, original=s.color||{}, values={...original}, readonly=!!state.project?.readonly;
+  const owner=pid,original=s.color||{},readonly=!!state.project?.readonly;
+  const index=state.cuts.findIndex(c=>c.id===s.id),prev=state.cuts[index-1],next=state.cuts[index+1];
   const panel=openDlg(s.id+" · "+tr("カラー","Color"));
-  const src=previewSource(s), layout=el("div","color-editor"), sliders=el("div","color-sliders");
-  const visual=el("div"), stage=el("div","preview-stage color-stage");
-  visual.append(stage);layout.append(visual,sliders);panel.append(layout);
+  const layout=el("div","color-editor"),visual=el("div","color-visual"),stage=el("div","preview-stage color-stage");
+  const sliders=el("div","color-sliders"),transport=el("div","color-transport"),tools=el("div","color-tools");
+  visual.append(stage,transport,tools);layout.append(visual,sliders);panel.append(layout);
   const view=new SceneColorView(stage);dialogColorView=view;
-  let asset;
-  function display(){
-    view.set(asset,{...values});
+  const src=previewSource(s),meterRow=el("div","color-meter"),sync=[];
+  let values={...original},asset,before=false,saving=false;
+  function pause(){if(asset?.tagName==="VIDEO")asset.pause();}
+  const meter=view.meter=new SceneTemperatureMeter(stage,meterRow,pause);
+  const compare=btn("",()=>display(!before));
+  function display(raw=false){
+    before=raw;
+    compare.textContent=before?tr("補正後に戻る","Show edited"):tr("補正前を表示","Show original");
+    compare.setAttribute("aria-pressed",String(before));
+    meter.setting=before?0:values.temperature;
+    meter.flip=!before&&values.flip_horizontal;
+    meter.next=0;
+    view.set(asset,before?{}:{...values});
   }
-  if(src.kind==="video"||src.kind==="image"){
-    asset=el(src.kind==="video"?"video":"img");stage.prepend(asset);
-    asset.onerror=()=>{
-      if(asset.tagName==="VIDEO"&&src.fallback){
-        asset.remove();asset=el("img");stage.prepend(asset);asset.src=mediaURL(src.fallback);display();
-      }else{view.set(null);stage.textContent=tr("素材を読み込めません","Media unavailable");}
-    };
-    if(src.kind==="video"){
-      asset.muted=true;asset.playsInline=true;asset.preload="auto";
-      const video=asset,seek=el("input","color-seek");seek.type="range";seek.min=0;seek.max=0;seek.step="any";seek.value=0;
-      seek.setAttribute("aria-label",tr("確認フレーム","Preview frame"));
-      video.onloadedmetadata=()=>{
-        seek.max=Math.max(0,video.duration-.001);
-        if(timelinePreview?.scene?.id===s.id)video.currentTime=Math.min(Number(seek.max),timelinePreview.active?.currentTime||0);
-      };
-      seek.oninput=()=>{video.currentTime=Number(seek.value);};
-      video.ontimeupdate=()=>{seek.value=video.currentTime;};
-      visual.append(seek);
+  function replace(settings){
+    values={...settings};for(const update of sync)update();display();
+  }
+  const png=btn(tr("PNG保存","Save PNG"),async()=>{
+    pause();
+    const w=asset.videoWidth||asset.naturalWidth,h=asset.videoHeight||asset.naturalHeight;
+    if(!w||!h||asset.seeking||asset.readyState<2)throw Error(tr("映像の読み込み中です","Waiting for media"));
+    const c=el("canvas");c.width=w;c.height=h;
+    const time=Math.round((asset.currentTime||0)*1000),grade=before?{}:{...values};
+    if(grade.vignette)await loadVignette().decode();
+    if(dialogColorView!==view)return;
+    view.paint(c,asset,grade,w,h);
+    const blob=await new Promise(resolve=>c.toBlob(resolve,"image/png"));
+    if(!blob)throw Error(tr("PNGの作成に失敗しました","Could not create PNG"));
+    const a=el("a");a.href=URL.createObjectURL(blob);a.download=s.id+"-"+time+"ms.png";
+    a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  });
+  png.title=tr("現在の表示を素材の元解像度で保存します","Download the displayed frame at source resolution");
+  tools.append(compare,png);
+  function videoControls(video){
+    video.muted=true;video.playsInline=true;video.preload="auto";
+    const seek=el("input","color-seek"),time=el("span","color-time"),play=btn("",()=>{
+      if(!video.paused)return pause();
+      if(video.currentTime>=last())video.currentTime=0;
+      return video.play();
+    });
+    const fps=Number(src.external?.fps||src.handles?.fps||src.timing_fit?.fps||state.video?.cfg?.fps)||24;
+    const last=()=>Math.max(0,video.duration-.001);
+    function jump(t){
+      pause();meter.mode(false);
+      if(Number.isFinite(video.duration))video.currentTime=Math.max(0,Math.min(last(),t));
     }
-    asset.src=mediaURL(src.url);
-  }else stage.append(el("div","preview-blank",tr("画像・動画なし","No visual yet")));
-  const mirror=el("input"),mirrorLabel=el("label","checkline");
-  mirror.type="checkbox";mirror.disabled=readonly;mirror.checked=!!values.flip_horizontal;
+    function step(n,label){
+      const b=btn(n<0?"◀|":"|▶",()=>{
+        const frame=Math.floor(video.currentTime*fps+.0001)+n;
+        // Seek inside the target frame to avoid rounding onto the preceding one.
+        jump(frame<=0?0:(frame+.01)/fps);
+      });
+      b.title=label;b.setAttribute("aria-label",label);return b;
+    }
+    function update(){
+      seek.value=video.currentTime;
+      time.textContent=video.currentTime.toFixed(2)+" / "+(video.duration||0).toFixed(2)+" s";
+      play.textContent=video.paused?tr("▶ 再生","▶ Play"):tr("Ⅱ 停止","Ⅱ Pause");
+    }
+    seek.type="range";seek.min=0;seek.max=0;seek.step="any";seek.value=0;
+    seek.setAttribute("aria-label",tr("確認フレーム","Preview frame"));
+    seek.oninput=()=>jump(Number(seek.value));
+    video.onloadedmetadata=()=>{
+      seek.max=last();
+      if(timelinePreview?.scene?.id===s.id)video.currentTime=Math.min(last(),timelinePreview.active?.currentTime||0);
+      update();
+    };
+    video.onplay=()=>{meter.mode(false);update();};
+    video.onpause=video.ontimeupdate=video.onseeked=update;
+    transport.append(seek,step(-1,tr("前のコマ","Previous frame")),play,step(1,tr("次のコマ","Next frame")),time);
+    update();
+  }
+  function load(kind,url){
+    if(kind==="empty"){
+      compare.disabled=png.disabled=meter.pick.disabled=meter.auto.disabled=true;
+      stage.append(el("div","preview-blank",tr("画像・動画なし","No visual yet")));return;
+    }
+    const item=asset=el(kind==="video"?"video":"img");
+    stage.prepend(item);
+    item.onerror=()=>{
+      if(dialogColorView!==view||asset!==item)return;
+      view.set(null);item.remove();transport.replaceChildren();asset=null;
+      meter.src=null;meter.mode(false);
+      load(kind==="video"&&src.fallback?"image":"empty",src.fallback);display();
+    };
+    if(kind==="video")videoControls(item);
+    item.src=mediaURL(url);
+  }
+  load(src.kind,src.url);
+  for(const [key,ja,enLabel,min,max] of sceneColorControls){
+    const row=el("div","color-control"),name=tr(ja,enLabel),label=el("label","",name);
+    const slider=el("input"),number=el("input");
+    slider.id="grade-"+key;label.htmlFor=slider.id;
+    slider.type="range";number.type="number";number.setAttribute("aria-label",name);
+    if(key==="temperature")label.title=tr("左は寒色、右は暖色。±100を超えると少し暗くなります","Cool to warm. Above ±100 the picture gets slightly darker.");
+    if(key==="saturation")label.title=tr("−100でモノクロ、＋100で彩度2倍","−100 monochrome, +100 double saturation");
+    for(const input of [slider,number]){
+      input.min=min;input.max=max;input.step=1;input.disabled=readonly;input.dataset.color=key;
+    }
+    function show(){slider.value=number.value=values[key]||0;}
+    function change(n){
+      if(n)values[key]=n;else delete values[key];
+      slider.value=n;display();
+    }
+    slider.oninput=()=>{change(slider.valueAsNumber);show();};
+    number.oninput=()=>{if(number.validity.valid&&Number.isInteger(number.valueAsNumber))change(number.valueAsNumber);};
+    number.onblur=()=>{
+      if(Number.isFinite(number.valueAsNumber)&&!number.validity.valid)
+        change(Math.max(min,Math.min(max,Math.round(number.valueAsNumber))));
+      show();
+    };
+    row.append(label,slider,number);sliders.append(row);show();sync.push(show);
+    if(key==="temperature")sliders.append(meterRow);
+  }
+  const mirrorLabel=el("label","color-flip"),mirror=el("input");
+  mirror.type="checkbox";mirror.disabled=readonly;
   mirror.onchange=()=>{
     if(mirror.checked)values.flip_horizontal=1;else delete values.flip_horizontal;
     display();
   };
-  mirrorLabel.append(mirror,flipHorizontalLabel());sliders.append(mirrorLabel);
-  const knobs=[()=>{mirror.checked=!!values.flip_horizontal;}];
-  for(const [key,ja,label,min,max] of sceneColorControls){
-    const row=el("label","color-control"),slider=el("input"),output=el("output");
-    slider.type="range";slider.min=min;slider.max=max;slider.step=1;slider.disabled=readonly;slider.dataset.color=key;
-    const show=()=>{slider.value=values[key]||0;output.value=slider.value+(key==="hue"?"°":"%");};
-    slider.oninput=()=>{const n=Number(slider.value);if(n)values[key]=n;else delete values[key];show();display();};
-    row.append(el("span","",tr(ja,label)),slider,output);sliders.append(row);show();knobs.push(show);
-  }
-  display();
-  const reset=btn(tr("すべて元に戻す","Reset all to neutral"),()=>{
-    for(const key of Object.keys(values))delete values[key];knobs.forEach(show=>show());display();
+  mirrorLabel.append(mirror,flipHorizontalLabel());
+  sync.push(()=>{mirror.checked=!!values.flip_horizontal;});
+  const copy=btn(tr("前のシーンからコピー","Copy previous colors"),()=>{
+    const previous=state.cuts.find(c=>c.id===prev.id);
+    if(previous)replace(previous.color||{});
   });
-  const save=btn(t("save"),async()=>{
+  copy.disabled=readonly||!prev;
+  copy.title=tr("左右反転を含む前のシーンの設定を読み込みます。保存するまで反映されません。",
+    "Load all previous scene settings including mirroring. Save to apply.");
+  const bottom=el("div","color-tools");bottom.append(mirrorLabel,copy);sliders.append(bottom);
+  replace(original);
+  async function commit(target){
+    if(saving||readonly)return;
     if(owner!==pid)throw Error(tr("プロジェクトが変わりました","Project changed"));
-    await V("scene-color",{pid:owner,cut:s.id,color:values,original});closeDlg();await refresh(true);
-  },"primary");
-  reset.disabled=save.disabled=readonly;actions(panel,reset,btn(t("cancel"),closeDlg),save);
+    saving=true;layout.inert=true;footer.inert=true;pause();
+    try{
+      await V("scene-color",{pid:owner,cut:s.id,color:values,original});
+      await refresh(true);
+      if(owner!==pid||dialogColorView!==view)return;
+      const scene=target&&state.cuts.find(c=>c.id===target.id);
+      if(scene)sceneColorDialog(scene);else closeDlg();
+    }finally{saving=false;layout.inert=false;footer.inert=false;}
+  }
+  const reset=btn(tr("リセット","Reset"),()=>replace({}));
+  const back=btn(tr("保存して前へ","Save & previous"),()=>commit(prev));
+  const forward=btn(tr("保存して次へ","Save & next"),()=>commit(next));
+  const save=btn(t("save"),()=>commit(),"primary");
+  reset.disabled=save.disabled=readonly;back.disabled=readonly||!prev;forward.disabled=readonly||!next;
+  actions(panel,reset,btn(tr("キャンセル","Cancel"),closeDlg),back,save,forward);
+  const footer=panel.lastElementChild;
 }

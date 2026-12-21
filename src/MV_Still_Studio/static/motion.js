@@ -631,7 +631,7 @@ function sceneControls(s,video,utilities,tools) {
     settings.append(btn(tr("動画の文","Video prompt"),()=>videoPrompt(s)),toggle,model,reference,frames);
   } else {
     const create=btn(tr("開始画像を生成","Generate still"),()=>generate([s.id]));
-    create.title=t("queueMore");
+    create.title=s.f.image_profile===GPT_IMAGE?tr("予約前にAPI料金の目安を確認します","Review estimated API charges before queuing"):t("queueMore");
     generateRow.append(create,stillMenu(tr("生成する画像を選択","Choose frame to generate"),[
       btn(tr("終了画像を生成","Generate last frame"),()=>s.end_settings?.prompt?generate([s.id],null,null,"end"):endDialog(s))]));
     const usesRefs=["with_reference","add_subject","replace_subject"].includes(s.f.image_method);
@@ -1171,6 +1171,8 @@ function exportsDialog() {
   const reference=field(referencePanel,tr("結合の基準シーン","Reference scene for joining"),"","select");
   referencePanel.append(el("p","info",tr("採用動画のカラー適用前の形式（寸法・FPSなど）を基準にします。基準には固定FPSのH.264・SDRを選んでください。基準シーンにも、そのシーンのカラーや尺調整を反映します。",
     "The adopted clip’s format before grading sets the output size and frame rate. Choose a constant-frame-rate H.264 SDR clip. Grading and timing adjustments apply to each scene, including the reference.")));
+  const quality=videoQualityFields(p,state.video.postprocess);
+  const audio=audioDeliveryFields(p,state.video.postprocess);
   const listReferences=()=>{
     const previous=reference.value,upscaled=source.value==="upscaled";
     const choices=state.cuts.filter(s=>{
@@ -1183,15 +1185,16 @@ function exportsDialog() {
     if(!choices.length)reference.append(option("",tr("採用した動画がありません","No adopted clips")));
     reference.disabled=!choices.length;
     referencePanel.hidden=encoding.value!=="match";
+    quality.block.hidden=encoding.value!=="convert";
   };
   source.onchange=encoding.onchange=()=>{listReferences();updateExportViews();};
   listReferences();
-  p.append(el("p","info",tr("無劣化結合ではカラーを設定したシーンと切替効果の両側を再圧縮し、他の映像をコピーします。形式と尺を揃えてください。「変換して結合」は全編を再圧縮します。超解像版は全シーンで採用が必要です。音声は原曲からAACへ1回変換します。",
-    "Lossless joining re-encodes graded scenes and both sides of a transition, and copies the other clips. Formats and scene lengths must match. Conversion re-encodes the whole MV. Upscaled output requires an adopted upscale in every scene. The song is encoded once to AAC.")));
+  p.append(el("p","info",tr("無劣化結合ではカラーを設定したシーンと切替効果の両側を再圧縮し、他の映像をコピーします。形式と尺を揃えてください。「変換して結合」は全編を再圧縮します。超解像版は全シーンで採用が必要です。映像の画質指定は「変換して結合」で使用します。",
+    "Lossless joining re-encodes graded scenes and both sides of a transition, and copies the other clips. Formats and scene lengths must match. Conversion re-encodes the whole MV. Upscaled output requires an adopted upscale in every scene. Video rate control applies to full conversion.")));
   p.append(el("p","info",tr("プレビュー動画は超解像→完成（取り込みを含む）→1パス→ラフの順で、各段階の採用動画、なければ最新の完成候補を使います。動画がなければ採用画像または最新画像、素材がなければ黒画面です。上の動画選択は完成MVだけに適用します。原曲は先頭から連続して再生します。",
     "Preview video uses upscale → final (including imports) → pass 1 → rough, preferring the adopted clip then the latest completed candidate at each stage. It falls back to the adopted or latest still, then black. The source selection above applies only to the final MV. One continuous song spans the timeline.")));
   attachExportHistory(p);
-  const start=async()=>{await V("assemble",{mode:'final',upscaled:source.value==="upscaled",encoding:encoding.value,
+  const start=async()=>{await V("assemble",{mode:'final',...audio(),...(encoding.value==="convert"?quality.read():{}),upscaled:source.value==="upscaled",encoding:encoding.value,
     ...(encoding.value==="match"?{reference_scene:reference.value}:{})});await refresh(true);};
   const run=btn(tr("本番MP4を書き出す","Export final MP4"),start,"primary");
   run.onclick=()=>perform(async()=>{run.disabled=true;try{await start();}finally{updateExportViews();}});

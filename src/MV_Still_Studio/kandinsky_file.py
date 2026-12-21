@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 
 import kandinsky_sr
+import efrlfn_sr
 import media
 import upscale_stream
 from project_store import digest
@@ -39,7 +40,7 @@ def assemble(segments, source, work, spec, mode, report, cancelled):
     w,h = spec["size"]
     scale = kandinsky_sr.delivery_filter(spec) + ",format=yuv420p"
     target = work/"result.mp4"
-    audio_input,audio_args,codec = upscale_stream.audio_options(source,mode)
+    audio_input,audio_args,codec = upscale_stream.audio_options(source,mode,spec.get("audio_kbps",256))
     prefix = ["ffmpeg","-hide_banner","-loglevel","error","-y"]
     def close_encoder(encoder):
         upscale_stream.close_process(encoder)
@@ -49,7 +50,7 @@ def assemble(segments, source, work, spec, mode, report, cancelled):
         log = stack.enter_context((work/"assemble.log").open("wb"))
         encoder = upscale_stream.start([*prefix,"-f","rawvideo","-pixel_format","yuv420p",
             "-video_size",f"{w}x{h}","-framerate",spec["fps"],"-i","pipe:0",*audio_input,
-            "-map","0:v:0","-vf","setsar=1",*media.delivery_args(spec["fps"],size=(w,h)),*audio_args,
+            "-map","0:v:0","-vf","setsar=1",*media.delivery_args(spec["fps"],size=(w,h),quality=spec.get("quality")),*audio_args,
             "-movflags","+faststart",target],stdin=subprocess.PIPE,stderr=log)
         stack.callback(close_encoder,encoder)
         previous = None
@@ -92,16 +93,25 @@ def assemble(segments, source, work, spec, mode, report, cancelled):
 
 def segmented(source, work, cache, settings, spec, report, cancelled):
     total = spec["input"]["frames"]
-    models = kandinsky_sr.installed_models(settings["server"])
-    identity = json.dumps([2, CORE, CONTEXT, settings["source_sha256"], spec["fps"],
-                           spec["scale"], models], sort_keys=True).encode()
+    ef = spec["model"] == efrlfn_sr.MODEL
+    engine = efrlfn_sr if ef else kandinsky_sr
+    models = engine.installed_models(settings["server"], **({"custom_quality":True} if ef and spec.get("quality") else {}))
+    if ef:
+        # No temporal context or blending. Cache final video, keyed by output size.
+        key = [1, spec["model"], CORE, spec["size"], spec["fps"], spec["contract"],
+               settings["source_sha256"], models]
+        if spec.get("quality"):
+            key.append(spec["quality"])
+    else:
+        key = [2, CORE, CONTEXT, settings["source_sha256"], spec["fps"], spec["scale"], models]
+    identity = json.dumps(key, sort_keys=True).encode()
     folder = cache / hashlib.sha256(identity).hexdigest()
     folder.mkdir(parents=True, exist_ok=True)
     completed = []
     reused = 0
     # Every persisted binary subdivision replaces one leaf with two, including on resume.
     segment_count = (total+CORE-1)//CORE + sum(1 for _ in folder.glob("*.split"))
-    fps = min(Fraction(spec["fps"]), 24)
+    fps = Fraction(spec["fps"]) if ef else min(Fraction(spec["fps"]), 24)
 
     def save_range(start, stop):
         nonlocal reused
@@ -109,7 +119,7 @@ def segmented(source, work, cache, settings, spec, report, cancelled):
         label = f"{len(completed)+1}/{segment_count} · 区間 / Frames {start+1}–{stop} / {total} · "
         stem = f"{start:08d}-{stop:08d}"
         piece = folder / (stem + ".mp4")
-        guard = min(CONTEXT, stop-start-1)
+        guard = 0 if ef else min(CONTEXT, stop-start-1)
         first, last = max(0,start-guard), min(total,stop+guard)
         segment = Segment(piece,start,stop,first,last)
         receipt = piece.with_suffix(".sha256")
@@ -135,7 +145,8 @@ def segmented(source, work, cache, settings, spec, report, cancelled):
             subdivide()
             return
         # Small fallback ranges progressively reduce their context, too.
-        if start==0 and stop==total and Fraction(spec["fps"])<=24 and source.stat().st_size<=UPLOAD_BYTES:
+        direct = source.suffix.lower()==".mp4" if ef else Fraction(spec["fps"])<=24
+        if start==0 and stop==total and direct and source.stat().st_size<=UPLOAD_BYTES:
             chunk = source
         else:
             chunk = work/"upload.mp4"
@@ -149,9 +160,14 @@ def segmented(source, work, cache, settings, spec, report, cancelled):
             subdivide()
             return
         try:
-            native,_ = kandinsky_sr.infer(settings["server"], models, chunk, digest(chunk),
-                                           spec["scale"], last-first, work,
-                                           lambda msg: report(label+msg), cancelled)
+            def progress(msg):
+                report(label+msg)
+            if ef:
+                native,_ = efrlfn_sr.infer(settings["server"], chunk, digest(chunk), spec,
+                                           last-first, work, progress, cancelled)
+            else:
+                native,_ = kandinsky_sr.infer(settings["server"], models, chunk, digest(chunk),
+                                             spec["scale"], last-first, work, progress, cancelled)
         except ValueError as exc:
             if not isinstance(exc.__cause__, HTTPError) or exc.__cause__.code != 413:
                 raise
@@ -167,7 +183,8 @@ def segmented(source, work, cache, settings, spec, report, cancelled):
     for start in range(0,total,CORE):
         save_range(start,min(total,start+CORE))
     mode = settings.get("audio_mode","keep")
-    target,codec = assemble(completed,source,work,spec,mode,report,cancelled)
+    join = efrlfn_sr.assemble if ef else assemble
+    target,codec = join(completed,source,work,spec,mode,report,cancelled)
     return target, {"segments":len(completed),"restored":reused,"models":models,"scale":spec["scale"],
                     "audio_mode":mode,"audio_codec":codec}
 

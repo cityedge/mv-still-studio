@@ -37,11 +37,14 @@ class WorkflowGuide {
     root.append(head,this.flow);
   }
   titles() {return [tr("企画・カット割り","Plan & cuts"),tr("制作準備","Project setup"),tr("開始画像を作る","Create stills"),tr("動画指示を確認","Video prompts"),tr("動画クリップを作る","Create clips"),tr("超解像・結合","Upscale & export")];}
-  outputStatus(p) {
-    if(!p.output)return tr("本番MP4 未出力","No final MP4 yet");
-    if(p.output.status==="running")return tr("本番MP4 書き出し中","Exporting final MP4");
-    if(p.output.status==="done")return p.output.available?tr("本番MP4 保存済み","Final MP4 saved"):tr("本番MP4 ファイルなし","Final MP4 missing");
-    return tr("本番MP4 要確認","Check final export");
+  outputStatus(p,compact=false) {
+    if(!p.output)return compact?tr("未出力","Not yet"):tr("本番MP4 未出力","No final MP4 yet");
+    if(p.output.status==="running")return compact?tr("出力中","Exporting"):tr("本番MP4 書き出し中","Exporting final MP4");
+    if(p.output.status==="done"){
+      if(p.output.available)return compact?tr("保存済み","Saved"):tr("本番MP4 保存済み","Final MP4 saved");
+      return compact?tr("ファイルなし","Missing"):tr("本番MP4 ファイルなし","Final MP4 missing");
+    }
+    return compact?tr("要確認","Check"):tr("本番MP4 要確認","Check final export");
   }
   metrics(p) {
     const ratio=n=>n+" / "+p.total;
@@ -61,8 +64,15 @@ class WorkflowGuide {
     this.flow.setAttribute("aria-label",tr("MV制作の6ステップ","Six steps to make an MV"));
     const p=this.progress,titles=this.titles(),metrics=this.metrics(p),ratios=[p.total?1:0,(Number(p.audio)+Number(p.srt))/2,(p.chosenImages+p.textScenes)/(p.total||1),p.prompts/(p.total||1),p.chosenFinal/(p.total||1),p.output?.available?1:0];
     const notes=[tr("スキルで準備","Plan with the skill"),tr("素材と生成設定を登録","Load assets & settings"),tr("生成 ","Generated: ")+p.images+" / "+p.total,tr("スキルと確認してください","Review with the skill"),tr("完成動画 ","Final clips: ")+p.final+" / "+p.total,tr("超解像採用 ","Upscales adopted: ")+p.chosenUpscales+" / "+p.total];
-    this.cards.forEach((c,i)=>{c.title.textContent=titles[i];c.metric.textContent=metrics[i];c.note.textContent=notes[i];c.fill.style.width=(ratios[i]*100)+"%";
-      c.button.classList.toggle("ready",ratios[i]===1);c.button.setAttribute("aria-label",(i+1)+". "+titles[i]+" · "+metrics[i]+" · "+notes[i]);});
+    const shortTitles=[tr("企画","Plan"),tr("準備","Setup"),tr("画像","Stills"),tr("指示","Prompts"),tr("動画","Clips"),tr("仕上げ","Export")];
+    const shortMetrics=[String(p.total), (Number(p.audio)+Number(p.srt))+"/2",
+      (p.chosenImages+p.textScenes)+"/"+p.total, p.prompts+"/"+p.total, p.chosenFinal+"/"+p.total,
+      this.outputStatus(p,true)];
+    this.cards.forEach((c,i)=>{
+      c.title.dataset.short=shortTitles[i];c.metric.dataset.short=shortMetrics[i];
+      c.title.textContent=titles[i];c.metric.textContent=metrics[i];c.note.textContent=notes[i];c.fill.style.width=(ratios[i]*100)+"%";
+      c.button.classList.toggle("ready",ratios[i]===1);c.button.title=(i+1)+". "+titles[i]+" · "+metrics[i]+" · "+notes[i];
+      c.button.setAttribute("aria-label",c.button.title);});
     if(this.detail?.node.isConnected&&$("dialog").open) {
       if(this.detail.pid!==(data.pid||"")){this.detail=null;closeDlg();}
       else this.paintDetail();

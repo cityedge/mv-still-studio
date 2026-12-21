@@ -4,7 +4,7 @@ import os
 import re
 import shutil
 import sqlite3
-from contextlib import closing
+from contextlib import closing, nullcontext
 from functools import partial
 import tempfile
 import time
@@ -13,6 +13,7 @@ import zipfile
 
 import comfy
 import gpu
+import gpt_image
 import ltx_config
 import prompt_enhancer
 import video_format
@@ -461,37 +462,40 @@ def dispatch_one(s):
             url=snap.get("server")
         else:
             key="video" if table=="clips" else snap["config"].get("profile",comfy.QWEN21)
-            url=project_store.runtime_config(snap["config"],key)["url"]
+            url=None if key==gpt_image.PROFILE else project_store.runtime_config(snap["config"],key)["url"]
     else:
         family,url=None,None
-    # GPU ownership is shared. Do not take a project write lock just to read
-    # or update that shared state, including when reporting a busy endpoint.
-    shared=project_store.MANAGER.app if project_store.MANAGER else project_store.current()
-    with project_store.bind(shared):
-        worker_db=partial(s.db, timeout=0.2)
-        with worker_db(read_only=True) as c:
-            ctl=gpu.status(c)
-        if ctl.get("blocked") or (not entry and not ctl.get("pending")):
-            return False
-        try:
-            handoff=gpu.handoff(worker_db,family,url,model_key=video_models.config_version(snap["config"]) if family=="video" else None)
-        except gpu.Busy as e:
-            with worker_db() as c:
-                gpu.update(c,message=str(e))
-            return False
-        except Exception as e:
-            if isinstance(e, sqlite3.OperationalError) and project_store.database_busy(e):
-                raise
-            with worker_db() as c:
-                gpu.update(c,blocked=True,message=str(e)[:2200])
-            return False
+    cloud = family=="image" and snap["config"].get("profile")==gpt_image.PROFILE
+    handoff = None
+    if not cloud:
+        # GPU ownership is shared. Do not take a project write lock just to read
+        # or update that shared state, including when reporting a busy endpoint.
+        shared=project_store.MANAGER.app if project_store.MANAGER else project_store.current()
+        with project_store.bind(shared):
+            worker_db=partial(s.db, timeout=0.2)
+            with worker_db(read_only=True) as c:
+                ctl=gpu.status(c)
+            if ctl.get("blocked") or (not entry and not ctl.get("pending")):
+                return False
+            try:
+                handoff=gpu.handoff(worker_db,family,url,model_key=video_models.config_version(snap["config"]) if family=="video" else None)
+            except gpu.Busy as e:
+                with worker_db() as c:
+                    gpu.update(c,message=str(e))
+                return False
+            except Exception as e:
+                if isinstance(e, sqlite3.OperationalError) and project_store.database_busy(e):
+                    raise
+                with worker_db() as c:
+                    gpu.update(c,blocked=True,message=str(e)[:2200])
+                return False
     if not entry:
         return False
     job=row["job"]
     with s.db(timeout=0.2) as c:
         if not c.execute("UPDATE "+table+" SET status='running',detail='prepare',started_at=CAST(strftime('%s','now') AS INTEGER) WHERE job=? AND status='queued'",(job,)).rowcount:
             return False
-    with diagnostics.capture(s.DATA/"jobs",row,family,url,handoff):
+    with nullcontext() if cloud else diagnostics.capture(s.DATA/"jobs",row,family,url,handoff):
         try:
             if table=="takes":
                 started = time.monotonic()

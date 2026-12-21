@@ -86,9 +86,9 @@ def process(source, work, settings, spec, report, cancelled):
     target = work/"result.mp4"
     report("作品サイズ・音声で保存 / Encoding delivery video")
     vf = f"settb={fps.denominator}/{fps.numerator},setpts=N," + delivery_filter(spec)
-    audio_input,audio_args,codec = upscale_stream.audio_options(source,audio_mode)
+    audio_input,audio_args,codec = upscale_stream.audio_options(source,audio_mode,spec.get("audio_kbps",256))
     upscale_stream.run(["ffmpeg","-y","-i",native,*audio_input,"-map","0:v:0","-vf",vf,"-r",spec["fps"],
-                        *media.delivery_args(fps,size=spec["size"]),*audio_args,"-movflags","+faststart",target],work,"delivery",cancelled)
+                        *media.delivery_args(fps,size=spec["size"],quality=spec.get("quality")),*audio_args,"-movflags","+faststart",target],work,"delivery",cancelled)
     return target, {"prompt_id":ticket,"models":models,"scale":spec["scale"],"audio_codec":codec,"audio_mode":audio_mode}
 
 
@@ -104,6 +104,11 @@ def infer(server,models,input_path,input_key,scale,frames,work,report,cancelled)
         "4": {"class_type":"SaveVideo","inputs":{"video":["3",0],"filename_prefix":"MV_Still_Studio/SR_"+tag,
                                                 "format":"mp4","format.codec":"auto"}},
     }
+    return run_graph(server, graph, "4", "Kandinsky", frames, work, report, cancelled, tag)
+
+
+def run_graph(server, graph, output_node, label, frames, work, report, cancelled, tag=None):
+    tag = tag or uuid.uuid4().hex
     upscale_stream.check_cancel(cancelled)
     ticket = comfy.api(server,"/prompt",{"prompt":graph,"client_id":tag})["prompt_id"]
     def cancel_remote():
@@ -111,8 +116,8 @@ def infer(server,models,input_path,input_key,scale,frames,work,report,cancelled)
             comfy.api(server, "/api/jobs/"+ticket+"/cancel", {})
             raise upscale_stream.Cancelled("中止しました / Cancelled")
     record = video_progress.wait(server,ticket,graph,"upscale",report,check_cancel=cancel_remote)
-    item = comfy.history_video(record,ticket,"4")
-    report("Kandinsky · 処理済み動画を取得 / Downloading video")
+    item = comfy.history_video(record,ticket,output_node)
+    report(label+" · 処理済み動画を取得 / Downloading video")
     native = work/"native.mp4"
     query = urlencode({k:item[k] for k in ("filename","subfolder","type") if k in item})
     with urlopen(server+"/view?"+query,timeout=90) as response, native.open("wb") as dest:
@@ -120,7 +125,7 @@ def infer(server,models,input_path,input_key,scale,frames,work,report,cancelled)
             upscale_stream.check_cancel(cancelled)
             dest.write(chunk)
     if media.video_info(native)["frames"] != frames:
-        raise ValueError("Kandinskyのフレーム数が不一致 / Frame count changed during SR")
+        raise ValueError(label+"のフレーム数が不一致 / Frame count changed during SR")
     return native,ticket
 
 

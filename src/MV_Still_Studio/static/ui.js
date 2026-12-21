@@ -23,7 +23,7 @@ const words = {
   generationMenu: ["生成設定", "Generation"],
   exportMenu: ["書き出し", "Export"],
   toolsMenu: ["ツール", "Tools"],
-  imageSettings: ["画像生成設定 · ComfyUI", "Image generation · ComfyUI"],
+  imageSettings: ["画像生成設定", "Image generation"],
   board: ["シーンボード", "Scene board"],
   assets: ["参照画像", "References"],
   import: ["プロンプトを読み込む", "Import prompts"],
@@ -139,7 +139,7 @@ function t(key) {
 }
 const QWEN21 = "qwen21-comfy", ORIGINAL = "qwen-original-t2i", HIDREAM = "hidream-o1-comfy", ANIMA = "anima-comfy";
 function profileName(key) {
-  return ({[QWEN21]: t("qwen21"), [ORIGINAL]: t("qwenOriginal"), [HIDREAM]: tr("HiDream-O1 Full · お試し", "HiDream-O1 Full · trial"), [ANIMA]: "Anima Base", "generic-image": t("generic")})[key] || key;
+  return ({[GPT_IMAGE]:"GPT Image 2.6",[QWEN21]: t("qwen21"), [ORIGINAL]: t("qwenOriginal"), [HIDREAM]: tr("HiDream-O1 Full · お試し", "HiDream-O1 Full · trial"), [ANIMA]: "Anima Base", "generic-image": t("generic")})[key] || key;
 }
 function el(tag, cls, txt) {
   const n = document.createElement(tag);
@@ -462,6 +462,8 @@ function takeNo(s, tk) {
   return "#" + String(s.takes.findIndex(x => x.job === tk.job) + 1).padStart(2, "0");
 }
 function progressText(detail) {
+  if(detail==="gpt.generate")return tr("OpenAIで画像を生成中","Generating via OpenAI");
+  if(detail==="gpt.save")return tr("画像を保存中","Saving image");
   if (detail === "prepare") return t("prepare");
   if (detail === "upload") return t("sendRefs");
   const [phase, stage] = (detail || "").split(".");
@@ -483,7 +485,7 @@ function stillGenerationInfo(tk) {
   const source = tk.external_path || tk.bundle_path;
   const importedOnly = tk.status === "imported" && !tk.profile && tk.ref_count == null && tk.elapsed_ms == null;
   if (importedOnly) return source ? [source.split(/[\\/]/).pop()] : [];
-  const model = tk.profile ? profileName(tk.profile) : tr("モデル未記録", "Model not recorded");
+  const model = tk.profile===GPT_IMAGE ? "GPT 2.6 · "+gptName(tk.api_model,tk.quality) : tk.profile ? profileName(tk.profile) : tr("モデル未記録", "Model not recorded");
   const size = tk.width && tk.height ? tk.width + "×" + tk.height : "";
   const refs = tk.ref_count == null ? tr("参照未記録", "Refs not recorded")
     : tk.ref_count === 0 ? tr("参照なし", "No refs") : tr("参照 " + tk.ref_count + "枚", "Refs: " + tk.ref_count);
@@ -494,7 +496,8 @@ function stillGenerationInfo(tk) {
   } else if (tk.image) time = tr("時間未記録", "Time not recorded");
   const modelLine = [model, tk.variant === "gguf" ? "GGUF" : "", size].filter(Boolean).join(" · ");
   const animaMode = tk.anima_lora || (tk.anima_adapter === "snapref" ? "SnapRef" : tk.anima_adapter ? "Ref-Adapter" : "");
-  return [modelLine, [refs, animaMode, time].filter(Boolean).join(" · ")];
+  const charge=tk.api_usd!=null?"≈$"+Number(tk.api_usd).toFixed(4):"";
+  return [modelLine, [refs, animaMode, time, charge].filter(Boolean).join(" · ")];
 }
 
 function tile(s, tk, simple=false) {
@@ -574,19 +577,23 @@ async function pick(s, tk, role="start") {
 }
 async function generate(ids, fixed = null, sceneUpdate = null,role="start",endUpdate=null) {
   const count = fixed ? 1 : Number($("count").value);
-  const reply = await act("generate", {
-    ids,
-    count,
-    fixed, role, scene_update: sceneUpdate,end_update:endUpdate
-  });
+  const projectId=pid;
+  const args={ids,count,fixed,role,scene_update:sceneUpdate,end_update:endUpdate};
+  let reply=await act("generate",args);
+  if(reply.gpt_quote){
+    if(projectId!==pid||!gptConfirm(reply.gpt_quote))return false;
+    reply=await act("generate",{...args,gpt_confirm:reply.gpt_quote.digest});
+    if(reply.gpt_quote)throw Error(tr("条件が変わりました。再確認してください","Conditions changed. Please review again."));
+  }
   await refresh(true);
   toast(reply.count + t("started"));
+  return true;
 }
 function confirmRun(ids) {
   if(!ids.length){toast(tr("静止画生成の対象シーンがありません","No scenes require stills"));return;}
   const p = openDlg(t("review"));
   const count=Number($("count").value), ends=state.cuts.filter(s=>ids.includes(s.id)&&s.flf2v).length*count;
-  p.append(el("p","",ids.length+tr("シーン · 開始 "," scenes · First ")+ids.length*count+tr("枚、終了 "," · Last ")+ends+tr("枚","")),el("p","info",t("queueMore")));
+  p.append(el("p","",ids.length+tr("シーン · 開始 "," scenes · First ")+ids.length*count+tr("枚、終了 "," · Last ")+ends+tr("枚","")),el("p","info",state.cuts.some(s=>ids.includes(s.id)&&(s.f.image_profile===GPT_IMAGE||s.flf2v&&s.end_settings?.profile===GPT_IMAGE))?tr("GPT Imageは次の画面で料金の目安を確認します。","Review the GPT Image estimate next."):t("queueMore")));
   const modes = new Map();
   for (const s of state.cuts.filter(s=>ids.includes(s.id) && s.f.image_profile===ANIMA)) {
     const defaults = state.configs[ANIMA]?.anima_defaults;
@@ -598,7 +605,7 @@ function confirmRun(ids) {
   }
   for (const [mode, cuts] of modes) p.append(el("p","meta","Anima · "+mode+" — "+cuts.join(", ")));
   actions(p, btn(t("cancel"), closeDlg), btn(t("run"), async () => {
-    await generate(ids,null,null,"batch");
+    if(!await generate(ids,null,null,"batch"))return;
     closeDlg();
   }, "primary"));
 }
@@ -618,7 +625,8 @@ async function inspect(s, tk) {
   if (!$("dialog").open || $("dlgtitle").textContent !== s.id + " · " + takeNo(s, tk)) return;
   if (tk.detail) p.append(el("p", tk.status === "failed" ? "dlgerror" : "info",
     tk.status === "running" ? progressText(tk.detail) : tk.detail));
-  if (tk.seed !== null) {
+  if (tk.profile===GPT_IMAGE) gptDetails(p,snap);
+  else if (tk.seed !== null) {
     p.append(el("p", "meta", t("baseSeed") + " " + tk.seed + (["add_subject", "replace_subject"].includes(snap.f?.image_method) && tk.editseed !== null ? "  /  " + t("editSeed") + " " + tk.editseed : "")));
   } else p.append(el("p", "info", snap.external?tr("取り込み · ","Imported · ")+snap.external.path:t("unknownSeed")));
   if(snap.external?.last_frame) {
@@ -643,9 +651,9 @@ async function inspect(s, tk) {
   }
   enhancementDetails(p,snap.anima ? ANIMA : QWEN21,snap.anima?.enhancer || snap.enhancer,
     snap.prompt_enhancement,snap.edit_prompt_enhancement);
-  const buttons = [btn(diagnosticName(),()=>diagnosticsDialog(tk.job)),candidateDeleteButton("image",tk)];
+  const buttons = [...(tk.profile===GPT_IMAGE?[]:[btn(diagnosticName(),()=>diagnosticsDialog(tk.job))]),candidateDeleteButton("image",tk)];
   if (snap.f) buttons.push(btn(t("editTake"), () => tk.still_role==="end"?endDialog(s,snap,tk):edit(s, snap, tk)));
-  if (tk.seed !== null && tk.editseed !== null) buttons.push(btn(t("fixed"), async () => {
+  if ((tk.still_role==="end"?s.end_settings?.profile:s.f.image_profile)!==GPT_IMAGE && tk.seed !== null && tk.editseed !== null) buttons.push(btn(t("fixed"), async () => {
     await generate([s.id], [tk.seed, tk.editseed],null,tk.still_role==="end"?"end":"start");
     closeDlg();
   }));
@@ -670,19 +678,19 @@ function endDialog(s,snapshot=null,take=null) {
   const p=openDlg(s.id+" · "+tr("終了画像","Last frame")), saved=s.end_settings||{};
   const ready=frameEditorTabs(p,s,"end",()=>act("end-settings",update()));
   const source=field(p,tr("作り方","Method"),"","select");
-  for(const [key,ja,en] of [["start","開始画像を元に描く（Qwen Image 2.1）","Edit the starting still (Qwen Image 2.1)"],
+  for(const [key,ja,en] of [["start","開始画像を元に描く","Edit the starting still"],
       ["direct","独立して新規生成","Generate independently"],["with_reference","参照画像から生成","Generate with a reference"]])source.append(option(key,tr(ja,en)));
   source.value=snapshot?(snapshot.start_source?"start":snapshot.f.image_method):saved.source||"start";
   const model=field(p,t("profile"),"","select");
-  for(const key of [QWEN21,ANIMA,ORIGINAL,HIDREAM])model.append(option(key,profileName(key)));
+  for(const key of [QWEN21,GPT_IMAGE,ANIMA,ORIGINAL,HIDREAM])model.append(option(key,profileName(key)));
   model.value=snapshot?.config?.profile||saved.profile||(s.f.image_profile==="generic-image"?QWEN21:s.f.image_profile)||QWEN21;
   const prompt=field(p,tr("終了画像のプロンプト","Last-frame prompt"),snapshot?.f?.image_prompt??saved.prompt??"","textarea");
   let refs=[...(snapshot?.names||saved.refs||[])];
   const slots=el("div");p.append(slots);
   function show(){
-    for(const o of model.options)o.disabled=source.value==="with_reference"&&o.value===ORIGINAL;
-    if(source.value==="with_reference"&&model.value===ORIGINAL)model.value=QWEN21;
-    model.parentElement.hidden=source.value==="start";
+    for(const o of model.options)o.disabled=source.value==="start"?![QWEN21,GPT_IMAGE].includes(o.value):source.value==="with_reference"&&o.value===ORIGINAL;
+    if([...model.options].find(o=>o.value===model.value)?.disabled)model.value=QWEN21;
+    for(const b of seedButtons)b.hidden=model.value===GPT_IMAGE;
     slots.hidden=source.value!=="with_reference";slots.replaceChildren();if(slots.hidden)return;
     if(!refs.length)refs.push("");
     refs.forEach((name,i)=>{
@@ -693,13 +701,15 @@ function endDialog(s,snapshot=null,take=null) {
     });
     if(model.value!==ANIMA&&refs.length<10)slots.append(btn(tr("参照枠を追加","Add reference slot"),()=>{refs.push("");show();}));
   }
-  source.onchange=show;model.onchange=show;show();
-  const update=()=>({cut:s.id,original:s.end_settings,settings:{source:source.value,profile:source.value==="start"?QWEN21:model.value,
+  source.onchange=show;model.onchange=show;
+  const update=()=>({cut:s.id,original:s.end_settings,settings:{source:source.value,profile:model.value,
     prompt:prompt.value,refs:source.value==="with_reference"?refs.filter(Boolean):[]}});
-  const submit=async fixed=>{await generate([s.id],fixed,null,"end",update());closeDlg();};
+  const submit=async fixed=>{if(await generate([s.id],fixed,null,"end",update()))closeDlg();};
+  const seedButtons=[btn(t("seed"),()=>seedDialog(s,submit,"direct")),
+    ...(take?.seed!=null?[btn(t("saveSame"),()=>submit([take.seed,take.editseed]))]:[])];
+  show();
   actions(p,btn(t("save"),async()=>{await act("end-settings",update());await refresh(true);closeDlg();}),
-    btn(t("seed"),()=>seedDialog(s,submit,"direct")),
-    ...(take?.seed!=null?[btn(t("saveSame"),()=>submit([take.seed,take.editseed]))]:[]),
+    ...seedButtons,
     btn(tr("保存して終了画像を生成","Save and generate last frame"),()=>submit(null),"primary"));
   ready();
 }
@@ -709,7 +719,7 @@ function edit(s, snapshot = null, take = null) {
   const ready=frameEditorTabs(p,s,"start",()=>act("scene",sceneUpdate()));
   const profile = field(p, t("profile"), "", "select");
   const initial = f.image_profile || "generic-image";
-  [...new Set([QWEN21, ORIGINAL, ANIMA, HIDREAM, "generic-image", initial])].forEach(key => profile.append(option(key,profileName(key))));
+  [...new Set([QWEN21, GPT_IMAGE, ORIGINAL, ANIMA, HIDREAM, "generic-image", initial])].forEach(key => profile.append(option(key,profileName(key))));
   profile.value = initial;
   const method = field(p, t("method"), "", "select");
   ["direct", "with_reference", "add_subject", "replace_subject"].forEach(k => method.append(option(k, t(k))));
@@ -771,22 +781,37 @@ function edit(s, snapshot = null, take = null) {
       slots.push("");
       slotDraw();
     }, "small");
-    addReference.disabled = profile.value === ANIMA && slots.length >= 1;
+    addReference.disabled = slots.length >= (profile.value === ANIMA ? 1 : two ? 9 : 10);
     panel.append(addReference);
     if (!state.refs.length) panel.append(el("p", "info", t("anyRefs")));
   }
   method.onchange = slotDraw;
+  const cloudHint=el("p","info",tr("GPT Imageは直接生成と参照生成に対応します。文章と入力画像をOpenAIに送信し、API利用料がかかります。","GPT Image supports direct and reference modes. Prompts and images go to OpenAI and incur API costs."));
+  p.append(cloudHint);
   function showMethod() {
+    const cloud=profile.value===GPT_IMAGE;
+    cloudHint.hidden=!cloud;
+    for(const b of seedButtons)b.hidden=cloud;
+    runButton.textContent=cloud?tr("保存して生成","Save and generate"):t("saveRoll");
     dialect.hidden = profile.value !== HIDREAM;
     animaHint.hidden = profile.value !== ANIMA;
-    for (const item of method.options) item.disabled = profile.value === ANIMA && ["add_subject", "replace_subject"].includes(item.value);
-    if (profile.value === ANIMA && ["add_subject", "replace_subject"].includes(method.value)) method.value = "with_reference";
+    for (const item of method.options) item.disabled = (cloud || profile.value === ANIMA) && ["add_subject", "replace_subject"].includes(item.value);
+    if ((cloud || profile.value === ANIMA) && ["add_subject", "replace_subject"].includes(method.value)) method.value = "with_reference";
     method.disabled = profile.value === ORIGINAL;
     if (method.disabled) method.value = "direct";
     slotDraw();
   }
-  profile.onchange = showMethod;
-  showMethod();
+  let previousProfile = initial;
+  profile.onchange = () => {
+    if (profile.value===GPT_IMAGE && ["add_subject","replace_subject"].includes(method.value)
+        && !confirm(tr("参照つき一段階生成に切り替えます。保存すると2段階目の編集文が外れます。必要な指示を開始画像の文にまとめ、参照番号を確認してください。切り替えますか？",
+          "Switch to a single reference pass? Saving will remove the second edit prompt. Combine the instructions and review the reference numbers before saving."))) {
+      profile.value=previousProfile;
+      return;
+    }
+    previousProfile=profile.value;
+    showMethod();
+  };
   const ctrl = field(p, t("controls"), f.image_controls || "");
   p.append(el("p", "info", t("afterEdit")));
   function sceneUpdate() {
@@ -816,8 +841,7 @@ function edit(s, snapshot = null, take = null) {
     };
   }
   async function submit(fixed) {
-    await generate([s.id], fixed, sceneUpdate());
-    closeDlg();
+    if(await generate([s.id], fixed, sceneUpdate()))closeDlg();
   }
   const buttons = [btn(t("save"), async () => {
     await act("scene", sceneUpdate());
@@ -826,7 +850,10 @@ function edit(s, snapshot = null, take = null) {
     toast(t("saved"));
   }), btn(t("seed"), () => seedDialog(s, submit, method.value))];
   if (take?.seed != null && take?.editseed != null) buttons.push(btn(t("saveSame"), () => submit([take.seed, take.editseed])));
-  buttons.push(btn(t("saveRoll"), () => submit(null), "primary"));
+  const seedButtons=buttons.slice(1);
+  const runButton=btn(t("saveRoll"), () => submit(null), "primary");
+  buttons.push(runButton);
+  showMethod();
   actions(p, ...buttons);
   ready();
 }
@@ -918,7 +945,7 @@ function stillSizeControls(parent, profile) {
 function settings(selectedProfile) {
   const p = openDlg(t("imageSettings"));
   const renderer = field(p, t("profile"), "", "select");
-  const profiles = [QWEN21, ORIGINAL, ANIMA, HIDREAM];
+  const profiles = [QWEN21, GPT_IMAGE, ORIGINAL, ANIMA, HIDREAM];
   profiles.forEach(key => renderer.append(option(key,profileName(key))));
   const preferred = state.cuts.find(s => marked.has(s.id)) || state.cuts[0];
   renderer.value = profiles.includes(selectedProfile) ? selectedProfile : profiles.includes(preferred?.f.image_profile) ? preferred.f.image_profile : QWEN21;
@@ -926,8 +953,9 @@ function settings(selectedProfile) {
   p.append(modelFields);
   function showFields() {
     modelFields.replaceChildren();
-    const config = state.configs[renderer.value];
     const profile = renderer.value;
+    if (profile===GPT_IMAGE){perform(()=>gptControls(modelFields));return;}
+    const config = state.configs[profile];
     if (pid) stillSizeControls(modelFields, profile);
     const url = endpointField(modelFields, profile, "ComfyUI URL", config.url);
     actions(modelFields, btn(t("connected"), async () => {

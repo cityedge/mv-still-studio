@@ -12,7 +12,7 @@ function environmentRequirements(parent,items){
     if(item.package){
       const source=el(item.url?"a":"small","",item.package);if(item.url){source.href=item.url;source.target="_blank";source.rel="noopener";}row.append(source);
     }
-    if(item.status==="unknown")row.append(el("small","",item.reason?item.reason[en?1:0]:tr("ローダー未導入のためモデル一覧は未確認", "Model inventory unavailable without its loader")));
+    if(item.status==="unknown" || (item.status==="missing" && item.reason))row.append(el("small","",item.reason?item.reason[en?1:0]:tr("ローダー未導入のためモデル一覧は未確認", "Model inventory unavailable without its loader")));
     if(item.found?.length)row.append(el("small","",item.found.join(" / ")));
     list.append(row);
   }
@@ -175,6 +175,7 @@ function renderEnvironment(panel){
     "Starts with the default server and any overrides. Check the URLs, then choose a running server as the default for all projects on this PC. Model-specific overrides take priority. Leave blank to check only local tools.")));
   panel.append(connection);
   if(launcherView.available)drawLauncher(panel);
+  panel.append(btn(tr("GPT Image 2.6 · APIキーと利用状況（任意）","GPT Image 2.6 · API key and usage (optional)"),()=>settings(GPT_IMAGE),"small"));
   const message=el("p","info");message.setAttribute("role","status");panel.append(message);
   if(view.busy)message.textContent=tr("モデル一覧とノード定義を取得中です。モデルのロードや生成は行いません。", "Reading model and node inventories. No model loading or generation.");
   if(view.error)message.textContent=tr("確認を完了できませんでした：", "Check could not finish: ")+view.error;

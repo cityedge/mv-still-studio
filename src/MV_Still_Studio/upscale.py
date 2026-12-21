@@ -10,11 +10,17 @@ import media
 import upscale_stream
 import kandinsky_sr
 import kandinsky_file
+import efrlfn_sr
+from sr_delivery import center_crop
+
+REMOTE = (kandinsky_sr.MODEL, efrlfn_sr.MODEL)
+WQHD = ((2560,1440), (1440,2560), (1920,1920))
 
 MODEL = "realesr-animevideov3"
 MODELS = {
     MODEL: {"label_ja":"アニメ動画（軽量）", "label_en":"Anime video (fast)", "scales":[2,3,4], "tile":0},
     "realesrgan-x4plus": {"label_ja":"実写・一般（高負荷）", "label_en":"Live action / general (slower)", "scales":[4], "tile":256},
+    efrlfn_sr.MODEL: {"label_ja":"EfRLFN 高速（4倍から縮小）", "label_en":"EfRLFN fast (downsize from 4×)", "scales":[4]},
     kandinsky_sr.MODEL: {"label_ja":"Kandinsky Video SR 高速版", "label_en":"Kandinsky Video SR (fast)", "scales":[2,2.25,4]},
 }
 DEFAULT_EXE = Path(__file__).parent / "tools/realesrgan-ncnn-vulkan/realesrgan-ncnn-vulkan.exe"
@@ -38,7 +44,7 @@ def digest(path):
 
 
 def executable(value="", model=MODEL):
-    if model not in MODELS or model == kandinsky_sr.MODEL:
+    if model not in MODELS or model in REMOTE:
         raise ValueError("Unknown upscaling model")
     path=Path(value) if value else DEFAULT_EXE
     if not path.is_absolute() or not path.is_file():
@@ -89,6 +95,9 @@ def parameters(source, size, fps=None, model=MODEL, *, input_info=None, native_s
     else:
         scale=next(n for n in MODELS[model]["scales"] if n>=max(2,math.ceil(ratio)))
     content=[max(2,round(n*ratio/2)*2) for n in (info["width"],info["height"])]
+    if model == efrlfn_sr.MODEL:
+        center_crop(info["width"],info["height"],*size)
+        content = list(size)
     return {"input":info,"size":list(size),"content_size":content,"fps":str(Fraction(str(fps))),
             "scale":scale,"model":model,"contract":CONTRACT}
 
@@ -96,16 +105,21 @@ def parameters(source, size, fps=None, model=MODEL, *, input_info=None, native_s
 def execute(source, output, settings, report=lambda message:None, cancelled=lambda:False, *, file_segments=False):
     """Decode -> AI -> one H.264 encode; all later concatenation can stream-copy."""
     model=settings.get("model",MODEL)
-    remote=model==kandinsky_sr.MODEL
+    remote=model in REMOTE
     exe=None if remote else executable(settings.get("executable",""),model)
     spec=parameters(source,settings["size"],settings["fps"],model,native_scale=settings.get("scale"))
+    if "quality" in settings:
+        spec["quality"]=settings["quality"]
+    if "audio_kbps" in settings:
+        spec["audio_kbps"]=media.audio_bitrate(settings["audio_kbps"])
     if digest(source)!=settings["source_sha256"]:
         raise ValueError("元動画が変更されました。予約し直してください / Source changed; queue again")
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="upscale-",dir=output.parent) as tmp:
         work=Path(tmp)
-        if remote and file_segments:
-            target,result=kandinsky_file.segmented(source,work,output.with_suffix(".parts"),settings,spec,report,cancelled)
+        if model == efrlfn_sr.MODEL or (remote and file_segments):
+            cache=output.with_suffix(".parts") if file_segments else work/"parts"
+            target,result=kandinsky_file.segmented(source,work,cache,settings,spec,report,cancelled)
         elif remote:
             target,result=kandinsky_sr.process(source,work,settings,spec,report,cancelled)
         else:

@@ -468,7 +468,7 @@ def decorate(c,pid,cuts,root):
             if repair.get("method") in face_repair.METHODS.values() and "qwen_prompt" not in repair:
                 repair["qwen_prompt"] = face_repair.redraw_prompt(repair)
             s["clips"].append({**card,"repair":repair,
-                               "parent":r["parent"],"model":video_models.config_version(snap["config"]),
+                               "parent":r["parent"],"model":video_models.config_version(snap["config"]) if snap.get("config") else "?",
                                "detail":r["detail"],"elapsed_ms":r["elapsed_ms"],
                                "stale":not fit and stale(snap,s["f"],cfg,audio)})
             continue
@@ -857,6 +857,19 @@ def final_export_source(s,c,pid,row,cfg,audio,use_upscaled):
     return "","black",None
 
 
+def original_song(root, master):
+    # take_audio stores the SHA-256 of the original bytes in the normalized WAV name.
+    # A filename alone cannot identify the latest of several song replacements.
+    folder=root/"inputs/audio"
+    if folder.is_dir():
+        for path in sorted(folder.iterdir(),reverse=True):
+            if (path.is_file() and path.resolve().is_relative_to(folder.resolve())
+                    and project_store.digest(path)==master.stem):
+                media.check_song_copy(path,master)
+                return str(path)
+    raise ValueError("登録時の原音源が作品内に見つかりません。原曲を再登録するか、AAC変換を選択してください / Original song missing or changed. Reimport it or choose AAC encoding.")
+
+
 def plan_export(s,c,pid,mode,options=None):
     options=options or {}
     cfg,audio,_=video_format.read_project(c,pid)
@@ -927,7 +940,16 @@ def plan_export(s,c,pid,mode,options=None):
         segments.append(("","black",total-head))
     boundaries=scene_transition.boundaries(cues,cfg["fps"],cue_rows)
     edges=scene_transition.export_edges(segments,segment_options,boundaries,fps,cfg["fps"])
-    return {**reference,"transitions":edges,"fps":int(fps) if fps==int(fps) else str(fps),"audio":str(master),"segments":segments,"segment_options":segment_options,
+    delivery={}
+    if mode=="final":
+        prefs=postprocess.delivery_settings(c,pid,options)
+        if encoding=="convert":
+            delivery["quality"]=prefs["quality"]
+        if prefs["audio_mode"]=="copy":
+            delivery["original_song"]=original_song(s.DATA,master)
+        else:
+            delivery["audio_kbps"]=prefs["audio_kbps"]
+    return {**reference,**delivery,"transitions":edges,"fps":int(fps) if fps==int(fps) else str(fps),"audio":str(master),"segments":segments,"segment_options":segment_options,
             "size":[n//4*2 for n in size] if mode=="preview" else size,"encoding":encoding,"preview":mode=="preview"}
 
 
@@ -943,6 +965,8 @@ def assemble(s,pid,mode,options=None):
         pending=c.execute("SELECT job FROM exports WHERE pid=? AND mode=? AND status='running'",(pid,mode)).fetchone()
         if pending:return {'job':pending[0],'reused':True}
         plan=plan_export(s,c,s.project(c,pid),mode,options)
+        if mode=="final" and options:
+            postprocess.save_export_settings(c,pid,postprocess.delivery_settings(c,pid,options))
         job=s.uid()
         c.execute("INSERT INTO exports VALUES(?,?,?,'running','')",(job,pid,mode))
     def work():
@@ -967,6 +991,12 @@ def assemble(s,pid,mode,options=None):
             elif result.get("colored_clips"):
                 detail=(f"カラー適用 {result['colored_clips']}・無再圧縮 {result['copied_clips']} / "
                         f"{result['colored_clips']} graded · {result['copied_clips']} stream-copied")
+            if mode=="final":
+                if "quality" in plan:
+                    q=plan["quality"]
+                    value=f"{q['value']/1000:g} Mbps" if q["mode"] in ("cbr","vbr") else str(q["value"])
+                    detail+=f" · {q['mode'].upper()} {value}"
+                detail+=" · "+("原音源コピー / Song copied" if plan.get("original_song") else f"AAC {plan['audio_kbps']} kbps")
         except Exception as e:
             stat,detail="failed",str(e)
         with s.db() as c:

@@ -17,6 +17,8 @@ import project_store
 import prompt_enhancer
 import upscale
 import kandinsky_sr
+import efrlfn_sr
+import gpt_image
 import video_models
 import video_reference
 import vocal_stems
@@ -74,7 +76,7 @@ def collect(studio, c, pid, root, runtime):
         if flf2v:
             end = prompt_enhancer.scene_value(cut, 'end_settings') or {}
             source = end.get('source', 'start')
-            stills.append({**fields,'image_profile':comfy.QWEN21 if source=='start' else end.get('profile') or fields.get('image_profile'),
+            stills.append({**fields,'image_profile':studio.end_renderer(source, end.get('profile'), fields.get('image_profile')),
                            'image_method':'with_reference' if source=='start' else source})
         for fields in stills:
             graph, issues, notes, url = {}, [], [], ''
@@ -82,6 +84,9 @@ def collect(studio, c, pid, root, runtime):
             method = fields.get('image_method', 'direct')
             try:
                 profile = studio.renderer_for(fields)
+                if profile == gpt_image.PROFILE:
+                    add('image','GPT Image 2.6 · OpenAI API',{},'',scene,cloud=True,method=method,notes=notes)
+                    continue
                 config = studio.render_config(c, profile)
                 url = comfy.normalize_url(config['url'])
                 template = workflow_settings.image_template(config)
@@ -183,8 +188,9 @@ def collect(studio, c, pid, root, runtime):
     local = {item['id']: item for item in env.local_features(runtime)}
     post_rows = []
     for key, purpose in ((model, 'upscale'), ('media', 'export')):
-        if key==kandinsky_sr.MODEL:
-            post_rows.append(dict(id=key,label="Kandinsky Video SR · INT8 / Triton",group="post",purpose=purpose,
+        if key in upscale.REMOTE:
+            label = efrlfn_sr.LABEL if key==efrlfn_sr.MODEL else "Kandinsky Video SR · INT8 / Triton"
+            post_rows.append(dict(id=key,label=label,group="post",purpose=purpose,
                                   scenes=[cut["id"] for cut in cuts],url=project_store.endpoint_settings(runtime)["default"]))
             continue
         item = copy.deepcopy(local.get(key, {'id': key, 'label': key, 'requirements': [], 'status': 'unknown'}))
@@ -205,12 +211,22 @@ def report(snapshot, check_environment=False):
             servers = list(pool.map(env.inspect_server, urls))
     by_url = {s['url']: s for s in servers}
     for row in result['rows']:
+        if row.get('cloud'):
+            row.pop("graph")
+            ok = gpt_image.registered()
+            row.update(requirements=[{"kind":"credential", "name":"OpenAI API key · Windows",
+                        "status":"present" if ok else "missing"}], local_requirements=[],
+                       status="available" if ok else "needs_setup")
+            row["notes"].append("キー登録のみ確認。API通信なし / Local registration only. No API call.")
+            continue
         if row['group'] == 'post':
-            if row['id']==kandinsky_sr.MODEL:
+            if row['id'] in upscale.REMOTE:
                 server=by_url.get(row['url'],{})
                 info=server.get("info")
-                runtime=kandinsky_sr.runtime_info(row["url"]) if kandinsky_sr.LOADER in (info or {}) else None
-                row["requirements"]=kandinsky_sr.requirements(info,runtime)+result["media_requirements"]
+                engine, node = ((efrlfn_sr, efrlfn_sr.NODE) if row["id"]==efrlfn_sr.MODEL
+                                else (kandinsky_sr, kandinsky_sr.LOADER))
+                runtime=engine.runtime_info(row["url"]) if node in (info or {}) else None
+                row["requirements"]=engine.requirements(info,runtime)+result["media_requirements"]
                 statuses={r["status"] for r in row["requirements"]}
                 row["status"]="needs_setup" if "missing" in statuses else "unknown" if "unknown" in statuses else "available"
             continue

@@ -26,7 +26,7 @@
 | 動画の人物を参照写真に合わせる | 2.5はMSR、2.3はBest Face IDの各LoRAとノードを追加 |
 | 生成・取り込み済みの動画の顔を補修する | 動画の接続先にQwen Image 2.1、補修に使うLTX 2.3または2.5（映像）、単独の顔補修ノード・OpenCV、ComfyUI-LTXVideo、VideoHelperSuite。Studio側にFFmpeg／ffprobe |
 | 歌唱シーン用に原曲のボーカルを分離する | Studio側の `Install_Demucs.cmd` でCPU版Demucsとhtdemucsを導入。分離済みWAVを含む作品ではそのまま使えます。 |
-| 完成クリップ・完成MVを超解像する | Real-ESRGANをStudio側、またはKandinsky高速版を既定のComfyUI側に導入。どちらもStudio側にFFmpeg／ffprobeが必要 |
+| 完成クリップ・完成MVを超解像する | Real-ESRGANをStudio側、EfRLFNまたはKandinsky高速版を既定のComfyUI側に導入。いずれもStudio側にFFmpeg／ffprobeが必要 |
 | 外部で作った静止画・動画を取り込み、MVを書き出す | StudioとFFmpeg／ffprobe。生成モデルの取得は不要 |
 
 **配置先の読み方**　表の `models/…` と `custom_nodes/…` は、生成に使うComfyUIのルートからの相対パスです。通常のソース版なら `main.py` のあるフォルダーが起点です。Desktop、portable、Stability Matrix、共有モデルフォルダーでは、対象インスタンスが使うモデルディレクトリを確認してください。たとえば `models/vae/` の行は、その環境がVAEとして登録しているフォルダーに対応します。すでに同じファイルが対象ローダーに表示されれば再取得を省けます。配布元の `split_files/` 等の階層をそのままコピーする必要はありません。
@@ -40,6 +40,11 @@
 - 画像付きでは `LoadImage` を使います。Gemma 3は `ResizeAndPadImage` で余白を補い、FLF2Vの2枚を `ImageStitch` で左右に並べて読みます。Qwen3-VLはFLF2Vで `ImageBatch` を使います。
 
 ## 静止画
+
+### GPT Image 2.6（任意・オンライン）
+
+- ローカルモデル、追加ノード、ComfyUI上の配置は不要。OpenAI Images APIで `gpt-image-2.6-flare`（high）または `gpt-image-2.6-sunburst`（medium / high / xhigh）を使用します。
+- 利用者本人がStudioの「導入環境」からプロジェクト用APIキーを登録します。生成と編集の書き込み権限が必要です。設定支援時はキーの提示を求めないでください。
 
 ### Qwen Image 2.1　標準のINT8 ConvRot
 
@@ -174,6 +179,17 @@ LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を�
 | LTX 2.3のBest Face ID | `custom_nodes/mv_studio_best_face_id/` | Install_Best_Face_ID.cmd · `MVStudioFaceIDCrop`、`MVStudioBestFaceID` |
 | LTX 2.5のMSR | `custom_nodes/ComfyUI-LTX2.5-MSR/` | [LiconStudioのMSRノード](https://github.com/liconstudio/ComfyUI-LTX2.5-MSR) · `ComfyUILTX25MSRICLoRALoader`、`ComfyUILTX25MSRMultiReferenceGuide` |
 | 完成動画の顔補修 | `custom_nodes/mv_studio_face_fix/`、`custom_nodes/ComfyUI-LTXVideo/`、VideoHelperSuite | 同梱の `MVStudioFacePrepare`・`MVStudioFaceComposite`、[ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo) の `LTXVLoopingSampler`、VHSの動画入出力 |
+
+## EfRLFN
+
+高速な超解像やWQHD出力に使う任意機能です。シーンと単体動画で同じ構成を使います。
+
+1. Studioの既定の接続先で、CUDA版PyTorchが動くNVIDIA GPUと、PATHから実行できる `ffmpeg`・`ffprobe` を用意します。Studio側でもFFmpegとffprobeが必要です。Tritonは不要です。
+2. `Setup.cmd` 実行後、配布ルートの **`Install_EfRLFN.cmd`** を開きます。既定のComfyUIの `main.py` と `custom_nodes` があるフォルダーを指定します。同梱の `MVStudioEfRLFN4` ノードを `custom_nodes/mv_studio_efrlfn/` に配置します。Pythonパッケージの変更やモデルの自動取得は行いません。
+3. [EfRLFNの配布元](https://github.com/EvgeneyBogatyrev/EfRLFN)の[4倍モデル](https://drive.google.com/file/d/1vJgrsz62IAMeS9i2ChDhQGO6UO1ZUXhr/view)を **`models/upscale_models/EfRLFN-4x-model.pt`** に置きます。MV Clip Generatorで同じファイルを取得済みなら再利用できます。2倍出力にもこの1本を使います。
+4. ComfyUIを再起動し、Studioの「導入環境 → 使える機能を確認 → 任意の追加機能 → EfRLFN」で既定の接続先を確認します。ノード、重み、CUDA、FFmpeg・ffprobeが揃ったら短い動画で試します。重みが不足と表示された場合は、名前と保存場所に加え、ファイルが次のSHA-256と一致するか確認してください。
+
+`56a43a1071c447083f236a91e145b909d1a33beaeb0fc6ddf9f1c88b71620e1c`
 
 ## Kandinsky Video SR 高速版（標準）
 

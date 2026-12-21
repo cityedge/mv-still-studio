@@ -194,12 +194,12 @@ class TimelinePreview {
     // These synchronous controls manage their own disabled state at the zoom limits.
     this.less=el("button","","−");this.more=el("button","","＋");this.less.type=this.more.type="button";
     this.less.onclick=()=>this.resizeTrack(this.zoom/2);this.more.onclick=()=>this.resizeTrack(this.zoom*2);
-    tools.append(this.caption,followLabel,this.less,this.more);
+    tools.append(followLabel,this.caption,this.less,this.more);
     this.scroll=el("div","preview-track-scroll");this.track=el("div","preview-track");this.cursor=el("div","preview-cursor");
     this.scroll.tabIndex=0;this.scroll.setAttribute("role","region");
     this.scroll.append(this.track);this.warning=el("p","preview-warning");this.warning.setAttribute("role","status");
     this.body=el("div","preview-body");this.body.id="previewBody";this.sidebar=el("div","preview-sidebar");
-    const navigation=el("div","preview-navigation");navigation.append(controls,tools,this.scroll,this.caption,this.warning);
+    const navigation=el("div","preview-navigation");navigation.append(controls,tools,this.scroll,this.warning);
     this.sidebar.append(navigation);this.body.append(this.stage,this.sidebar);
     root.append(head,this.body,this.audio);
     this.trackObserver=new ResizeObserver(()=>this.resizeTrack(this.fitTrack?0:this.zoom));
@@ -224,6 +224,7 @@ class TimelinePreview {
     this.less.title=tr("時間軸を縮小","Zoom out timeline");this.more.title=tr("時間軸を拡大","Zoom in timeline");
     this.less.setAttribute("aria-label",this.less.title);this.more.setAttribute("aria-label",this.more.title);
     this.caption.textContent=tr("超解像 → 完成（取り込みを含む）→ 1パス → ラフ · 各段階で採用、なければ最新を再生","Upscale → final (including imports) → pass 1 → rough · adopted, otherwise latest in each stage");
+    this.scroll.title=this.caption.textContent;
     this.paint();
   }
   update(data) {

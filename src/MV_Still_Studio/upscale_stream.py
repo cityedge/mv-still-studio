@@ -86,7 +86,7 @@ def read_frame(stream,length,cancelled):
 
 
 def process(source,work,exe,spec,tile,audio_mode,report,cancelled):
-    if audio_mode not in ("keep","none"):
+    if audio_mode not in ("keep","none","aac","copy"):
         raise ValueError("Unknown audio mode")
     ffmpeg=shutil.which("ffmpeg")
     if not ffmpeg:
@@ -109,7 +109,7 @@ def process(source,work,exe,spec,tile,audio_mode,report,cancelled):
         encoded=work/"video.mp4"
         # One continuous encoder avoids B-frame decode-delay changes at tiny tails.
         encoder=start([*prefix,"-f","image2pipe","-framerate",fps,"-c:v","png","-i","pipe:0",
-                       "-an","-vf",vf,*media.delivery_args(fps,size=(tw,th)),encoded],
+                       "-an","-vf",vf,*media.delivery_args(fps,size=(tw,th),quality=spec.get("quality")),encoded],
                       stdin=subprocess.PIPE,stdout=encoder_log,stderr=encoder_log)
         while completed<total:
             tick=time.monotonic();count=min(batch_size,total-completed)
@@ -164,7 +164,7 @@ def process(source,work,exe,spec,tile,audio_mode,report,cancelled):
     check_cancel(cancelled)
     report("映像を無再圧縮で結合・音声を処理 / Joining video and muxing audio")
     tick=time.monotonic()
-    audio_input,audio_args,codec=audio_options(source,audio_mode)
+    audio_input,audio_args,codec=audio_options(source,audio_mode,spec.get("audio_kbps",256))
     target=work/"result.mp4"
     run([*prefix,"-i",encoded,*audio_input,"-map","0:v:0",
          "-c:v","copy",*audio_args,"-movflags","+faststart",target],work,"mux",cancelled)
@@ -173,7 +173,7 @@ def process(source,work,exe,spec,tile,audio_mode,report,cancelled):
                    "batch_frames":batch_size,"chunks":batches,"join_encoding":"copy"}
 
 
-def audio_options(source,audio_mode):
+def audio_options(source,audio_mode,kbps=256):
     """Return the optional second FFmpeg input, mux options and selected audio codec."""
     if audio_mode=="none":
         return [],["-an"],"none"
@@ -182,12 +182,17 @@ def audio_options(source,audio_mode):
     streams=probe["streams"]
     audio=next((s for s in streams if s["codec_type"]=="audio"),None)
     if not audio:
+        if audio_mode in ("copy","aac"):
+            raise ValueError("音声がありません。「映像のみ」を選択してください / No audio track. Choose video only.")
         return [],["-an"],"none"
-    codec="copy" if audio["codec_name"] in ("aac","mp3","alac") else "aac"
+    compatible=audio["codec_name"] in media.COPY_AUDIO
+    if audio_mode=="copy" and not compatible:
+        raise ValueError("この音声はコピーできません。AACを選択してください / Cannot copy this track. Choose AAC.")
+    codec="copy" if compatible and audio_mode!="aac" else "aac"
     audio_input=["-i",source]
     audio_args=["-map","1:a:0","-c:a",codec]
     if codec=="aac":
-        audio_args += ["-b:a","256k"]
+        audio_args += ["-b:a",f"{media.audio_bitrate(kbps)}k"]
     video=next(s for s in streams if s["codec_type"]=="video")
     container_start=probe.get("format",{}).get("start_time")
     if "start_time" in video and container_start is not None:

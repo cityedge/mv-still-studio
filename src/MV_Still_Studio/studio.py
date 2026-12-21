@@ -25,6 +25,7 @@ import comfy
 import prompt_enhancer
 import mimetypes
 import external_media
+import gpt_image
 import media
 import time
 import motion
@@ -147,6 +148,9 @@ def init():
         motion.init(c,DATA)
         for profile, key in CONFIG_IDS.items():
             c.execute("INSERT OR IGNORE INTO settings VALUES(?,?)",(key,dump(comfy.default_config(profile))))
+        # Project Store cancels queued work on reopen. In-flight API charges may still apply.
+        c.execute("""UPDATE takes SET status='failed',detail='中断。再生成前に利用履歴を確認 / Interrupted. Check API usage'
+                     WHERE status='running' AND json_valid(snapshot) AND json_extract(snapshot,'$.config.profile')=?""",(gpt_image.PROFILE,))
         c.execute("UPDATE takes SET status='failed',detail='停止前の実行 / Interrupted. Check ComfyUI history before retrying.' WHERE status='running'")
 
 
@@ -182,12 +186,14 @@ def renderer_for(fields):
     profile = fields.get("image_profile") or "generic-image"
     if profile == "generic-image":
         return comfy.QWEN21
-    if profile not in CONFIG_IDS:
+    if profile not in CONFIG_IDS and profile != gpt_image.PROFILE:
         raise ValueError("生成先を選択してください / Choose a supported renderer: " + profile)
     return profile
 
 
 def render_config(c, profile, still_size=None):
+    if profile == gpt_image.PROFILE:
+        return gpt_image.config(c, still_size)
     saved = c.execute("SELECT config FROM settings WHERE id=?", (CONFIG_IDS[profile],)).fetchone()
     cfg = project_store.runtime_config({**comfy.default_config(profile), **json.loads(saved[0]), "profile":profile},profile)
     if still_size:
@@ -198,15 +204,23 @@ def render_config(c, profile, still_size=None):
 END_COLUMNS = ("end_image_prompt", "end_image_method", "end_image_profile", "end_reference_assets", "selected_end_image")
 
 
+def end_renderer(method, explicit, first):
+    if explicit:
+        return explicit
+    if method == "start" and first != gpt_image.PROFILE:
+        return comfy.QWEN21
+    return first or comfy.QWEN21
+
+
 def imported_end_settings(row, *, completed=False):
     cid = row["cut_id"]
     method = row.get("end_image_method") or "start"
-    profile = row.get("end_image_profile") or (comfy.QWEN21 if method == "start" else row.get("image_profile") or comfy.QWEN21)
+    profile = end_renderer(method, row.get("end_image_profile"), row.get("image_profile"))
     prompt = row.get("end_image_prompt", "")
     if not prompt.strip() and not completed:
         raise ValueError(cid+"：FLF2Vの終了画像プロンプトが空です / Missing end_image_prompt")
-    if method == "start" and profile != comfy.QWEN21:
-        raise ValueError(cid+"：開始画像からの編集はQwen Image 2.1です / Use Qwen Image 2.1 for start-frame edits")
+    if method == "start" and profile not in (comfy.QWEN21, gpt_image.PROFILE):
+        raise ValueError(cid+"：開始画像からの編集はQwen Image 2.1またはGPT Imageです / Use Qwen Image 2.1 or GPT Image for start-frame edits")
     try:
         refs = json.loads(row.get("end_reference_assets") or "[]")
     except ValueError as exc:
@@ -422,6 +436,8 @@ def state(c,pid):
                  THEN COALESCE(json_extract(snapshot,'$.config.profile'), ?)
                  ELSE NULLIF(json_extract(snapshot,'$.f.image_profile'),'generic-image') END AS profile,
             json_extract(snapshot,'$.config.workflow_settings.variant') AS variant,
+            json_extract(snapshot,'$.config.model') AS api_model, json_extract(snapshot,'$.config.quality') AS quality,
+            json_extract(snapshot,'$.gpt_usage.usd') AS api_usd,
             json_extract(snapshot,'$.anima.adapter') AS anima_adapter, json_extract(snapshot,'$.anima.lora.name') AS anima_lora,
             CASE WHEN json_extract(snapshot,'$.start_source') IS NOT NULL THEN 1
                  WHEN json_type(snapshot,'$.names')='array' THEN json_array_length(snapshot,'$.names')
@@ -435,7 +451,7 @@ def state(c,pid):
     workflow_sizes = {p: [cfg.get("workflow_settings", {}).get("values", {}).get("6." + axis,
                           comfy.TEMPLATES[p]["6"]["inputs"][axis]) for axis in ("width", "height")]
                       for p, cfg in configs.items()}
-    result={"video":video,"projects":projects,"pid":pid,"cuts":cuts,"refs":list(refs),"config":configs[comfy.QWEN21],"configs":configs,
+    result={"gpt":{"preset":gpt_image.preset(c)},"video":video,"projects":projects,"pid":pid,"cuts":cuts,"refs":list(refs),"config":configs[comfy.QWEN21],"configs":configs,
             "workflow_sizes":workflow_sizes,"anima_loras":comfy.anima.registry(anima_registry_path()),
             "enhancer_presets":{comfy.ANIMA: comfy.anima.ENHANCER["presets"], comfy.QWEN21: prompt_enhancer.QWEN["presets"],
                                 "ltx25": prompt_enhancer.LTX["presets"]}}
@@ -472,7 +488,7 @@ def image_requests(c, pid, ids, body, update=None):
             source = end.get("source","start")
             if source not in ("start","direct","with_reference") or not str(end.get("prompt","")).strip():
                 raise ValueError(cid+"：終了画像のプロンプトを入力してください / Set a last-frame prompt")
-            profile = comfy.QWEN21 if source == "start" else end.get("profile") or renderer_for(fields)
+            profile = end_renderer(source, end.get("profile"), fields.get("image_profile"))
             refs = end.get("refs",[]) if source == "with_reference" else []
             fields = {**fields,"image_prompt":end["prompt"],"image_profile":profile,
                       "image_method":"with_reference" if source == "start" else source,
@@ -493,6 +509,7 @@ def enqueue(c,body,verified_configs):
         if count!=1 or len(fixed)!=2 or any(type(x)!=int or x<0 or x>MAX_SEED for x in fixed):
             raise ValueError("Seed範囲または枚数を確認 / Invalid fixed seeds or count")
     starts = {}
+    paid = []
     total = 0
     requests = list(image_requests(c,pid,ids,body))
     if not requests:
@@ -508,6 +525,8 @@ def enqueue(c,body,verified_configs):
         config = render_config(c, profile, still_size)
         if verified_configs.get(profile) != config:
             raise ValueError("接続設定が変わりました。もう一度生成してください / Settings changed. Retry generation.")
+        if profile == gpt_image.PROFILE and (fixed is not None or method not in ("direct","with_reference")):
+            raise ValueError(cid+"：GPT ImageはSeed指定なしで直接生成・参照生成に対応します / Use direct or reference without a seed")
         if profile == comfy.ORIGINAL and (method != "direct" or f.get("reference_assets","").strip() or f.get("image_bindings","").strip() or f.get("image_edit_prompt","").strip()):
             raise ValueError(cid+"：初代Qwenは参照なしの直接生成です。編集で設定を確認 / Original Qwen requires direct text-to-image without references or an edit prompt")
         if profile == comfy.ANIMA:
@@ -554,10 +573,16 @@ def enqueue(c,body,verified_configs):
                     if not chosen or not chosen["image"] or not external_media.candidate_path(DATA,"images",chosen["image"],chosen["snapshot"]).is_file():
                         raise ValueError(cid+"：利用できる開始画像を採用してください / Choose an available first frame")
                 snap["start_source"]=source
-            seeds=fixed if fixed is not None else [secrets.randbelow(MAX_SEED+1),secrets.randbelow(MAX_SEED+1)]
+            if profile == gpt_image.PROFILE:
+                seeds = [None,None]
+                sources = (["paired" if starts.get((cid,index)) else source] if from_start else snap["blobs"])
+                paid.append(dict(project=pid,cut=cid,role=role,config=config,prompt=f["image_prompt"],sources=sources))
+            else:
+                seeds=fixed if fixed is not None else [secrets.randbelow(MAX_SEED+1),secrets.randbelow(MAX_SEED+1)]
             c.execute("INSERT INTO takes(pid,cut,job,status,snapshot,seed,editseed,created) VALUES(?,?,?,'queued',?,?,?,?)",
                       (pid,cid,job,dump(snap),*seeds,time.time_ns()))
             total+=1
+    gpt_image.confirm(paid,body.get("gpt_confirm"))
     return total
 
 
@@ -603,7 +628,10 @@ def preflight(body):
                 render_options = {key: value for key, value in options.items() if key != "enhancer"}
                 routes[dump(render_options)] = render_options
     for profile,config in configs.items():
-        if profile == comfy.ANIMA:
+        if profile == gpt_image.PROFILE:
+            if not gpt_image.registered():
+                raise ValueError(gpt_image.MISSING)
+        elif profile == comfy.ANIMA:
             enabled = next((opt["enhancer"] for opt in active.values() if opt.get("enhancer")), None)
             if enabled:
                 prompt_enhancer.check_server(config["url"], enabled)
@@ -625,11 +653,13 @@ def preflight(body):
 def validate_end_settings(settings):
     if not isinstance(settings,dict) or settings.get("source") not in ("start","direct","with_reference"):
         raise ValueError("終了画像の方式を選択 / Select a last-frame method")
-    if settings.get("profile") not in CONFIG_IDS or not isinstance(settings.get("prompt"),str):
+    if settings.get("profile") not in (*CONFIG_IDS,gpt_image.PROFILE) or not isinstance(settings.get("prompt"),str):
         raise ValueError("終了画像のモデル・プロンプトを確認 / Check last-frame settings")
     refs=settings.get("refs",[])
     if not isinstance(refs,list) or not all(isinstance(name,str) for name in refs):
         raise ValueError("Invalid reference list")
+    if settings["source"]=="start" and settings["profile"] not in (comfy.QWEN21,gpt_image.PROFILE):
+        raise ValueError("開始画像からの編集はQwen Image 2.1またはGPT Imageです / Use Qwen Image 2.1 or GPT Image for start-frame edits")
     if settings["source"]=="with_reference":
         if settings["profile"]==comfy.ORIGINAL:
             raise ValueError("初代Qwenは直接生成を選んでください / Original Qwen requires direct generation")
@@ -671,11 +701,12 @@ def save_scene(c,body):
 
 def render(row, server=None):
     snap=json.loads(row["snapshot"]); f=snap["f"]
-    config=({**snap["config"], "url":server} if server else
+    cloud = snap["config"].get("profile") == gpt_image.PROFILE
+    config=snap["config"] if cloud else ({**snap["config"], "url":server} if server else
             project_store.runtime_config(snap["config"],snap["config"].get("profile",comfy.QWEN21)))
-    server=config["url"]
+    server=config.get("url")
     is_anima = config.get("profile") == comfy.ANIMA
-    template=None if is_anima else comfy.template_for(config)
+    template=None if is_anima or cloud else comfy.template_for(config)
     def submit(nodes,phase):
         diagnostics.record("event","image_phase",phase=phase)
         def mark(ticket):
@@ -695,6 +726,20 @@ def render(row, server=None):
             raise ValueError("元の開始画像が完成していません / The paired starting still did not finish")
         input_paths=[external_media.candidate_path(DATA,"images",source["image"],source["snapshot"])]
     method=f["image_method"]
+    if cloud:
+        def save_usage(usage):
+            snap["gpt_usage"] = usage
+            update_job("takes", row["job"], snapshot=dump(snap), detail="gpt.save")
+        progress("gpt.generate")
+        data = gpt_image.generate(DATA, config, f["image_prompt"], input_paths, save_usage)
+        recipe = dict(cut_id=row["cut"], take_id=row["job"], image_profile=gpt_image.PROFILE,
+                      image_method=method, image_prompt=f["image_prompt"], requested_size=config["still_size"],
+                      models={"model":config["model"], "quality":config["quality"]},
+                      references=list(zip(snap["names"],snap["blobs"])), gpt_usage=snap["gpt_usage"],
+                      still_role=snap.get("still_role","start"), start_source=snap.get("start_source"))
+        filename=row["job"]+".png"
+        atomic_image(DATA/"images"/filename,png_with_recipe(data,recipe))
+        return filename
     setting = snap.get("anima", {}).get("enhancer") if is_anima else snap.get("enhancer")
     def enhanced(field):
         text = f[field]
@@ -853,7 +898,7 @@ def export_project(c,pid):
             method = end.get("source","start")
             f.update(video_input_mode="flf2v", end_image_method=method,
                      end_image_prompt=end.get("prompt",""),
-                     end_image_profile=comfy.QWEN21 if method=="start" else end.get("profile",""),
+                     end_image_profile=end_renderer(method, end.get("profile"), f.get("image_profile")),
                      end_reference_assets=dump(end.get("refs",[])) if method=="with_reference" else "",
                      selected_end_image="")
         if "lyric" in f:
@@ -995,7 +1040,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_bytes((APP/"static/face-repair.js").read_bytes(),"application/javascript; charset=utf-8")
             if path=="/scene-vignette.png":
                 return self.send_bytes((APP/"static/scene-vignette.png").read_bytes(),"image/png")
-            if path in ("/boundary-timing.js", "/motion.js", "/workflows.js", "/postprocess.js", "/preview-model.js", "/preview.js", "/workflow-guide.js", "/workspace.js", "/projects.js", "/exports.js", "/preview-expanded.js", "/diagnostics.js", "/environment.js", "/scene-color.js"):
+            if path in ("/gpt-image.js", "/boundary-timing.js", "/motion.js", "/workflows.js", "/postprocess.js", "/preview-model.js", "/preview.js", "/workflow-guide.js", "/workspace.js", "/projects.js", "/exports.js", "/preview-expanded.js", "/diagnostics.js", "/environment.js", "/scene-temperature.js", "/scene-color.js"):
                 return self.send_bytes((APP/"static"/path.lstrip("/")).read_bytes(),"application/javascript; charset=utf-8")
             if path=="/api/diagnostics":
                 job=q.get("job",[""])[0]
@@ -1108,6 +1153,18 @@ class Handler(BaseHTTPRequestHandler):
         if not manager: return self.post_bound()
         if not self.local() or self.headers.get("X-Still-Studio")!="1": return self.answer({"error":"Local app required"},403)
         try:
+            if self.path=="/api/gpt-key":
+                length=int(self.headers.get("Content-Length","0"))
+                if not 0 < length <= 2048 or self.headers.get("Origin") != "http://"+self.headers.get("Host"):
+                    return self.answer({"error":"Local origin required"},403)
+                try:
+                    entry=json.loads(self.rfile.read(length))
+                    if entry.get("action") not in ("save","remove"):
+                        raise ValueError
+                    gpt_image.vault(entry["action"],entry.get("key",""))
+                except (ValueError, TypeError, AttributeError, OSError):
+                    return self.answer({"error":"APIキーとWindows資格情報を確認 / Check the API key and Windows Credential Manager"},400)
+                return self.answer({"ok":True})
             if self.path=="/api/app/shutdown":
                 length=int(self.headers.get("Content-Length","0"))
                 if not 0<length<=64*1024: raise ValueError("Invalid shutdown request")
@@ -1179,7 +1236,7 @@ class Handler(BaseHTTPRequestHandler):
                 raw=self.rfile.read(length);body=json.loads(raw)
                 pid=body.get("pid",pid)
                 self.rfile=io.BytesIO(raw)
-            read_ops={"clip","post-info","file-post-state","file-post-inspect","ltx-models","cleanup-plan","msr-status","vocal-status","anima-files"}
+            read_ops={"gpt-status","clip","post-info","file-post-state","file-post-inspect","ltx-models","cleanup-plan","msr-status","vocal-status","anima-files"}
             write=u.path.rsplit("/",1)[-1] not in read_ops
             with manager.use(pid,write): return self.post_bound()
         except (KeyError,ValueError,OSError,sqlite3.Error,RuntimeError) as e: return self.answer({"error":str(e)},400)
@@ -1203,6 +1260,16 @@ class Handler(BaseHTTPRequestHandler):
                 project_store.preserve_input(p["name"][0],raw,"inputs/references")
                 return self.answer({"ok":True})
             body=json.loads(raw); res={}
+            if u.path=="/api/gpt-status":
+                with db(read_only=True) as c:
+                    pid=body.get("pid","")
+                    usage=gpt_image.totals(c,pid)
+                    size=motion.project(c,pid)[0].get("still_size") if pid else None
+                try:
+                    native=gpt_image.api_size(size or gpt_image.DEFAULT_SIZE)
+                except ValueError:
+                    native=None
+                return self.answer(dict(registered=gpt_image.registered(),usage=usage,size=native))
             if u.path in ("/api/anima-files", "/api/anima-library"):
                 with db(read_only=True) as c:
                     url = render_config(c, comfy.ANIMA)["url"]
@@ -1264,6 +1331,26 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("サイズが変更されています。設定を開き直してください / Size changed. Reopen settings.")
                     cfg.update(still_size=size, still_size_manual=True)
                     motion.store_project(c,pid,cfg,audio,name)
+                elif u.path=="/api/gpt-settings":
+                    pid=project(c,body["pid"])
+                    if body.get("original")!=gpt_image.preset(c) or body.get("preset") not in gpt_image.PRESETS:
+                        raise ValueError("画像設定を開き直してください / Reopen image settings")
+                    for cid in dict.fromkeys(body.get("ids",[])):
+                        row=record(c,pid,cid)
+                        if motion.text_input(row):
+                            continue
+                        fields=json.loads(row["fields"])
+                        if fields["image_method"] not in ("direct","with_reference"):
+                            raise ValueError(cid+"：2段階編集のため、先に個別に方式を変更してください / Change the two-stage method in Edit first")
+                        fields["image_profile"]=gpt_image.PROFILE
+                        c.execute("UPDATE cuts SET fields=? WHERE pid=? AND id=?",(dump(fields),pid,cid))
+                        if motion.first_last(row):
+                            end=prompt_enhancer.scene_value(row,"end_settings") or {}
+                            end["profile"]=gpt_image.PROFILE
+                            c.execute("UPDATE cuts SET end_settings=? WHERE pid=? AND id=?",(dump(end),pid,cid))
+                    c.execute("INSERT OR REPLACE INTO settings(id,config) VALUES(?,?)",
+                              (gpt_image.SETTING,dump({"preset":body["preset"]})))
+                    res={"ok":True}
                 elif u.path=="/api/qwen-enhancer":
                     project(c,body["pid"])
                     key = CONFIG_IDS[comfy.QWEN21]
@@ -1298,6 +1385,8 @@ class Handler(BaseHTTPRequestHandler):
                     c.execute("UPDATE takes SET status='cancelled' WHERE pid=? AND status='queued'",(body["pid"],))
                 else:raise ValueError("Unknown API")
             EVENT.set();self.answer(res)
+        except gpt_image.Quote as e:
+            self.answer({"gpt_quote":e.args[0]})
         except (KeyError,ValueError,OSError,RuntimeError,TypeError,csv.Error,sqlite3.Error) as e:self.answer({"error":str(e)},400)
         except Exception:
             traceback.print_exc();self.answer({"error":"Internal error: see terminal / 端末を確認"},500)

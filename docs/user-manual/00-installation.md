@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | **最小構成** | 制作スキル、Studio、同じWindows PCのComfyUI、FFmpeg／ffprobe、Qwen Image 2.1、LTX 2.5、動画用ノード2組 | スキルで企画し、開始画像、1パス、指定解像度の2パス、音付き本番MP4まで作れる。T2Vも使える |
 | **標準** | 最小構成に、人物参照MSR、顔補修、Demucs、Real-ESRGAN、Kandinsky Video SR高速版を**すべて**追加 | Qwen Image 2.1とLTX 2.5で、人物や歌唱の調整から、2方式の超解像を比較するところまで使える |
-| **任意** | LTX 2.3、初代Qwen Image、Anima、HiDream、QwenのGGUF構成、詳しい生成診断 | 用途に合わせて別の生成モデル・量子化を選ぶ、ノードやステップの処理時間を測る |
+| **任意** | [GPT Image 2.6](#gpt-image-26で静止画を作る)、[EfRLFN](#efrlfnで高速に超解像する)、LTX 2.3、初代Qwen Image、Anima、HiDream、QwenのGGUF構成、詳しい生成診断 | 有料APIでの静止画生成、WQHD超解像、モデルの変更や処理時間の計測 |
 
 **サンプルを再生するだけ**なら、Studio本体と展開したサンプル作品で始められます。外部で作った動画だけを取り込んで結合する場合は、StudioとFFmpeg／ffprobeを用意します。[サンプルを開く](01-getting-started.md#別配布サンプルを開く) · [外部素材の取り込み](03-stills-and-preview.md#外部で作った静止画動画をシーンに使う)
 
@@ -114,6 +114,29 @@ Studio側で `Install_RealESRGAN.cmd` を実行します。Vulkan版の実行フ
 3. ComfyUIを再起動して **Kandinsky Video SR · INT8 / Triton** を確認します。Tritonが未確認なら、既定のComfyUIに `Install_LTX_Nodes.cmd` を再実行して再起動し、もう一度確認します。同じ完成候補の「この2パスを超解像」で `kandinsky-vsr-fast` と2倍を選び、出力を再生します。これでTritonの実行まで確かめられます。
 
 ## 任意の構成を選ぶ
+
+### GPT Image 2.6で静止画を作る
+
+**静止画だけをオンラインで生成する任意機能**です。ローカルの画像モデルやComfyUIを追加せず、StudioからOpenAI Images APIを呼び出せます。StudioにはAPIキーも利用枠も付属しません。ローカル生成・外部画像の取り込みだけなら、この設定は不要です。
+
+1. **利用枠を確認します。** [OpenAI PlatformのBilling](https://platform.openai.com/settings/organization/billing/)で利用する組織を選び、[残高と有効期限](https://platform.openai.com/settings/organization/billing/credit-grants)と支払い設定を確認します。ChatGPTの契約だけでAPIの利用枠があるとは限りません。特典がある場合も、キーを発行する組織に反映されていることを確認してください。支払い設定によっては特典を使い切った後も課金されます。
+2. **自分のキーを発行します。** 同じ組織の[APIキー管理](https://platform.openai.com/api-keys)でプロジェクトを選び、**Create new secret key** からプロジェクト用のキーを作ります。Studio専用に分けておくと使用量を追いやすくなります。管理者キーは使えません。権限を制限する場合は画像生成（`/v1/images/generations`）と画像編集（`/v1/images/edits`）の両方に書き込みを許可します。参照つき生成では編集を使います。[プロジェクトと権限の設定](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
+3. **Studioに登録します。** 開始画面の「導入環境 → GPT Image 2.6 · APIキーと利用状況（任意）」を開きます。作品を開いた後は「生成設定 → 画像生成設定 → 生成先 → GPT Image 2.6」からも開けます。下部の「新しいキー」に貼り付けて **キーを登録** を押します。**キー登録済み（通信未確認）** はPCに保存できたという意味です。ここではAPIへ接続しません。
+4. **1枚だけ試します。** 作品を開き、I2Vの1シーンの「画像の文・参照」で生成先を **GPT Image 2.6** にして保存します。最初は参照なし・候補数1で「開始画像を生成」を押し、送信内容と概算を確認します。参照画像を使う場合は、外部へ送ってよい素材だけを指定してください。[画質・参照とFLF2V](03-stills-and-preview.md#gpt-image-26で生成する)・[料金の目安と確認方法](03-stills-and-preview.md#料金の目安と確認方法)
+
+[![画像生成設定。上部で画質と適用先を選び、下部で利用状況の確認やAPIキーの登録を行う](images/gpt-image-settings.png)](images/gpt-image-settings.png)
+
+**キーの管理**　Windows資格情報マネージャーの `MVStillStudio-OpenAI` に保存し、同じWindowsユーザーの全作品で共用します。作品ファイルや制作ZIPには保存しません。別のPCでは改めて登録し、他の利用者には自分のキーを渡さないでください。作品の共有前には、生成プロンプトや素材の内容も確認してください。
+
+キーを交換するときは新しいキーを登録し、以前のキーが不要ならOpenAI側で無効にします。**登録解除** はこのPCからの削除だけです。漏えいの疑いがある場合はすぐにOpenAI側でキーを削除し、利用履歴を確認します。チャット、スクリーンショット、問い合わせログにキーを含めないでください。
+
+### EfRLFNで高速に超解像する
+
+1. **`Install_EfRLFN.cmd`** を実行し、既定の接続先で使うComfyUIのフォルダーを指定します。CUDA版PyTorchとFFmpeg・ffprobeが必要です。
+2. [モデル配置一覧の4倍モデル](MODEL_INVENTORY.md#efrlfn)をComfyUIの `models/upscale_models/EfRLFN-4x-model.pt` に置き、ComfyUIを再起動します。
+3. 「導入環境」でEfRLFNの項目を確認し、「ツール → 採用動画の超解像」または「単体動画の超解像」で **EfRLFN** を選びます。FHDやWQHDでは出力に合わせて中央を切り抜くので、端が切れてもよいか確認します。[出力例とサイズ](05-upscale-and-export.md#モデルと出力サイズ)
+
+### その他の任意機能
 
 | 使いたいもの | 何を追加するか |
 | --- | --- |
