@@ -433,6 +433,7 @@ def state(c,pid):
     for r in c.execute(f"""SELECT n,cut,job,status,seed,editseed,image,detail,started_at,{elapsed} AS elapsed_ms,
             json_extract(snapshot,'$.external.path') AS external_path, json_extract(snapshot,'$.source') AS bundle_path,
             json_extract(snapshot,'$.still_role') AS still_role,
+            json_extract(snapshot,'$.edit_source') AS edit_source,
             CASE WHEN json_type(snapshot,'$.config')='object'
                  THEN COALESCE(json_extract(snapshot,'$.config.profile'), ?)
                  ELSE NULLIF(json_extract(snapshot,'$.f.image_profile'),'generic-image') END AS profile,
@@ -440,7 +441,7 @@ def state(c,pid):
             json_extract(snapshot,'$.config.model') AS api_model, json_extract(snapshot,'$.config.quality') AS quality,
             json_extract(snapshot,'$.gpt_usage.usd') AS api_usd,
             json_extract(snapshot,'$.anima.adapter') AS anima_adapter, json_extract(snapshot,'$.anima.lora.name') AS anima_lora,
-            CASE WHEN json_extract(snapshot,'$.start_source') IS NOT NULL THEN 1
+            CASE WHEN json_extract(snapshot,'$.start_source') IS NOT NULL OR json_extract(snapshot,'$.edit_source') IS NOT NULL THEN 1
                  WHEN json_type(snapshot,'$.names')='array' THEN json_array_length(snapshot,'$.names')
                  WHEN json_type(snapshot,'$.blobs')='array' THEN json_array_length(snapshot,'$.blobs')
                  WHEN json_extract(snapshot,'$.f.image_method')='direct' THEN 0 END AS ref_count,
@@ -505,8 +506,76 @@ def image_requests(c, pid, ids, body, update=None):
             yield cid, {**dict(row),"bindings":dump(refs)}, fields, "end", source=="start"
 
 
+def edit_input(c, pid, cid, job):
+    source = c.execute("""SELECT image,snapshot FROM takes
+        WHERE pid=? AND cut=? AND job=? AND status IN ('done','imported')""", (pid,cid,job)).fetchone()
+    if source and source["image"]:
+        path = external_media.candidate_path(DATA, "images", source["image"], source["snapshot"])
+        if path.is_file() and path.resolve().is_relative_to(Path(DATA).resolve()):
+            return path, json.loads(source["snapshot"]).get("still_role", "start")
+    raise ValueError("修正元の画像が見つかりません / Original image unavailable")
+
+
+def image_edit_plan(c, body):
+    """A one-off correction uses the opened take, independent of both scene prompts and bindings."""
+    from PIL import Image
+    edit = body["edit_image"]
+    if (not isinstance(edit,dict) or edit.get("profile") not in (gpt_image.PROFILE,comfy.QWEN21)
+            or not isinstance(edit.get("job"),str) or not isinstance(body.get("ids"),list)
+            or len(body["ids"]) != 1 or body.get("count",1) != 1
+            or any(body.get(key) is not None for key in ("fixed","scene_update","end_update"))):
+        raise ValueError("修正元の候補とモデルを確認してください / Check the image and editing model")
+    instruction = edit.get("prompt")
+    if not isinstance(instruction,str) or not instruction.strip():
+        raise ValueError("修正指示を入力してください / Enter an edit instruction")
+    if any(n != "1" for n in re.findall(r"<image(\d+)>", instruction, re.I)):
+        raise ValueError("修正元の画像は1枚です / Only image 1 is available")
+    pid, cid, job = body["pid"], body["ids"][0], edit["job"]
+    scene = record(c,pid,cid)
+    path, role = edit_input(c,pid,cid,job)
+    if job in (scene["chosen"],scene["end_chosen"]):
+        role = "end" if job == scene["end_chosen"] else "start"
+    with Image.open(path) as im:
+        size = list(im.size)
+        if im.getexif().get(274) in (5,6,7,8):
+            size.reverse()
+    profile = edit["profile"]
+    if profile == comfy.QWEN21:
+        try:
+            comfy.validate_still_size(size)
+        except ValueError:
+            size = None  # Let Qwen's image encoder resolve non-native sizes.
+    config = render_config(c,profile,size)
+    prompt = ("Edit <image1>. Apply only the requested change. Preserve all other details, "
+              "including the framing, subjects, style and lighting unless explicitly requested.\n"
+              + instruction.strip())
+    fields = dict(image_profile=profile,image_method="with_reference",image_prompt=prompt)
+    snap = dict(f=fields,names=[],blobs=[],config=config,still_role=role,
+                edit_source=job,edit_instruction=instruction.strip())
+    return snap, path
+
+
+def queue_take(c,pid,cid,job,snap,fixed=None):
+    seeds = [None,None] if snap["config"]["profile"] == gpt_image.PROFILE else (
+        fixed if fixed is not None else [secrets.randbelow(MAX_SEED+1),secrets.randbelow(MAX_SEED+1)])
+    c.execute("INSERT INTO takes(pid,cut,job,status,snapshot,seed,editseed,created) VALUES(?,?,?,'queued',?,?,?,?)",
+              (pid,cid,job,dump(snap),*seeds,time.time_ns()))
+
+
 def enqueue(c,body,verified_configs):
     pid=project(c,body["pid"])
+    if "edit_image" in body:
+        snap, path = image_edit_plan(c,body)
+        if verified_configs.get("_edit_image") != snap:
+            raise ValueError("画像または設定が変わりました。再確認してください / Image or settings changed. Review again.")
+        cid = body["ids"][0]
+        snap["edit_digest"] = project_store.digest(path)
+        if snap["config"]["profile"] == gpt_image.PROFILE:
+            gpt_image.confirm([dict(project=pid, cut=cid, role=snap["still_role"], config=snap["config"],
+                                    prompt=snap["f"]["image_prompt"], sources=[(snap["edit_source"],snap["edit_digest"])])],
+                              body.get("gpt_confirm"))
+        queue_take(c,pid,cid,uid(),snap)
+        return 1
     still_size=motion.project(c,pid)[0].get("still_size")
     ids=list(dict.fromkeys(body["ids"]))
     count=int(body.get("count",1))
@@ -583,13 +652,9 @@ def enqueue(c,body,verified_configs):
                         raise ValueError(cid+"：利用できる開始画像を採用してください / Choose an available first frame")
                 snap["start_source"]=source
             if profile == gpt_image.PROFILE:
-                seeds = [None,None]
                 sources = (["paired" if starts.get((cid,index)) else source] if from_start else snap["blobs"])
                 paid.append(dict(project=pid,cut=cid,role=role,config=config,prompt=f["image_prompt"],sources=sources))
-            else:
-                seeds=fixed if fixed is not None else [secrets.randbelow(MAX_SEED+1),secrets.randbelow(MAX_SEED+1)]
-            c.execute("INSERT INTO takes(pid,cut,job,status,snapshot,seed,editseed,created) VALUES(?,?,?,'queued',?,?,?,?)",
-                      (pid,cid,job,dump(snap),*seeds,time.time_ns()))
+            queue_take(c,pid,cid,job,snap,fixed)
             total+=1
     gpt_image.confirm(paid,body.get("gpt_confirm"))
     return total
@@ -601,6 +666,15 @@ def qwen_enhancement(row, config, update=None):
 
 
 def preflight(body):
+    if "edit_image" in body:
+        with db(read_only=True) as c:
+            snap, _ = image_edit_plan(c,body)
+        if snap["config"]["profile"] == gpt_image.PROFILE:
+            if not gpt_image.registered():
+                raise ValueError(gpt_image.MISSING)
+        else:
+            comfy.template_for(snap["config"])
+        return {"_edit_image":snap}
     ids = body["ids"]
     update = body.get("scene_update")
     if not isinstance(ids, list) or not ids:
@@ -727,7 +801,13 @@ def render(row, server=None):
     def upload(path):
         return comfy.upload(server,path,path.stem)
     input_paths=[DATA/"refs"/x for x in snap["blobs"]]
-    if snap.get("start_source"):
+    if snap.get("edit_source"):
+        with db(read_only=True) as c:
+            path, _ = edit_input(c,row["pid"],row["cut"],snap["edit_source"])
+        if project_store.digest(path) != snap["edit_digest"]:
+            raise ValueError("予約後に修正元の画像が変わりました / Original image changed after queuing")
+        input_paths=[path]
+    elif snap.get("start_source"):
         with db(read_only=True) as c:
             source=c.execute("SELECT image,snapshot FROM takes WHERE job=? AND cut=? AND status IN ('done','imported')",
                              (snap["start_source"],row["cut"])).fetchone()
@@ -746,6 +826,7 @@ def render(row, server=None):
                       models={"model":config["model"], "quality":config["quality"]},
                       references=list(zip(snap["names"],snap["blobs"])), gpt_usage=snap["gpt_usage"],
                       still_role=snap.get("still_role","start"), start_source=snap.get("start_source"))
+        recipe.update({key:snap[key] for key in ("edit_source","edit_instruction") if key in snap})
         filename=row["job"]+".png"
         atomic_image(DATA/"images"/filename,png_with_recipe(data,recipe))
         return filename
@@ -790,8 +871,10 @@ def render(row, server=None):
                 snap["prompt_enhancement"]["prompt"] = nodes["11" if names else "5"]["inputs"]["text"]
                 update_job("takes", row["job"], snapshot=dump(snap))
         else:
-            nodes=comfy.graph(template,text,row["seed"],names,True,row["job"])
-    data=submit(nodes,"edit" if method in TWO else "draw")
+            nodes=comfy.graph(template,text,row["seed"],names,not snap.get("edit_source"),row["job"])
+            if snap.get("edit_source") and config.get("still_size"):
+                comfy.match_edit_canvas(nodes,config["still_size"],[])
+    data=submit(nodes,"edit" if method in TWO or snap.get("edit_source") else "draw")
     filename=row["job"]+".png"
     recipe = {
         "cut_id": row["cut"], "take_id": row["job"],
@@ -809,7 +892,7 @@ def render(row, server=None):
                 recipe["models"]["lora_name"] = node["inputs"]["lora_name"]
     if method in TWO:
         recipe.update(image_edit_prompt=f["image_edit_prompt"], edit_seed=row["editseed"])
-    recipe.update({key:snap[key] for key in ("enhancer","prompt_enhancement","edit_prompt_enhancement","still_role","start_source") if key in snap})
+    recipe.update({key:snap[key] for key in ("enhancer","prompt_enhancement","edit_prompt_enhancement","still_role","start_source","edit_source","edit_instruction") if key in snap})
     if config.get("still_size"):
         recipe["requested_size"] = config["still_size"]
     atomic_image(DATA/"images"/filename,png_with_recipe(data, recipe))
@@ -937,7 +1020,7 @@ def export_project(c,pid):
             log.append({**snap,"cut_id":cut["id"],field:out,"seed":tk["seed"],"edit_seed":tk["editseed"]})
             if last:
                 continue
-            if "f" in snap:
+            if "f" in snap and not snap.get("edit_source"):
                 for k in (*IMAGE_FIELDS,"shot_ja"):f[k]=snap["f"].get(k,"")
             if reviewed_source and reviewed_source in (out,snap.get("source")):
                 f["video_source_image"]=out
@@ -1046,8 +1129,8 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/projects/cover':
                 import project_home
                 return self.send_bytes(project_home.cover(project_store.MANAGER,q.get('key',[''])[0]),'image/jpeg')
-            if path=="/face-repair.js":
-                return self.send_bytes((APP/"static/face-repair.js").read_bytes(),"application/javascript; charset=utf-8")
+            if path in ("/face-repair.js","/slow-motion.js"):
+                return self.send_bytes((APP/"static"/path.lstrip("/")).read_bytes(),"application/javascript; charset=utf-8")
             if path=="/scene-vignette.png":
                 return self.send_bytes((APP/"static/scene-vignette.png").read_bytes(),"image/png")
             if path in ("/edit-boundary.js", "/edit-manual.js", "/edit.js", "/gpt-image.js", "/boundary-timing.js", "/motion.js", "/workflows.js", "/postprocess.js", "/preview-model.js", "/preview.js", "/workflow-guide.js", "/workspace.js", "/projects.js", "/exports.js", "/preview-expanded.js", "/diagnostics.js", "/environment.js", "/scene-temperature.js", "/scene-color.js"):

@@ -133,9 +133,16 @@ def audio_excerpt(c,pid,root,query):
         if not stem:raise ValueError("分離ボーカルがありません / No separated vocals")
         path=vocal_stems.stem_path(root,stem)
     a,b=int(query["start"]),int(query["end"])
+    # Longer auditions must match a real scene, including its current boundaries.
+    if query.get("cut"):
+        row=c.execute("SELECT fields FROM cuts WHERE pid=? AND id=? AND archived=0",(pid,query["cut"])).fetchone()
+        fields=json.loads(row[0]) if row else {}
+        if ("cutin_ms" in fields or not {"start_ms","end_ms"}<=fields.keys()
+                or window(fields,fps)!=[a,b]):
+            raise ValueError("区間が変わりました / Scene timing changed")
     with wave.open(str(path),"rb") as src:
         rate=src.getframerate()
-        if not 0<=a<b<=round(Fraction(src.getnframes()*fps,rate)) or b-a>8*fps:
+        if not 0<=a<b<=round(Fraction(src.getnframes()*fps,rate)) or (not query.get("cut") and b-a>8*fps):
             raise ValueError("試聴区間が範囲外です / Audition window outside the song")
         buf=io.BytesIO()
         with wave.open(buf,"wb") as out:

@@ -178,7 +178,7 @@ function upscaleDetails(s,x) {
       else p.append(el("p","info",tr("元動画のファイルが見つかりません。","The source video file is missing.")));
       if(!x.missing_file) {
         const a=el("a","","MP4 ↓");a.href=upscaleSrc(x.job,true);p.append(a);
-        actions(p,lastFrameButton(s,{mode:"upscale",job:x.job}));
+        actions(p,lastFrameButton(s,{mode:"upscale",job:x.job}),slowButton(x,"upscale"));
       }
   } else if(x.status==="running"||x.status==="queued") videoDetailProgress(p,s,x,"upscales");
   else p.append(el("p","info",x.detail||t(x.status)));

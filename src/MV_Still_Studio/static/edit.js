@@ -41,6 +41,21 @@ function skippedEffects(edit){
   return tr("引き継げない旧設定 ","Unmatched previous effects ")+list.length+" · "+items.join(", ");
 }
 
+function swapStageDialog(){
+  const owner=pid,revision=state.edit.revision,p=openDlg(tr("仕上げを一括変更","Change finishing stage"));
+  p.append(el("p","",tr("配置・トリム・カラー・切替を保って、同じ動画の完成版と超解像版を入れ替えます。動画生成側の採用は変わりません。",
+    "Switch between finals and their upscales. Keep placements, trims, color, transitions and generation selections.")),
+    el("p","info",tr("同じ元動画の超解像が複数ある場合は採用版、次に最新の順で選びます。尺が足りない配置や対応する素材がない配置はそのまま残します。",
+    "Prefer the adopted upscale, then the latest for the same take. Unavailable or too short replacements are skipped.")));
+  const swap=stage=>async()=>{
+    if(pid!==owner)return;
+    closeDlg();
+    await manualEdit.save({pid,edit_revision:revision,action:"swap-stage",stage});
+  };
+  actions(p,btn(t("cancel"),closeDlg),btn(tr("完成に戻す","Use finals"),swap("final")),
+    btn(tr("超解像に差し替え","Use upscales"),swap("upscale"),"primary"));
+}
+
 function arrangeDialog(){
   const owner=pid,old=state.edit,upgrade=state.project.format_version===1;
   const p=openDlg(old?tr("MVを再配置","Rebuild edit"):tr("MVの初期配置","Start an edit"));
@@ -108,12 +123,12 @@ function footageEntries(){
     for(const item of orderedVideos(scene)){
       if(item.status!=="done"||item.missing_file)continue;
       const up=item.kind==="upscale",mode=up?"upscale":item.mode;
-      entries.push({scene,mode,job:item.job,adopted:item.job===scene[up?"upscaled":mode],
+      entries.push({scene,mode,label:modeName(item.slow?"slow":item.generation_method||mode),job:item.job,adopted:item.job===scene[up?"upscaled":mode],
         url:(up?"/upscaled/":"/videos/")+item.job+".mp4"});
     }
     for(const item of orderedStills(scene)){
       if(!item.image||item.missing_file)continue;
-      entries.push({scene,mode:"image",job:item.job,adopted:[scene.chosen,scene.end_chosen].includes(item.job),
+      entries.push({scene,mode:"image",label:modeName("image"),job:item.job,adopted:[scene.chosen,scene.end_chosen].includes(item.job),
         url:"/img/"+item.image});
     }
   }
@@ -140,7 +155,8 @@ function editMaterials(target=null){
   filter.id="editMaterialFilter";
   filter.append(option("all",tr("全テイク","All takes")),option("chosen",tr("採用","Adopted")),
     option("unused",tr("未配置","Unused")));
-  for(const key of ["upscale","final","draft","rough","image"])filter.append(option(key,modeName(key)));
+  for(const key of ["upscale","final","draft","rough","image"])
+    filter.append(option(key,key==="final"?tr("完成動画","Final clips"):modeName(key)));
   const player=el("div","edit-player"),list=el("div","edit-materials");
   panel.append(player,list);
   function preview(item,b){
@@ -164,7 +180,7 @@ function editMaterials(target=null){
       img.src=mediaURL(item.mode==="image"?item.url.replace("/img/","/thumb/"):
         "/thumb/"+(item.mode==="upscale"?"upscaled":"videos")+"/"+item.job+".jpg");
       const name=el("div","edit-name");
-      name.append(el("strong","",item.scene.id+" · "+modeName(item.mode)+" · …"+item.job.slice(-8)),
+      name.append(el("strong","",item.scene.id+" · "+item.label+" · …"+item.job.slice(-8)),
         el("small","",[item.adopted?tr("採用","Adopted"):"",used?tr("配置済み","Placed"):"",item.scene.f.lyric||item.scene.f.shot_ja].filter(Boolean).join(" · ")));
       b.append(img,name);list.append(b);
       if(list.childElementCount===1)preview(item,b);
@@ -196,6 +212,10 @@ function drawEdit(){
   const create=btn(tr("＋ カットインを作成","＋ Create cut-in"),()=>cutinDialog());
   create.id="editNewCutin";create.disabled=readonly;
   top.append(arrange,materials,create);
+  if(edit){
+    const swap=btn(tr("仕上げを一括変更…","Change finishing stage…"),swapStageDialog);
+    swap.id="swapStage";swap.disabled=readonly;top.append(swap);
+  }
   const message=edit?.audioMissing?tr("編集で使う原曲がありません","Edit soundtrack missing"):
     edit&&(edit.audioKey!==state.video.audioKey||edit.cfg.fps!==state.video.cfg.fps)?
       tr("生成側の原曲またはFPSが変わりました。編集では保存時の設定を使用します。","Generation song or FPS changed. Using saved edit settings."):
@@ -242,8 +262,11 @@ function drawEdit(){
     kind.append(el("span",blank||cut.missing?"warn":"",blank?tr("未配置","Unfilled"):cut.missing?
       tr("素材がありません","Missing media"):modeName(src.mode)+" · …"+src.job.slice(-8)));
     if(badges.length)kind.append(el("small","warn",badges.join(" · ")));
-    if(!cut.missing&&src.mode==="final"&&s?.clips?.some(x=>x.job===src.job&&x.generation_method==="direct"))
-      kind.firstChild.textContent=modeName("direct")+" · …"+src.job.slice(-8);
+    if(!cut.missing&&src.mode==="final"){
+      const clip=s?.clips?.find(x=>x.job===src.job);
+      if(clip?.slow||clip?.generation_method==="direct")
+        kind.firstChild.textContent=modeName(clip.slow?"slow":"direct")+" · …"+src.job.slice(-8);
+    }
     const color=btn(tr("カラー","Color"),()=>sceneColorDialog(cut,edit),"edit-action");
     color.disabled=readonly||blank||cut.missing;color.classList.toggle("on",!!Object.keys(cut.color).length);
     row.append(kind,color);

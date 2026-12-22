@@ -259,7 +259,10 @@ def operation(s, pid, body, preview=False):
                 draft = replace(draft, placements=tuple(sorted(draft.placements, key=lambda p:p.id == selected)))
             previous = {(e.left,e.right):e.frames for e in old.edit.transitions}
             shortened = action != "transition" and any(e.frames < previous.get((e.left,e.right),0) for e in draft.transitions)
-            return dict(view(ctx.paths, old._replace(edit=draft)), selected=selected, warnings=warnings, shortened=shortened)
+            result = dict(view(ctx.paths, old._replace(edit=draft)), selected=selected, warnings=warnings, shortened=shortened)
+            if action == "swap-stage":
+                result["token"] = hashlib.sha256(encode(draft, old.policy, old.labels).encode()).hexdigest()
+            return result
     backup = None
     selected = ""
     with ctx.mutex:
@@ -280,6 +283,8 @@ def operation(s, pid, body, preview=False):
                     raise ValueError("Confirm history removal")
                 elif action not in ("undo", "redo", "clear-history"):
                     edit, selected, warnings = edit_ops.change(s, c, pid, edit, policy, body)
+                    if action == "swap-stage" and body.get("token") != hashlib.sha256(encode(edit, policy, labels).encode()).hexdigest():
+                        raise ValueError("差し替え候補が変わりました。再確認してください / Review the updated footage")
                     if warnings and body.get("warnings") != warnings:
                         raise ValueError("変更内容を確認してください / Confirm changes: " + ", ".join(warnings))
             else:

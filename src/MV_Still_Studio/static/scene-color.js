@@ -296,7 +296,8 @@ function sceneColorDialog(s,edit=null){
   copy.disabled=readonly||!prev;
   copy.title=tr("左右反転を含む前のシーンの設定を読み込みます。保存するまで反映されません。",
     "Load all previous scene settings including mirroring. Save to apply.");
-  const bottom=el("div","color-tools");bottom.append(mirrorLabel,copy);sliders.append(bottom);
+  const reset=btn(tr("リセット","Reset"),()=>replace({}));
+  const bottom=el("div","color-tools");bottom.append(mirrorLabel,reset,copy);sliders.append(bottom);
   replace(original);
   async function commit(target){
     if(saving||readonly)return;
@@ -311,11 +312,10 @@ function sceneColorDialog(s,edit=null){
       if(scene)sceneColorDialog(scene,edit?state.edit:null);else closeDlg();
     }finally{saving=false;layout.inert=false;footer.inert=false;}
   }
-  const reset=btn(tr("リセット","Reset"),()=>replace({}));
   const back=btn(tr("保存して前へ","Save & previous"),()=>commit(prev));
   const forward=btn(tr("保存して次へ","Save & next"),()=>commit(next));
   const save=btn(t("save"),()=>commit(),"primary");
   reset.disabled=save.disabled=readonly;back.disabled=readonly||!prev;forward.disabled=readonly||!next;
-  actions(panel,reset,btn(tr("キャンセル","Cancel"),closeDlg),back,save,forward);
+  actions(panel,btn(tr("キャンセル","Cancel"),closeDlg),back,save,forward);
   const footer=panel.lastElementChild;
 }

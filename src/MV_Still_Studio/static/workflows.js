@@ -162,8 +162,8 @@ function workflowControls(panel, target, url, config, reopen) {
     "試運転用の素材・プロンプト・保存先は本番に取り込みません。書き出しと適用時はComfyUIを起動してください。",
     "Trial materials, prompts and output paths are ignored. ComfyUI must be running when exporting or applying settings.")));
   if (video) panel.append(el("p", "info", tr(
-    "LTXのお試し生成には、同梱のInstall_LTX_Nodes.cmdで試運転ノードを導入してください。本番サイズ・FPSはこの画面で管理します。第1パスSeedは試運転専用、第2パスSeedは生成設定に取り込みます。",
-    "Install the bundled trial node using Install_LTX_Nodes.cmd. Production resolution and FPS remain in this dialog. The first-pass seed is trial-only; the second-pass seed is imported.")));
+    "LTXのお試し生成には、同梱のInstall_LTX_Nodes.cmdで試運転ノードを導入してください。本番サイズ・FPSはこの画面で管理します。ワークフローのSeedは試運転用です。第2パスSeedは生成時に指定しなければ毎回ランダムです。",
+    "Install the bundled trial node using Install_LTX_Nodes.cmd. Production resolution and FPS remain in this dialog. Workflow seeds are for trials. Pass 2 uses a new random seed unless specified at generation.")));
   const variant = field(panel, tr("ワークフローの構成", "Workflow configuration"), "", "select");
   variant.append(option("standard", hidream ? "HiDream-O1 Full · FP8 / BF16" : anima ? "Anima Base · Safetensors" :
     target === "ltx23" ? tr("標準 · INT8 ConvRot（Safetensors）", "Standard · INT8 ConvRot (Safetensors)") : "Safetensors"));

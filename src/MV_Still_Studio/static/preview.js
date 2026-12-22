@@ -162,9 +162,9 @@ class TimelinePreview {
     });
     this.collapse.setAttribute("aria-controls","previewBody");
     this.expand=btn("",()=>{if(!this.expander)this.expander=new ExpandedPreview(this);this.expander.open();});this.expand.id="expandPreview";
-    this.generate=btn("",generatePreviewVideo);this.generate.id="generatePreviewVideo";this.generate.onclick=()=>perform(generatePreviewVideo);
-    this.exportResults=btn("",previewExportsDialog);this.exportResults.id="previewVideoResults";
-    head.append(this.heading,this.current,this.generate,this.exportResults,this.expand,this.collapse);
+    this.generate=$("generatePreviewVideo");this.generate.onclick=confirmPreviewVideo;
+    this.exportResults=$("previewVideoResults");this.exportResults.onclick=()=>perform(previewExportsDialog);
+    head.append(this.heading,this.current,this.collapse);
     this.stage=el("div","preview-stage");this.image=el("img");this.image.hidden=true;
     this.image.onerror=()=>{this.imageError=true;this.image.hidden=true;this.blank.hidden=false;this.paint();};
     this.blank=el("div","preview-blank");this.stage.append(this.image,this.blank);
@@ -189,14 +189,14 @@ class TimelinePreview {
     this.seekbar=el("input","preview-seek");this.seekbar.id="previewSeek";this.seekbar.type="range";this.seekbar.min=0;this.seekbar.step=.001;
     this.seekbar.oninput=()=>this.seek(Number(this.seekbar.value));
     this.mute=btn("",()=>{this.audio.muted=!this.audio.muted;this.labels();});
-    controls.append(this.playButton,this.prev,this.next,this.time,this.seekbar,this.mute);
+    controls.append(this.playButton,this.expand,this.prev,this.next,this.time,this.seekbar,this.mute);
     const tools=el("div","preview-track-tools");this.caption=el("small","info");
     this.follow=el("input");this.follow.type="checkbox";this.follow.checked=true;
     this.follow.onchange=()=>{if(this.follow.checked)this.mark(true);};
     this.followText=el("span");const followLabel=el("label","selection");followLabel.append(this.follow,this.followText);
     // These synchronous controls manage their own disabled state at the zoom limits.
     this.less=el("button","","−");this.more=el("button","","＋");this.less.type=this.more.type="button";
-    this.less.onclick=()=>this.resizeTrack(this.zoom/2);this.more.onclick=()=>this.resizeTrack(this.zoom*2);
+    this.less.onclick=()=>this.resizeTrack(this.zoom/Math.SQRT2);this.more.onclick=()=>this.resizeTrack(this.zoom*Math.SQRT2);
     tools.append(followLabel,this.caption,this.less,this.more);
     this.scroll=el("div","preview-track-scroll");this.track=el("div","preview-track");this.cursor=el("div","preview-cursor");
     this.scroll.tabIndex=0;this.scroll.setAttribute("role","region");
@@ -213,7 +213,7 @@ class TimelinePreview {
     this.heading.textContent=this.latest?.editing?tr("MV編集プレビュー","Edit preview"):tr("生成プレビュー","Generation preview");
     this.collapse.textContent=this.collapsed?tr("プレビューを開く","Show preview"):tr("プレビューをたたむ","Collapse preview");
     this.collapse.setAttribute("aria-expanded",String(!this.collapsed));this.body.hidden=this.collapsed&&!this.expanded;
-    this.expand.textContent=tr("拡大プレビュー","Expand preview");this.expand.disabled=!this.duration;
+    this.expand.textContent=tr("拡大プレビュー","Expand preview");this.expand.disabled=!this.duration;this.expand.hidden=!!this.expanded;
     this.exportLabels();this.expander?.labels();
     this.root.classList.toggle("preview-collapsed",this.collapsed);
     this.playButton.textContent=this.running?tr("❚❚ 一時停止","❚❚ Pause"):tr("▶ 再生","▶ Play");
@@ -265,18 +265,29 @@ class TimelinePreview {
     this.generate.hidden=!!this.latest?.editing;
     this.generate.textContent=running?.cancelling?tr("プレビュー動画の取り消し待ち…","Cancelling preview video…"):
       running?tr("プレビュー動画を生成中…","Generating preview video…"):tr("プレビュー動画を生成","Generate preview video");
-    this.generate.disabled=previewExportPending||!!running||!this.hasAudio||!this.scenes.length||!!this.invalid?.length||!!state.project?.readonly;
-    this.exportResults.textContent=tr("生成結果","Results");this.exportResults.hidden=!!this.latest?.editing||!items.some(x=>x.mode==='preview');
+    this.generate.disabled=!pid||previewExportPending||!!running||!this.hasAudio||!this.scenes.length||!!this.invalid?.length||!!state.project?.readonly;
+    this.exportResults.textContent=tr("プレビュー動画の生成結果","Preview video results");this.exportResults.disabled=!pid||!items.some(x=>x.mode==='preview');
   }
   updateDuration() {
-    this.duration=Math.max(0,...this.scenes.map(x=>x.end),Number.isFinite(this.audio.duration)?this.audio.duration:0);
+    // Both editing tracks use the same whole-frame end, even for a fractional song tail.
+    const edit=this.latest?.editing&&this.latest.edit;
+    this.duration=edit?.total?edit.total/edit.cfg.fps:
+      Math.max(0,...this.scenes.map(x=>x.end),Number.isFinite(this.audio.duration)?this.audio.duration:0);
     this.position=Math.min(this.position,this.duration);this.seekbar.max=this.duration||1;this.seekbar.disabled=!this.duration;
     this.playButton.disabled=!this.duration||!!this.invalid?.length;this.buildTrack();this.paint();
   }
   buildTrack() {
     this.track.replaceChildren();
     for(const scene of this.scenes) {
-      const b=btn("",()=>this.seek(scene.start),"preview-block "+scene.source.kind);
+      const b=el("button","preview-block "+scene.source.kind);
+      b.type="button";
+      b.onclick=e=>{
+        const rect=b.getBoundingClientRect();
+        const ratio=e.detail&&rect.width?Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width)):0;
+        const time=scene.start+ratio*(scene.end-scene.start);
+        if(this.latest?.editing)manualEdit.seek(Math.floor(time*this.latest.video.cfg.fps));
+        else this.seek(time);
+      };
       if(scene.thumbnail) {
         const img=el("img");img.src=mediaURL(scene.thumbnail);img.alt="";img.loading="lazy";img.draggable=false;
         img.onerror=()=>{img.hidden=true;};b.append(img);
@@ -307,6 +318,7 @@ class TimelinePreview {
       b.classList.toggle("narrow",pixels<60);b.classList.toggle("tiny",pixels<24);
     }
     if(this.fitTrack)this.scroll.scrollLeft=0;
+    else this.revealCursor();
     this.mark(false,true);
   }
   format(value) {return Math.floor(value/60)+":"+(value%60).toFixed(2).padStart(5,"0");}
@@ -333,13 +345,19 @@ class TimelinePreview {
     if(value) this.audio.pause();else this.resumeAudio();
     this.paint();
   }
+  revealCursor() {
+    if(!this.duration||!this.scroll.clientWidth)return;
+    const x=this.track.clientWidth*this.position/this.duration;
+    if(x<this.scroll.scrollLeft||x>=this.scroll.scrollLeft+this.scroll.clientWidth)
+      this.scroll.scrollLeft=x-this.scroll.clientWidth/3;
+  }
   seek(time) {
     this.position=Math.max(0,Math.min(Number(time)||0,this.duration));this.stamp=performance.now();
     if(this.hasAudio&&this.audio.readyState) {
       this.audioDone=this.position>=this.audio.duration;
       this.audio.currentTime=Math.min(this.position,this.audio.duration);
     }
-    this.display(true);this.syncVideo(true);this.paint();this.mark(true);this.resumeAudio();
+    this.display(true);this.syncVideo(true);this.paint(true);this.mark(true);this.revealCursor();this.resumeAudio();
   }
   step(direction) {
     const target=direction>0?this.scenes.at(-1):this.scenes[0];
@@ -406,8 +424,12 @@ class TimelinePreview {
       if(this.position>=this.duration-.005) {this.position=this.duration;this.pause();}
     }else if(this.transitions.edge)this.transitions.draw(this);
   }
-  paint() {
-    if(this.latest?.editing)manualEdit.cursor(this.position);
+  paint(seeking=false) {
+    if(this.latest?.editing){
+      const following=this.running&&this.follow.checked;
+      manualEdit.cursor(this.position,seeking||following);
+      if(following)this.revealCursor();
+    }
     this.root.dataset.time=this.position.toFixed(3);this.root.dataset.running=String(this.running);
     this.root.dataset.kind=this.scene?.source.kind||"empty";
     this.time.textContent=this.format(this.position)+" / "+this.format(this.duration);
@@ -444,7 +466,7 @@ class TimelinePreview {
     }
     for(const b of this.track.querySelectorAll(".preview-block")) {
       b.classList.toggle("current",b.dataset.cut===id);b.setAttribute("aria-current",b.dataset.cut===id?"true":"false");
-      if(b.dataset.cut===id&&follow) {
+      if(!this.latest?.editing&&b.dataset.cut===id&&follow) {
         const a=b.getBoundingClientRect(),r=this.scroll.getBoundingClientRect();
         if(a.left<r.left||a.right>r.right) this.scroll.scrollLeft+=a.left-r.left-20;
       }

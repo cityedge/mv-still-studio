@@ -1,12 +1,25 @@
 "use strict";
 const viewByCut = new Map();
 let boardView = "image";
-const boardDisplay={sort:"standard",filter:{image:"all",video:"all"},simple:false};
+const boardDisplay={sort:"standard",filter:{image:"all",video:"all"},simple:false,scene:"all"};
+const sceneFiltered=()=>!editMode&&boardView==="video"&&boardDisplay.scene!=="all";
+function displayedScenes(){
+  if(!sceneFiltered())return boardScenes();
+  return boardScenes().filter(s=>{
+    if(s.upscaled)return false;
+    if(boardDisplay.scene==="final")return true;
+    if(s.final)return false;
+    if(boardDisplay.scene==="draft")return true;
+    if(s.draft)return false;
+    return boardDisplay.scene==="rough"||!s.rough;
+  });
+}
 const tr = (ja,eng) => en ? eng : ja;
 const V = (name,body={}) => act("motion/"+name,body);
 const videoView = s => viewByCut.get(pid+"/"+s.id) || boardView;
 const videoSrc = id => mediaURL("/videos/"+id+".mp4");
 function modeName(mode) {
+  if(mode==="slow")return tr("スロー 0.5倍","Slow motion 0.5×");
   if(mode==="direct") return tr("完成・フル解像度8ステップ","Final · full-resolution 8 steps");
   if(mode==="image") return tr("静止画","Still image");
   if(mode==="rough") return tr("ラフ試写","Quick preview");
@@ -64,8 +77,35 @@ function videoHeader() {
   gpuInfo.classList.toggle("warn",!!v.gpu.blocked);
   if(v.gpu.blocked) gpuInfo.append(btn(tr("解放を再試行","Retry release"),async()=>{await V("resume"); await refresh(true);}));
 }
+function queueOrderDialog(){
+  const owner=pid,p=openDlg(tr("動画の生成順","Video queue order"));
+  const jobs=allScenes().flatMap(s=>s.clips||[]).filter(x=>x.status==="queued");
+  p.append(el("p","",tr("待機中  ","Waiting  ")+["2.5","2.3"].map(v=>"LTX "+v+" × "+jobs.filter(x=>x.model===v).length).join("  ·  ")));
+  const select=field(p,tr("この作品の生成順","Order for this project"),"","select");
+  select.append(option("auto",tr("自動（使用中のモデルを優先）","Auto (current model first)")),
+    option("2.5",tr("LTX 2.5を優先","LTX 2.5 first")),option("2.3",tr("LTX 2.3を優先","LTX 2.3 first")),
+    option("fifo",tr("予約順","First queued first")));
+  select.value=state.video.queuePolicy;
+  p.append(el("p","info",tr("実行中の処理は続け、次の取り出しから反映します。静止画や超解像をまたがず、同じモデル内では予約順を保ちます。",
+    "Changes apply to the next dispatch. Running jobs continue. Videos keep their order within each model and never jump past stills or upscales.")));
+  actions(p,btn(t("cancel"),closeDlg),btn(t("save"),async()=>{
+    if(owner!==pid)return;
+    await V("queue-policy",{policy:select.value});
+    closeDlg();await refresh(true);
+  },"primary"));
+}
 function boardDisplayControls() {
   const sort=$("boardSort"),filter=$("boardFilter"),simple=$("boardSimple");
+  const scene=$("sceneFilter");
+  $("sceneFilterLabel").hidden=boardView!=="video"||editMode;
+  if(scene.dataset.lang!==String(en)){
+    scene.replaceChildren(option("all",tr("全部","All")),option("final",tr("超解像未採用","No upscale")),
+      option("draft",tr("採用1パス以下","Pass 1 or below")),option("rough",tr("採用ラフ以下","Rough or below")),
+      option("none",tr("動画未採用","None adopted")));
+    scene.dataset.lang=String(en);
+  }
+  scene.value=boardDisplay.scene;
+  scene.onchange=()=>{boardDisplay.scene=scene.value;draw();$("rows").scrollTop=0;};
   const menuKey=boardView+":"+en;
   if(filter.dataset.menu!==menuKey) {
     filter.replaceChildren(option("all",tr("全部","All")));
@@ -113,13 +153,31 @@ function memoryDialog() {
     await V("release",{urls:picks.filter(x=>x[1].checked).map(x=>x[0])}); closeDlg(); await refresh(true);
   },"primary"));
 }
-function chooseInitialBundle() {
-  if(!pid)return newProject();
-  const target=pid,input=el("input");
+function startFromBundle(initial){
+  const owner=pid,input=el("input");
   input.type="file";input.accept=".zip";
   input.onchange=()=>perform(async()=>{
-    if(!input.files.length||pid!==target)return;
-    const result=await binary("bundle",input.files[0],target,{initial:"1"});
+    const file=input.files[0];
+    if(!file||owner!==pid)return;
+    const load=async()=>{
+      if(initial)return importPlanningZip(file,pid);
+      const target=pid, review=await binary("bundle",file,target,{preview:"1"});
+      if(pid!==target||review.current.scenes)throw Error(tr("空の作品で開いてください","Open in an empty project"));
+      await binary("bundle",file,target,{confirmation:review.confirmation});
+      if(pid!==target)return;
+      cutinBoard=false;closeDlg();await refresh(true);
+      toast(review.count+tr(" シーンの完成画像セットを読み込みました"," scenes imported from image set"));
+    };
+    if(pid)return load();
+    portableNewProject({name:file.name.replace(/\.zip$/i,"")},load);
+  });
+  input.click();
+}
+function chooseInitialBundle() {
+  return startFromBundle(true);
+}
+async function importPlanningZip(file,target){
+    const result=await binary("bundle",file,target,{initial:"1"});
     if(pid!==target)return;
     cutinBoard=false;
     await refresh(true);
@@ -132,8 +190,6 @@ function chooseInitialBundle() {
     for(const s of progress.unresolvedReferences)p.append(el("p","info",s.id+" · "+(s.f.image_bindings||s.f.reference_assets||tr("参照先を確認してください","Check reference assignment"))));
     if(!progress.audio)actions(p,btn(tr("原曲を登録","Add song audio"),()=>videoSettings("assets")));
     actions(p,btn(tr("閉じる","Close"),closeDlg,"primary"));
-  });
-  input.click();
 }
 function videoSettings(section="all", editingModel=null) {
   const v=state.video,c=v.cfg;
@@ -483,6 +539,8 @@ async function queueVideos(mode,entries,review=false,openSeeds=false,initial={},
     if(item.reference_changed)list.append(el("p","warn",tr("現在の人物参照と1パス生成時の条件が異なります。この候補の仕上げには元の参照画像・第1パスの結果を使います。",
       "This scene’s character reference differs from the saved pass 1. Finishing this candidate keeps its original reference and first-pass result.")));
     list.append(el("p","info",guideSummary(item)));
+    const scene=allScenes().find(s=>s.id===item.id);
+    if(scene?.frame_window&&!item.cutin_ms&&state.video.audioKey)auditionScene(list,scene);
     if(item.model_changed||item.input_changed||item.pair_changed||item.reference_changed||item.scale_changed||item.guide_changed||item.length_changed){
       if(item.length_changed)list.append(el("p","warn",tr("生成尺が変わっています。仕上げには保存済み1パスの尺を使います。","The requested length has changed. Finishing uses the saved first pass duration.")));
       if(item.pair_changed)list.append(el("p","warn",tr("現在の採用・入力方式と異なります。この候補を作ったときの画像で続けます。","The input selection has changed. Continuing uses this candidate’s original frames.")));
@@ -516,13 +574,13 @@ async function queueVideos(mode,entries,review=false,openSeeds=false,initial={},
 }
 function videoBatch(mode,all=false) {
   if(mode==="upscale") {
-    const scenes=boardScenes().filter(s=>s.upscale_source&&(all
+    const scenes=displayedScenes().filter(s=>s.upscale_source&&(all
       ?!s.upscales?.some(x=>x.source===s.upscale_source.job&&!x.stale&&["queued","running","done"].includes(x.status))
       :marked.has(s.id)));
     if(!scenes.length)throw Error(tr("超解像できる完成動画がありません","No final clips to upscale"));
     return upscaleDialog(scenes.map(s=>({id:s.id,source:s.upscale_source.job})));
   }
-  const entries=boardScenes().filter(s=>{
+  const entries=displayedScenes().filter(s=>{
     if(!all) return marked.has(s.id);
     const finish=mode==="project_final"||mode==="final";
     const resume=finish&&(mode==="final"||state.video.cfg.default_finish!=="direct")&&s.draft&&
@@ -717,6 +775,29 @@ function sceneBoundaryDialog(s){
   save.disabled=!!state.project?.readonly;actions(panel,btn(t("cancel"),closeDlg),save);
 }
 function scaleLabel(scale) {return scale==="max"?"MAX":(scale??1)+"×";}
+function auditionScene(panel,scene){
+  const {start,end,fps}=scene.frame_window;
+  const owner=pid,key=state.video.audioKey;
+  const bar=el("div","scene-audition"),audio=el("audio");
+  audio.controls=true;audio.preload="none";audio.hidden=true;
+  const play=source=>{
+    if(owner!==pid||key!==state.video.audioKey)return;
+    for(const other of $("dialog").querySelectorAll("audio"))other.pause();
+    audio.hidden=false;
+    audio.src="/api/boundary-audio?"+new URLSearchParams({pid:owner,key,fps,source,start,end,cut:scene.id});
+    for(const b of bar.querySelectorAll("button"))b.classList.toggle("on",b.dataset.source===source);
+    audio.play().catch(e=>{if(e.name!=="AbortError"&&audio.isConnected)toast(tr("試聴できません。音源と区間を確認してください","Check audio and scene timing."));});
+  };
+  for(const source of ["mix","vocals"]){
+    const b=btn("▶ "+(source==="mix"?tr("原音","Original"):tr("分離ボーカル","Vocals")),()=>play(source));
+    b.dataset.source=source;
+    if(source==="vocals"&&!state.video.vocals?.stem){
+      b.disabled=true;b.title=tr("ツール → 原曲のボーカル分離（Demucs）で作成します","Use Tools → Separate song vocals first.");
+    }
+    bar.append(b);
+  }
+  bar.append(audio);panel.append(bar);
+}
 function guideSummary(clip){
   return clip.cutin_ms?tr("カットイン · 無音 · ","Cut-in · Silent · ")+clip.cutin_ms/1000+" s":
     tr("歌唱ガイド音源 · ","Singing guide audio · ")+guideLabel(clip.use_vocals);
@@ -1004,6 +1085,7 @@ function refreshVideoDetail() {
 }
 
 function clipDialog(s,x) {
+  if(x.slow)return slowClipDialog(s,x);
   if(x.repair)return repairedClipDialog(s,x);
   const p=openDlg(s.id+" · "+(x.external?tr("取り込み動画","Imported video"):"LTX "+(x.model||"2.3")+" · "+modeName(x.generation_method||x.mode)));
   videoDetailProgress(p,s,x,"clips");
@@ -1013,7 +1095,7 @@ function clipDialog(s,x) {
     if(s.f.cutin_ms){
       p.append(el("p","info",tr("取り込んだ長さをそのまま使います。使用する範囲はMV編集で調整できます。",
         "This cut-in keeps the full imported duration. Trim the placement in MV edit.")));
-      actions(p,candidateDeleteButton("video",x),faceRepairButton(s,x));return;
+      actions(p,candidateDeleteButton("video",x),slowButton(x),faceRepairButton(s,x));return;
     }
     const fit=fitSelector(p,x.external.fit);
     const save=btn(t("save"),async()=>{
@@ -1022,12 +1104,12 @@ function clipDialog(s,x) {
     save.disabled=!!state.project?.readonly;
     const frame=lastFrameButton(s,x);
     fit.onchange=()=>{frame.disabled=fit.value!==x.external.fit||!s.frame_window||!!state.project?.readonly;};
-    actions(p,candidateDeleteButton("video",x),frame,faceRepairButton(s,x),save);return;
+    actions(p,candidateDeleteButton("video",x),frame,slowButton(x),faceRepairButton(s,x),save);return;
   }
   if(x.status==="done") {
     mediaPlayer(p,videoSrc(x.job));
     const buttons=[lastFrameButton(s,x)];
-    if(x.mode==="final")buttons.push(faceRepairButton(s,x));
+    if(x.mode==="final")buttons.push(slowButton(x),faceRepairButton(s,x));
     actions(p,...buttons);
   }
   if(x.status==="failed") {
@@ -1121,7 +1203,8 @@ function videoStrip(s,strip,candidates) {
       const pending=btn("",open,"pending video-pending");
       videoProgressContent(pending,x);box.append(pending);
     } else box.append(btn(t(({failed:"failed",cancelled:"cancelled"})[x.status]||x.status),open,"pending"));
-    const caption=x.repair?"LTX "+x.model+" · "+tr("完成動画 · 顔補修","Final clip · Face repair"):
+    const caption=x.slow?modeName("slow")+" · "+x.slow.cut:
+      x.repair?"LTX "+x.model+" · "+tr("完成動画 · 顔補修","Final clip · Face repair"):
       x.external?tr("取り込み","Imported")+" · "+x.external.path.split("/").pop():
       "LTX "+(x.model||"2.3")+(x.end_still?" · FLF2V":x.t2v?" · T2V":" · I2V")+(x.reference?.enabled?(x.reference.face_id_guidance!=null?" · Best Face ID":" · MSR"):"")+" · "+mode+" · …"+String(x.seed).slice(-5);
     box.append(el("small","",caption));
@@ -1134,9 +1217,9 @@ function videoStrip(s,strip,candidates) {
     if(stats.length) box.append(el("small","",stats.join(" · ")));
     if(x.stale) box.append(el("small","warn",tr("旧タイミング・音源","Old timing or audio")));
     if(x.timing_fit) box.append(el("small","",timingFitText(x.timing_fit,x)));
-    if(!x.external && !x.repair && (!!x.t2v!==!!s.t2v||!!x.end_still!==!!s.flf2v)) box.append(el("small","warn",tr("入力方式を変更済み","Input mode changed")));
+    if(!x.external && !x.repair && !x.slow && (!!x.t2v!==!!s.t2v||!!x.end_still!==!!s.flf2v)) box.append(el("small","warn",tr("入力方式を変更済み","Input mode changed")));
     else if(x.end_still&&(x.end_still!==s.end_chosen||x.source!==s.chosen)) box.append(el("small","warn",tr("開始・終了画像の採用を変更済み","First/last selection changed")));
-    else if(!x.external && !x.repair && s.chosen && x.source!==s.chosen) box.append(el("small","warn",tr("開始画像が別候補","Different starting still")));
+    else if(!x.external && !x.repair && !x.slow && s.chosen && x.source!==s.chosen) box.append(el("small","warn",tr("開始画像が別候補","Different starting still")));
     if(x.changed) box.append(el("small","warn",tr("生成条件に変更あり","Settings or prompt changed")));
     if(x.status==="done"&&x.mode==="draft"&&!x.cached) box.append(el("small","warn",tr("仕上げには1パスの再生成が必要","Re-run pass 1 to finish")));
     if(x.status==="failed") box.append(el("small","warn",x.detail));

@@ -102,7 +102,11 @@ class WorkflowGuide {
     const help=el("p","info",tr("進捗はこのプロジェクトの記録から表示しています。どの工程の操作も、ほかの工程の完了を待つ必要はありません。","Progress reflects this project's records. You can work in any stage without completing the others first."));p.append(help);
     const actionsBox=el("div","actions workflow-actions");p.append(actionsBox);
     const add=(ja,eng,fn,needsProject=false)=>{const b=btn(tr(ja,eng),fn);b.disabled=needsProject&&!pid;actionsBox.append(b);return b;};
-    const planningZip=()=>{const b=add("初回制作ZIPを読み込む","Import planning ZIP",chooseInitialBundle,true);if(this.data.project?.readonly)b.disabled=true;};
+    const planningZip=()=>{
+      const b=add("初回制作ZIPを読み込む","Import planning ZIP",chooseInitialBundle,true);
+      b.disabled=!!this.data.project?.readonly;
+      if(!this.data.cuts.length)add("完成画像セットZIPを開く","Open image set ZIP",()=>startFromBundle(false)).disabled=b.disabled;
+    };
     const control=(ja,eng,id)=>add(ja,eng,()=>{closeDlg();$(id).click();},true);
     const board=mode=>{closeDlg();changeView(mode);$("rows").focus();};
     if(index===0){add("新規プロジェクト","New project",newProject);planningZip();}

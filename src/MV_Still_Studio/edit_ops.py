@@ -1,4 +1,5 @@
 """Non-destructive, frame-based changes to one saved layout."""
+from collections import Counter
 from dataclasses import replace
 from functools import lru_cache
 import json
@@ -14,8 +15,8 @@ import scene_transition
 
 
 @lru_cache(maxsize=128)
-def _duration(path, size, mtime):
-    return media.video_info(path)["duration"]
+def _video_info(path, size, mtime):
+    return media.video_info(path)
 
 
 def material(s, c, pid, edit, job):
@@ -59,7 +60,7 @@ def material(s, c, pid, edit, job):
     duration = None
     if not image:
         stat = path.stat()
-        duration = _duration(path, stat.st_size, stat.st_mtime_ns)
+        duration = _video_info(path, stat.st_size, stat.st_mtime_ns)["duration"]
         if "cutin_ms" in fields:
             window = (0, round(duration * edit.fps))
     handles = media.available_handles(path, snap.get("handles")) if video else {}
@@ -168,9 +169,69 @@ def _gap(edit, body):
     raise ValueError("隙間の位置と補完方法を確認 / Invalid gap or fill mode")
 
 
+def swap_stage(s, c, pid, edit, stage):
+    """Follow the exact take's lineage. Never substitute a different performance."""
+    if stage not in ("upscale", "final"):
+        raise ValueError("Invalid finishing stage")
+    pairs = {}
+    for src, dst, raw in c.execute("""SELECT p.source,p.job,json_extract(p.snap,'$.source_window') FROM post_jobs p
+            JOIN cuts c ON c.pid=p.pid AND c.id=p.cut
+            WHERE p.pid=? AND p.status='done' AND p.kind='clip'
+            ORDER BY (p.job IS c.upscale_pick) DESC,p.n DESC""", (pid,)):
+        # The upscale may already contain a boundary adjustment. Map the
+        # original frames using its frozen window, independent of later edits.
+        window = json.loads(raw) if raw else None
+        if window and window["fps"] != edit.fps:
+            continue
+        delta = window["target"][0] - window["origin"][0] if window else 0
+        if stage == "final":
+            src, dst, delta = dst, src, -delta
+        pairs.setdefault(src, []).append((dst, delta))
+    before = "final" if stage == "upscale" else "upscale"
+    layers = list(edit.placements)
+    changed, skipped, sizes = 0, [], Counter()
+    for i, p in enumerate(layers):
+        if p.source.stage != before:
+            continue
+        for job, delta in pairs.get(p.source.job, ()):
+            try:
+                scene, src = material(s, c, pid, edit, job)
+            except (ValueError, OSError):
+                continue
+            if scene != p.scene or src.stage != stage:
+                continue
+            offset = p.source_in - delta
+            candidate = replace(p, source=src, source_in=offset)
+            start, end = et.frames(p, edit.fps)
+            lo, hi = et.bounds(candidate, edit.fps)
+            if lo <= offset and offset + end - start <= hi:
+                if stage == "upscale":
+                    path = project_store.current().paths.resolve(src.path)
+                    stat = path.stat()
+                    info = _video_info(path, stat.st_size, stat.st_mtime_ns)
+                    sizes[info["width"], info["height"]] += 1
+                layers[i] = candidate
+                changed += 1
+                break
+        else:
+            skipped.append(p.scene)
+    if not changed:
+        raise ValueError("差し替えられる同一テイクの素材がありません。ファイルと尺を確認してください / No matching footage with enough frames")
+    direction = "完成 → 超解像 / Final → Upscale" if stage == "upscale" else "超解像 → 完成 / Upscale → Final"
+    size = sizes.most_common(1)[0][0] if sizes else tuple(video_format.project_size(video_format.read_project(c, pid)[0]))
+    warnings = [f"{direction} · {changed}", f"編集サイズ / Edit size · {size[0]} × {size[1]}"]
+    if len(sizes) > 1:
+        warnings.append("混在するため差し替えで最多の解像度を使用 / Mixed sizes. Using the most common replacement size.")
+    if skipped:
+        warnings.append(f"対応素材なし・尺不足のため維持 / Unchanged ({len(skipped)}) · " + ", ".join(dict.fromkeys(skipped)))
+    return replace(edit, placements=tuple(layers), size=size), "", warnings
+
+
 def change(s, c, pid, edit, policy, body):
     """A draft and a commit go through identical validation. No media is written."""
     action = body["action"]
+    if action == "swap-stage":
+        return swap_stage(s, c, pid, edit, body.get("stage"))
     target = next((p for p in edit.placements if p.id == body.get("cut")), None)
     layers = list(edit.placements)
     warnings = []

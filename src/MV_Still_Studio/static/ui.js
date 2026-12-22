@@ -33,6 +33,8 @@ const words = {
   empty: ["スキルの制作セットから始める", "Start with the skill's planning ZIP"],
   emptytext: ["ZIPを選ぶとカット表・MV用SRT・シーンの参照画像をまとめて登録できます。", "Load the cut sheet, MV SRT and scene references together."],
   first: ["初回制作ZIPを読み込む", "Import planning ZIP"],
+  startImages: ["完成画像セットZIPを開く","Open image set ZIP"],
+  sceneFilter: ["シーン","Scenes"],
   count: ["候補数 / シーン", "Takes per scene"],
   selectedrun: ["選択シーンを生成", "Generate selected"],
   allrun: ["全シーンを生成", "Generate all"],
@@ -275,7 +277,7 @@ async function refresh(force = false) {
   }
   const snapshot = JSON.stringify(s);
   if (snapshot === lastState && !force) return;
-  if(state?.pid!==s.pid)cutinBoard=!s.cuts.length&&!!s.cutins?.length;
+  if(state?.pid!==s.pid){cutinBoard=!s.cuts.length&&!!s.cutins?.length;boardDisplay.scene="all";}
   state = s;
   const activeIds=new Set(boardScenes().map(c=>c.id));
   marked=new Set([...marked].filter(id=>activeIds.has(id)));
@@ -322,6 +324,14 @@ function boardTabs(){
     tabs.append(create);
   }
 }
+function cutinUpgrade(panel){
+  if(state.project?.format_version!==1)return null;
+  panel.append(el("p","warn",tr("作成すると、この作品はv2.6で開けなくなります。更新前のDBと作品マーカーを _studio/before-v3 に退避します。",
+    "Creation upgrades this project in place. v2.6 cannot reopen it. The previous database and marker are backed up under _studio/before-v3.")));
+  const label=el("label","checkline"),agree=el("input");agree.type="checkbox";
+  label.append(agree,document.createTextNode(tr("作品形式を更新する","Upgrade this project")));panel.append(label);
+  return agree;
+}
 function cutinDialog(scene=null){
   if(editMode&&manualEdit.draft)return manualEdit.guard(()=>cutinDialog(scene));
   const upgrade=state.project?.format_version===1;
@@ -351,13 +361,7 @@ function cutinDialog(scene=null){
     panel.append(el("p","info",tr("作成後、静止画・動画の生成や素材の取り込みができます。","Generate or import stills and clips after creating this entry.")));
   }else panel.append(el("p","info",tr("生成尺を変更しても、予約済みの処理、取り込んだ動画、過去の候補、MV編集の配置は維持します。",
     "Changing length keeps queued jobs, imported clips, existing takes and placements.")));
-  let agree;
-  if(upgrade){
-    panel.append(el("p","warn",tr("作成すると、この作品はv2.6で開けなくなります。更新前のDBと作品マーカーを _studio/before-v3 に退避します。",
-      "Creation upgrades this project in place. v2.6 cannot reopen it. The previous database and marker are backed up under _studio/before-v3.")));
-    const label=el("label","checkline");agree=el("input");agree.type="checkbox";
-    label.append(agree,document.createTextNode(tr("作品形式を更新する","Upgrade this project")));panel.append(label);
-  }
+  const agree=cutinUpgrade(panel);
   const save=btn(scene?t("save"):tr("作成","Create"),async()=>{
     if(!length.reportValidity()||agree&&!agree.checked)return;
     const result=await V("cutin-save",{cut:scene?.id,name:name.value,duration_ms:Math.round(length.valueAsNumber*1000),
@@ -410,7 +414,7 @@ function sceneRowKey(s) {
   const structural=x=>x.status==="running"?{...x,detail:""}:x;
   const view={...s,clips:(s.clips||[]).map(structural),upscales:(s.upscales||[]).map(structural)};
   const mode=videoView(s);
-  return JSON.stringify([en,mode,boardDisplay.sort,boardDisplay.filter[mode],boardDisplay.simple,marked.has(s.id),!!state.project?.readonly,state.video?.roughSize,state.video?.cfg?.default_finish,view]);
+  return JSON.stringify([en,mode,boardDisplay.sort,boardDisplay.filter[mode],boardDisplay.simple,marked.has(s.id),!!state.project?.readonly,state.video?.audioKey,state.video?.roughSize,state.video?.cfg?.default_finish,view]);
 }
 function reconcileRows(board,nodes) {
   // Keep unchanged rows attached: even reattaching the same <video> reloads it.
@@ -420,7 +424,7 @@ function reconcileRows(board,nodes) {
 }
 function updateSceneRows(projectChanged) {
   const board=$("rows"),existing=new Map(projectChanged?[]:[...board.children].map(n=>[n.dataset.cut,n]));
-  const nodes=boardScenes().map(s=>{
+  const nodes=displayedScenes().map(s=>{
     const key=sceneRowKey(s);let row=existing.get(s.id);
     if(!row||row.boardKey!==key){row=sceneRow(s);row.boardKey=key;}
     const progress=new Map([...(s.clips||[]),...(s.upscales||[])].map(x=>[x.job,x]));
@@ -432,6 +436,7 @@ function updateSceneRows(projectChanged) {
     return row;
   });
   reconcileRows(board,nodes);
+  if(!nodes.length&&boardScenes().length)board.append(el("p","info",tr("該当するシーンはありません。シーンの絞り込みを変更してください。","No matching scenes. Change the scene filter.")));
 }
 function draw() {
   if(typeof studioLifecycle!=="undefined" && studioLifecycle!=="running") return;
@@ -454,6 +459,11 @@ function draw() {
     active = all.filter(x => x.status === "running").length;
   $("summary").textContent = [n + " " + t("summary"), boardScenes().reduce((n,s)=>n+s.takes.filter(x=>x.image).length,0) + " " + t("takes"), choices + " / " + n + " " + t("adopted")].join("   ·   ");
   if(cutinBoard&&!n)$("summary").textContent=tr("「＋ 作成」で素材を追加","Use ＋ New to add footage");
+  if(sceneFiltered()){
+    const visible=new Set(displayedScenes().map(s=>s.id));
+    marked=new Set([...marked].filter(id=>visible.has(id)));
+    $("summary").textContent=visible.size+" / "+n+tr(" シーン表示"," scenes shown");
+  }
   const hasScenes=!!allScenes().length;
   $("empty").hidden = !pid || hasScenes;
   drawProjectHome();
@@ -465,6 +475,10 @@ function draw() {
   $("allrun").disabled = !boardScenes().some(s=>!s.t2v);
   if(boardScenes().some(s=>s.t2v)) $("allrun").textContent=tr("画像を使う全シーンを生成","Generate all scenes using stills");
   $("queue").textContent = queued || active ? [active + " " + t("active"), queued + " " + t("queue")].join(" · ") : "";
+  if(queued&&!state.project?.readonly&&allScenes().some(s=>s.clips?.some(x=>x.status==="queued"&&!x.slow))){
+    const order=btn(tr("生成順…","Order…"),queueOrderDialog);
+    order.id="queueOrder";$("queue").append(" ",order);
+  }
   $("stop").hidden = !queued;
   $("settings").classList.toggle("online", verified);
   const scrollers = new Map([...$("rows").querySelectorAll(".strip")].map(x => [x.dataset.id, x.scrollLeft]));
@@ -485,7 +499,8 @@ function draw() {
 }
 function selection() {
   const all = $("allcheck");
-  all.checked = boardScenes().length > 0 && marked.size === boardScenes().length;
+  const shown=displayedScenes().length;
+  all.checked = shown > 0 && marked.size === shown;
   all.indeterminate = marked.size > 0 && !all.checked;
   $("selected").textContent = marked.size + t("picked");
   $("batch").disabled = !boardScenes().some(s=>marked.has(s.id)&&!s.t2v);
@@ -516,8 +531,12 @@ function sceneRow(s) {
   const meta=el("div","scene-meta");
   const desc = el("div", "description", extra?(video?s.f.video_prompt:s.f.image_prompt)||tr("生成または素材を取り込み","Generate or import footage"):s.f.shot_ja || s.f.image_prompt);
   desc.title = desc.textContent;
+  const timing=extra?"":sceneTiming(s.f.start_ms,s.f.end_ms);
   meta.append(desc,extra?btn(tr("生成尺 ","Length ")+s.f.cutin_ms/1000+" s",()=>cutinDialog(s),"cutin-length"):
-    el("span", "timing", sceneTiming(s.f.start_ms, s.f.end_ms)));
+    video&&s.frame_window&&state.video.audioKey?btn("♫ "+timing,()=>{
+      const p=openDlg(s.id+" · "+tr("音源を試聴","Audition audio")+" · "+timing);
+      auditionScene(p,s);actions(p,btn(t("cancel"),closeDlg));
+    },"timing audition-button"):el("span", "timing", timing));
   const tools = el("div", "rowtools");
   sceneControls(s,video,utilities,tools);
   rail.append(top,meta,tools);
@@ -581,7 +600,7 @@ function stillGenerationInfo(tk) {
   if (importedOnly) return source ? [source.split(/[\\/]/).pop()] : [];
   const model = tk.profile===GPT_IMAGE ? "GPT 2.6 · "+gptName(tk.api_model,tk.quality) : tk.profile ? profileName(tk.profile) : tr("モデル未記録", "Model not recorded");
   const size = tk.width && tk.height ? tk.width + "×" + tk.height : "";
-  const refs = tk.ref_count == null ? tr("参照未記録", "Refs not recorded")
+  const refs = tk.edit_source ? tr("画像修正", "Image edit") : tk.ref_count == null ? tr("参照未記録", "Refs not recorded")
     : tk.ref_count === 0 ? tr("参照なし", "No refs") : tr("参照 " + tk.ref_count + "枚", "Refs: " + tk.ref_count);
   let time = "";
   if (tk.elapsed_ms != null) {
@@ -671,11 +690,13 @@ async function pick(s, tk, role="start") {
 }
 async function generate(ids, fixed = null, sceneUpdate = null,role="start",endUpdate=null) {
   const count = fixed ? 1 : Number($("count").value);
+  return submitImageGeneration({ids,count,fixed,role,scene_update:sceneUpdate,end_update:endUpdate});
+}
+async function submitImageGeneration(args) {
   const projectId=pid;
-  const args={ids,count,fixed,role,scene_update:sceneUpdate,end_update:endUpdate};
   let reply=await act("generate",args);
   if(reply.gpt_quote){
-    if(projectId!==pid||!gptConfirm(reply.gpt_quote))return false;
+    if(projectId!==pid||!gptConfirm(reply.gpt_quote,!!args.edit_image))return false;
     reply=await act("generate",{...args,gpt_confirm:reply.gpt_quote.digest});
     if(reply.gpt_quote)throw Error(tr("条件が変わりました。再確認してください","Conditions changed. Please review again."));
   }
@@ -703,17 +724,54 @@ function confirmRun(ids) {
     closeDlg();
   }, "primary"));
 }
+function stillPreview(p,s,tk) {
+  const a=el("a"), im=el("img","bigimg");
+  a.href=mediaURL("/img/"+tk.image);
+  a.target="_blank";
+  im.src=a.href;
+  im.alt=s.id+" "+takeNo(s,tk);
+  a.append(im);
+  p.append(a);
+  return im;
+}
+function editStillDialog(s,tk) {
+  const projectId=pid;
+  const p=openDlg(s.id+" · "+takeNo(s,tk)+" · "+tr("この画像を修正","Edit this image"));
+  stillPreview(p,s,tk).style.maxHeight="32vh";
+  const model=field(p,tr("修正に使うモデル","Editing model"),"","select");
+  for(const profile of [GPT_IMAGE,QWEN21]) model.append(option(profile,profileName(profile)));
+  model.value=(tk.profile || s.f.image_profile)===GPT_IMAGE ? GPT_IMAGE : QWEN21;
+  const prompt=field(p,tr("修正指示","Edit instruction"),"","textarea");
+  prompt.placeholder=tr("例：右上の看板だけを消して、周囲と同じ白い壁にしてください。","For example, remove only the sign at the top right and extend the white wall behind it.");
+  p.append(el("p","info",tr("この画像1枚と修正指示だけを使います。指定した箇所以外も変わることがあります。元画像・採用・シーンの設定は変わりません。",
+    "Only this image and the instruction are used. Other details may also change. The original, selections and scene settings are preserved.")));
+  const note=el("p","info");
+  p.append(note);
+  model.onchange=()=>{note.textContent=model.value===GPT_IMAGE
+    ? tr("次に料金の目安を確認してから、OpenAIへ送信します。","Review the estimate before sending to OpenAI.")
+    : tr("静止画の設定で指定したComfyUIへ送信します。","Uses the ComfyUI server configured for still images.");};
+  model.onchange();
+  const run=btn(tr("修正版を1枚生成","Generate one edit"),async()=>{
+    if(pid!==projectId) return;
+    const edit={job:tk.job,profile:model.value,prompt:prompt.value.trim()};
+    model.disabled=prompt.disabled=true;
+    try {
+      if(await submitImageGeneration({ids:[s.id],count:1,edit_image:edit}) && run.isConnected) closeDlg();
+    } finally {
+      model.disabled=prompt.disabled=false;
+    }
+  },"primary");
+  prompt.oninput=()=>{run.disabled=!prompt.value.trim();};
+  prompt.oninput();
+  actions(p,btn(tr("戻る","Back"),()=>inspect(s,tk)),run);
+  prompt.focus();
+}
 async function inspect(s, tk) {
   const p = openDlg(s.id + " · " + takeNo(s, tk));
   if (tk.image) {
-    const a = el("a");
-    a.href = mediaURL("/img/" + tk.image);
-    a.target = "_blank";
-    const im = el("img", "bigimg");
-    im.src = a.href;
-    im.alt = s.id;
-    a.append(im);
-    p.append(a);
+    stillPreview(p,s,tk);
+    if(!state.project?.readonly && ["done","imported"].includes(tk.status))
+      actions(p,btn(tr("この画像を修正…","Edit this image…"),()=>editStillDialog(s,tk)));
   }
   const snap = await request("/api/take?job=" + tk.job);
   if (!$("dialog").open || $("dlgtitle").textContent !== s.id + " · " + takeNo(s, tk)) return;
@@ -738,7 +796,11 @@ async function inspect(s, tk) {
       p.append(el("strong","grouphead",lora.name+" · "+lora.strength),el("p","meta",[lora.file,lora.trigger].filter(Boolean).join("\n")));
     }
   }
-  if (snap.f) {
+  if (snap.edit_source) {
+    const source=s.takes.find(t=>t.job===snap.edit_source && t.image);
+    p.append(el("strong","grouphead",tr("修正指示","Edit instruction")),el("p","meta",snap.edit_instruction));
+    if(source) line(p,btn(tr("修正元を開く ","View original ")+takeNo(s,source),()=>inspect(s,source)));
+  } else if (snap.f) {
     for (const [label, value] of [[t("prompt"), snap.f.image_prompt], [t("editPrompt"), snap.f.image_edit_prompt], [t("assets"), (snap.names || []).join(" · ")]]) {
       if (value) p.append(el("strong", "grouphead", label), el("p", "meta", value));
     }
@@ -746,8 +808,8 @@ async function inspect(s, tk) {
   enhancementDetails(p,snap.anima ? ANIMA : QWEN21,snap.anima?.enhancer || snap.enhancer,
     snap.prompt_enhancement,snap.edit_prompt_enhancement);
   const buttons = [...(tk.profile===GPT_IMAGE?[]:[btn(diagnosticName(),()=>diagnosticsDialog(tk.job))]),candidateDeleteButton("image",tk)];
-  if (snap.f) buttons.push(btn(t("editTake"), () => tk.still_role==="end"?endDialog(s,snap,tk):edit(s, snap, tk)));
-  if ((tk.still_role==="end"?s.end_settings?.profile:s.f.image_profile)!==GPT_IMAGE && tk.seed !== null && tk.editseed !== null) buttons.push(btn(t("fixed"), async () => {
+  if (snap.f && !snap.edit_source) buttons.push(btn(t("editTake"), () => tk.still_role==="end"?endDialog(s,snap,tk):edit(s, snap, tk)));
+  if (!snap.edit_source && (tk.still_role==="end"?s.end_settings?.profile:s.f.image_profile)!==GPT_IMAGE && tk.seed !== null && tk.editseed !== null) buttons.push(btn(t("fixed"), async () => {
     await generate([s.id], [tk.seed, tk.editseed],null,tk.still_role==="end"?"end":"start");
     closeDlg();
   }));
@@ -1127,6 +1189,7 @@ $("settings").onclick = settings;
 $("new").onclick = newProject;
 $("import").onclick = importer;
 $("start").onclick = ()=>pid?chooseInitialBundle():portableNewProject();
+$("startImages").onclick = ()=>startFromBundle(false);
 $("refs").onclick = refsDialog;
 $("lang").onclick = () => {
   en = !en;
@@ -1143,7 +1206,7 @@ $("project").onchange = () => {
   else perform(() => switchTo(value));
 };
 $("allcheck").onchange = () => {
-  marked = $("allcheck").checked ? new Set(boardScenes().map(s => s.id)) : new Set();
+  marked = $("allcheck").checked ? new Set(displayedScenes().map(s => s.id)) : new Set();
   draw();
 };
 $("batch").onclick = () => confirmRun([...marked].filter(id=>!boardScenes().find(s=>s.id===id)?.t2v));

@@ -85,11 +85,6 @@ def check_graph(server, graph, info=None):
         raise ValueError("ComfyUIの不足ノード・モデル / Missing nodes or models:\n" + "\n".join(sorted(missing)))
 
 
-def project_pass2_seed(options):
-    return options.get("workflow_values", {}).get("node:219:189.noise_seed",
-                                                ltx_graph.TEMPLATE["219:189"]["inputs"]["noise_seed"])
-
-
 def stage(full, mode, key, job, *, pass2_strength=None, pass2_seed=None):
     graph = copy.deepcopy(full)
     expected = {FIRST:"SamplerCustomAdvanced", SECOND:"SamplerCustomAdvanced", SPLIT:"LTXVSeparateAVLatent",

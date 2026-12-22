@@ -231,7 +231,7 @@ def as_srt(cues):
     return "\n\n".join(f"{x['num']}\n{stamp(x['start'])} --> {stamp(x['end'])}\n{x['text']}" for x in cues)+"\n"
 
 
-def save_cutin(s, pid, body):
+def save_cutin(s, pid, body, *, on_create=None):
     """A production scene with its own duration, never a song cue."""
     import edit_store
     ctx = project_store.current()
@@ -273,6 +273,8 @@ def save_cutin(s, pid, body):
                 c.execute("INSERT INTO cuts(pid,id,ord,fields,bindings,prompt_defaults,t2v,flf2v,input_mode_set) "
                           "VALUES(?,?,?,?,'null',?,?,?,1)",
                           (pid,cid,order,s.dump(fields),s.dump(defaults),int(mode=="t2v"),int(mode=="flf2v")))
+                if on_create:
+                    on_create(c, cid)
             else:
                 c.execute("UPDATE cuts SET fields=? WHERE pid=? AND id=?", (s.dump(fields),pid,cid))
         edit_store.finish_v3(ctx, backup)

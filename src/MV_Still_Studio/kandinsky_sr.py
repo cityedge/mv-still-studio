@@ -2,6 +2,7 @@
 import json
 import uuid
 from fractions import Fraction
+from math import ceil
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
@@ -21,6 +22,18 @@ FILES = {
     "upscaler_x4": ("latent_upscale_models", "kandinsky6_sr_latent_upscaler_x4_bf16.safetensors"),
 }
 NODES = ("LoadVideo", LOADER, ENGINE, "SaveVideo")
+MAX_WINDOW = 121
+WINDOW_OVERLAP = 9  # Temporal cross-fade in KandinskySR, independent of spatial tile overlap.
+
+
+def window_frames(frames):
+    """Keep the original window count, using the shortest 8n+1 span that covers the clip."""
+    if frames <= MAX_WINDOW:
+        return MAX_WINDOW  # A single window is already padded to the actual aligned length by the node.
+    remaining = frames - WINDOW_OVERLAP
+    windows = ceil(remaining / (MAX_WINDOW - WINDOW_OVERLAP))
+    # Each window advances by a multiple of eight after the shared nine frames.
+    return WINDOW_OVERLAP + 8 * ceil(remaining / (8 * windows))
 
 
 def requirements(info, runtime=None):
@@ -100,7 +113,7 @@ def infer(server,models,input_path,input_key,scale,frames,work,report,cancelled)
         "1": {"class_type":"LoadVideo", "inputs":{"file":filename}},
         "2": {"class_type":LOADER, "inputs":models},
         "3": {"class_type":ENGINE, "inputs":{"models":["2",0],"video":["1",0],"scale":f"{scale:g}x",
-              "kernels":"fast","stitch":"latent","seed":1137,"overlap":0.2,"window_frames":121,"encoder":"h264 nvenc"}},
+              "kernels":"fast","stitch":"latent","seed":1137,"overlap":0.2,"window_frames":window_frames(frames),"encoder":"h264 nvenc"}},
         "4": {"class_type":"SaveVideo","inputs":{"video":["3",0],"filename_prefix":"MV_Still_Studio/SR_"+tag,
                                                 "format":"mp4","format.codec":"auto"}},
     }

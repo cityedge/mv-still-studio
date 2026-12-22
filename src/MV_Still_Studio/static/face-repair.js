@@ -28,7 +28,7 @@ function repairedClipDialog(scene, clip) {
   videoDetailProgress(p,scene,clip,"clips");
   if (clip.status === "done") {
     mediaPlayer(p, videoSrc(clip.job));
-    actions(p, lastFrameButton(scene, clip));
+    actions(p, lastFrameButton(scene, clip), slowButton(clip));
   }
   if (isQwenRepair(r)) {
     p.append(el("p", "info", "Qwen Image 2.1 + LTX " + clip.model + " · " +

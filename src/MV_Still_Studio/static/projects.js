@@ -114,7 +114,7 @@ function projectFolder(p,label,value="") {
   }));
   return n;
 }
-function portableNewProject(extra={}) {
+function portableNewProject(extra={},afterCreate=null) {
   const p=openDlg(t("new"));
   p.append(el("p","info",tr("このフォルダーにプロジェクトファイルと素材・生成物を保存します。フォルダーごと移動できます。",
     "This folder holds the project file, materials and generated media. Move the whole folder to relocate the project.")));
@@ -122,7 +122,10 @@ function portableNewProject(extra={}) {
   const folder=projectFolder(p,tr("保存先のプロジェクトフォルダー","Project folder"));
   actions(p,btn(t("make"),async()=>{
     const r=await projectAction("create",{...extra,name:name.value,folder:folder.value});
-    if(r){closeDlg();await switchTo(r.pid);}
+    if(r){
+      closeDlg();await switchTo(r.pid);
+      if(afterCreate&&pid===r.pid)await afterCreate();
+    }
   },"primary"));name.focus();
 }
 function portableOpenProject(initial="") {
@@ -151,7 +154,11 @@ function drawProjectHome() {
   const controls=el('div','actions');
   const open=btn(tr('プロジェクトを開く…','Open project…'),()=>portableOpenProject());open.id='homeOpen';
   const create=btn(tr('＋ 新規プロジェクト','＋ New project'),()=>portableNewProject(),'primary');create.id='homeNew';
-  controls.append(open,create);heading.append(titles,controls);home.append(heading);
+  const plan=btn(tr("企画ZIPから…","From planning ZIP…"),()=>startFromBundle(true));
+  const images=btn(tr("完成画像セットZIPから…","From image set ZIP…"),()=>startFromBundle(false));
+  plan.id="homePlan";images.id="homeImages";
+  controls.append(open,plan,images,create);
+  heading.append(titles,controls);home.append(heading);
   drawEnvironment(home);
   const grid=el('div','project-grid');grid.id='recentProjects';
   const recent=state.home?.recent||[];
@@ -212,6 +219,7 @@ function projectHeader() {
   Object.entries(labels).forEach(([id,label])=>$(id).textContent=label);
   $("projectSave").disabled=!p||readonly;
   $("start").disabled=readonly;
+  $("startImages").disabled=readonly;
   for(const id of ["projectSaveAs","projectClose","projectFolderShow","projectRequirements"])$(id).disabled=!p;
   $("projectSaveAs").disabled=!p||readonly;
   $("projectMaterials").disabled=!p||readonly;

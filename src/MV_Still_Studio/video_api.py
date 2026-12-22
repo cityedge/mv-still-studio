@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 from contextlib import closing, nullcontext
 from functools import partial
+from itertools import chain
 import tempfile
 import time
 import urllib.parse
@@ -21,6 +22,7 @@ import media
 import motion
 import vocal_stems
 import postprocess
+import slow_motion
 import upscale_stream
 import timeline
 import project_store
@@ -134,8 +136,17 @@ def post(s,h,path,query,raw):
     body=json.loads(raw)
     pid=body.get("pid","")
     op=path.rsplit("/",1)[-1]
+    if op=="queue-policy":
+        policy=body.get("policy")
+        if policy not in ("auto","fifo","2.3","2.5"):
+            raise ValueError("Invalid generation order")
+        with s.db() as c:
+            c.execute("INSERT OR REPLACE INTO video_queue_policy VALUES(?,?)",(s.project(c,pid),policy))
+        return {"policy":policy}
     if op=="cutin-save":
         return timeline.save_cutin(s,pid,body)
+    if op in ("slow-info","slow-create","slow-cancel","slow-retry"):
+        return slow_motion.operation(s,pid,op,body)
     if op in ("edit-plan", "edit-save"):
         import edit_store
         return edit_store.operation(s,pid,body,preview=op=="edit-plan")
@@ -409,7 +420,8 @@ def post(s,h,path,query,raw):
             if not row:
                 raise ValueError("Unknown clip")
             snap=json.loads(row["snap"])
-            if row["mode"]=="final" and snap.get("generation_method")!="direct" and "external" not in snap and "face_repair" not in snap and "pass2_seed" not in snap:
+            if row["mode"]=="final" and snap.get("generation_method")!="direct" and not any(
+                    key in snap for key in ("external","face_repair","slow","pass2_seed")):
                 # Older finals have no explicit pass-2 seed in their snapshot.
                 for job,filename in ((body["job"],"prompt.api.json"),(row["parent"],"full.json")):
                     if not job:
@@ -456,29 +468,59 @@ def work_one(s):
         raise
 
 
+def next_entry(c):
+    # Reorder only contiguous video jobs in one project. Keep stills and
+    # upscales in place, and FIFO within a model (including pass dependencies).
+    rows=c.execute("""SELECT * FROM (
+          SELECT 'image' AS family,job,created,n,pid FROM takes WHERE status='queued'
+          UNION ALL SELECT CASE WHEN json_extract(snap,'$.slow') IS NOT NULL THEN 'slow' ELSE 'video' END,
+                           job,created,n,pid FROM clips WHERE status='queued'
+          UNION ALL SELECT 'post',job,created,n,pid FROM post_jobs WHERE status='queued'
+          ) ORDER BY created,n""")
+    first=rows.fetchone()
+    if not first or first["family"]!="video":
+        return first
+    policy=motion.queue_policy(c,first["pid"])
+    if policy=="fifo":
+        return first
+    if policy=="auto":
+        active=gpu.status(c)
+        if active.get("family")!="video" or not active.get("model_key"):
+            return first
+        wanted=active["model_key"]
+    else:
+        wanted=policy
+    for item in chain((first,),rows):
+        if item["pid"]!=first["pid"] or item["family"]!="video":
+            break
+        cfg=json.loads(c.execute("SELECT snap FROM clips WHERE job=?",(item["job"],)).fetchone()[0])["config"]
+        if video_models.config_version(cfg)==wanted:
+            if policy!="auto" or project_store.runtime_config(cfg,"video")["url"]==active.get("server"):
+                return item
+    return first
+
+
 def dispatch_one(s):
     with s.db(read_only=True, timeout=0.2) as c:
-        entry=c.execute("""SELECT * FROM (
-          SELECT 'image' AS family,job,created,n FROM takes WHERE status='queued'
-          UNION ALL SELECT 'video',job,created,n FROM clips WHERE status='queued'
-          UNION ALL SELECT 'post',job,created,n FROM post_jobs WHERE status='queued'
-          ) ORDER BY created,n LIMIT 1""").fetchone()
+        entry=next_entry(c)
         if entry:
-            table={"image":"takes","video":"clips","post":"post_jobs"}[entry["family"]]
+            table={"image":"takes","video":"clips","slow":"clips","post":"post_jobs"}[entry["family"]]
             row=c.execute("SELECT * FROM "+table+" WHERE job=?",(entry["job"],)).fetchone()
     if entry:
         snap=json.loads(row["snapshot"] if table=="takes" else row["snap"])
         family=entry["family"]
-        if table=="post_jobs":
+        if family=="slow":
+            url=None
+        elif table=="post_jobs":
             url=snap.get("server")
         else:
             key="video" if table=="clips" else snap["config"].get("profile",comfy.QWEN21)
             url=None if key==gpt_image.PROFILE else project_store.runtime_config(snap["config"],key)["url"]
     else:
         family,url=None,None
-    cloud = family=="image" and snap["config"].get("profile")==gpt_image.PROFILE
+    bypass_gpu = family=="slow" or (family=="image" and snap["config"].get("profile")==gpt_image.PROFILE)
     handoff = None
-    if not cloud:
+    if not bypass_gpu:
         # GPU ownership is shared. Do not take a project write lock just to read
         # or update that shared state, including when reporting a busy endpoint.
         shared=project_store.MANAGER.app if project_store.MANAGER else project_store.current()
@@ -506,13 +548,15 @@ def dispatch_one(s):
     with s.db(timeout=0.2) as c:
         if not c.execute("UPDATE "+table+" SET status='running',detail='prepare',started_at=CAST(strftime('%s','now') AS INTEGER) WHERE job=? AND status='queued'",(job,)).rowcount:
             return False
-    with nullcontext() if cloud else diagnostics.capture(s.DATA/"jobs",row,family,url,handoff):
+    with nullcontext() if bypass_gpu else diagnostics.capture(s.DATA/"jobs",row,family,url,handoff):
         try:
             if table=="takes":
                 started = time.monotonic()
                 filename=s.render(row,url)
                 elapsed = round((time.monotonic() - started) * 1000)
                 s.update_job(table, job, status="done", image=filename, detail="", elapsed_ms=elapsed)
+            elif family=="slow":
+                slow_motion.render(s,row)
             elif table=="post_jobs":
                 postprocess.render(s,row)
             else:

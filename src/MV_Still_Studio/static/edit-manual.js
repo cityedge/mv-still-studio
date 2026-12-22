@@ -72,6 +72,7 @@ const manualEdit=(()=>{
         }
         if(plan.warnings.length&&!confirm(plan.warnings.join("\n")+"\n"+tr("この変更を確定しますか？","Apply these changes?")))return false;
         body.warnings=plan.warnings;
+        if(body.action==="swap-stage")body.token=plan.token;
       }
       const result=await V("edit-save",body);
       if(body.pid!==pid)return false;
@@ -112,8 +113,8 @@ const manualEdit=(()=>{
   }
   function seek(frame){
     stopTrial();timelinePreview.pause();
+    frame=Math.min(current().total-1,Math.max(0,frame));
     timelinePreview.seek(frame/fps());
-    reveal(frame);
   }
   function reveal(frame){
     const lane=$("editCanvas"),box=$("editScroll");
@@ -124,7 +125,7 @@ const manualEdit=(()=>{
   function select(p,jump=true){
     if(draft)return guard(()=>select(p,jump));
     selected=p.id;
-    if(jump)seek(p.start);
+    if(jump!==false)seek(jump===true?p.start:jump);
     renderControls();
     for(const row of $("editList").children)row.classList.toggle("selected",row.dataset.cut===selected);
     drawTracks();
@@ -299,7 +300,7 @@ const manualEdit=(()=>{
       window.removeEventListener("pointercancel",finish);
       if(e.type==="pointercancel"){draft=previous;repaint();return;}
       if(!moved){
-        if(!previous)select(p);
+        if(!previous)select(p,frameAt(e.clientX));
         else seek(frameAt(e.clientX));
         return;
       }
@@ -312,7 +313,7 @@ const manualEdit=(()=>{
   }
   function frameAt(x){
     const r=$("editCanvas").getBoundingClientRect();
-    return Math.max(0,Math.min(current().total-1,Math.round((x-r.left)*current().total/r.width)));
+    return Math.max(0,Math.min(current().total-1,Math.floor((x-r.left)*current().total/r.width)));
   }
   function drawTracks(){
     const canvas=$("editCanvas");
@@ -343,6 +344,21 @@ const manualEdit=(()=>{
       const node=span("edit-block"+(front?" front":"")+(active?" chosen":"")+(ghost?" pending":""),p.start,p.end,y);
       node.dataset.id=p.id||"pending";
       node.title=p.scene+"  "+time(p.start)+" – "+time(p.end)+"  ·  "+(p.end-p.start)+" f";
+      const src=p.preview_source||edit.cuts.find(q=>q.id===p.cut)?.preview_source;
+      if(src?.url){
+        const img=el("img","edit-block-thumb");
+        img.alt="";img.loading="lazy";img.draggable=false;
+        img.src=mediaURL(src.kind==="image"?src.url.replace("/img/","/thumb/"):
+          "/thumb/"+(src.mode==="upscale"?"upscaled":"videos")+"/"+src.job+".jpg");
+        img.onerror=()=>img.remove();
+        node.append(img);
+        // A long, shallow crop can hide the subject, particularly in vertical videos.
+        if((p.end-p.start)*px/count>=128){
+          const still=img.cloneNode();
+          still.className="edit-block-still";still.onerror=()=>still.remove();
+          node.append(still);
+        }
+      }
       node.append(el("span","",p.scene+(front?"":"  ▾")));
       if(!readonly()&&(!draft||ghost)){
         for(const edge of ["start","end"]){
@@ -351,7 +367,7 @@ const manualEdit=(()=>{
           node.append(grip);
         }
         node.onpointerdown=e=>drag(e,p);
-      }else if(!draft)node.onclick=()=>select(p);
+      }else if(!draft)node.onclick=e=>select(p,frameAt(e.clientX));
       if(!ghost&&draft?.cut===p.id)node.classList.add("was");
     }
     for(const p of items){
@@ -373,7 +389,7 @@ const manualEdit=(()=>{
     if(!draft)editBoundary.track(canvas,edit,y);
     canvas.style.height=(y+(draft?29:23))+"px";
     const line=el("div","edit-playhead");line.id="editCursor";
-    line.style.left=framePct(Math.min(count,Math.floor(timelinePreview.position*fps())));
+    line.style.left=framePct(Math.min(count,timelinePreview.position*fps()));
     canvas.append(line);
   }
   function footBin(){
@@ -388,7 +404,7 @@ const manualEdit=(()=>{
     list.append(search,entries);
     for(const item of footageEntries()){
       const b=btn("",()=>insert(item.job),"foot-source");
-      const label=item.scene.id+" · "+modeName(item.mode)+" · …"+item.job.slice(-5);
+      const label=item.scene.id+" · "+item.label+" · …"+item.job.slice(-5);
       b.title=label+"  "+(item.scene.f.lyric||item.scene.f.shot_ja||"");
       b.dataset.origin=item.scene.f.cutin_ms?"extra":"main";
       const img=el("img");img.loading="lazy";img.draggable=false;img.alt="";
@@ -450,12 +466,12 @@ const manualEdit=(()=>{
         "Clear all undo and redo history? Footage referenced only by history loses deletion protection. Files are kept.")))
         return save(command("clear-history",{confirm:true}),false);},locked||!!draft||!(edit.undo||edit.redo)),
       barButton("editFill",tr("空きに補充","Fill empty"),history("fill"),locked||!!draft),
-      btn("−",()=>scale(.5)),btn(tr("全曲","Fit"),()=>scale(0)),btn("＋",()=>scale(2)),toggleSnap,
+      btn("−",()=>scale(Math.SQRT1_2)),btn(tr("全曲","Fit"),()=>scale(0)),btn("＋",()=>scale(Math.SQRT2)),toggleSnap,
       btn("◀ 1f",()=>seek(head()-1)),btn("1f ▶",()=>seek(head()+1)),barButton("editEdges",tr("境界一覧","Boundaries"),()=>editBoundary.list(edit),!!draft||
         !(edit.switches.length||edit.gaps.length)),notice);
     if(!locked)bar.insertBefore(barButton("editBin",tr("素材パネル","Media bin"),()=>{bin=!bin;repaint();},!!draft,bin?"on":""),bar.children[2]);
     if(draft){
-      for(const b of [...bar.querySelectorAll("#arrangeEdit,#editMaterials"),...rows.querySelectorAll("button")])b.disabled=true;
+      for(const b of [...bar.querySelectorAll("#arrangeEdit,#editMaterials,#swapStage"),...rows.querySelectorAll("button")])b.disabled=true;
     }
     if(bin&&!draft&&!locked)bottom.append(footBin());
     bottom.append(rows);
@@ -465,13 +481,13 @@ const manualEdit=(()=>{
     box.scrollLeft=scroll;
     rows.querySelectorAll(".edit-row").forEach(row=>row.classList.toggle("selected",row.dataset.cut===selected));
   }
-  function cursor(seconds){
+  function cursor(seconds,follow=false){
     if(!editMode||!current())return;
     const line=$("editCursor");
     if(line){
-      const frame=Math.floor(seconds*fps());
+      const frame=Math.min(current().total,seconds*fps());
       line.style.left=framePct(frame);
-      if(timelinePreview.running&&timelinePreview.follow.checked)reveal(frame);
+      if(follow)reveal(frame);
     }
   }
   function tick(time){

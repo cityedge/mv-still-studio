@@ -17,11 +17,12 @@ function gptLinks(p){
   gptLink(links,"settings/organization/billing/",tr("請求履歴","Billing"));
   p.append(links);
 }
-function gptConfirm(q){
+function gptConfirm(q,editing=false){
   const c=q.config, name=gptName(c.model,c.quality);
   return confirm([
     "GPT Image 2.6 · "+name+" · "+c.still_size.join(" × "),
     tr("対象 ","Scenes ")+q.scenes.slice(0,10).join(", ")+(q.scenes.length>10?" …":""),
+    editing ? tr("修正版1枚・修正元の画像1枚","1 edit from 1 source image") :
     tr("生成 "+q.count+"枚、入力画像 延べ"+q.refs+"枚（開始画像を含む場合があります）",
        q.count+" outputs, "+q.refs+" image inputs including any paired first frames"),
     tr("出力分の概算 ","Estimated output cost ")+"$"+q.output_usd.toFixed(4)+tr(" ＋ 文章・画像の入力料金"," + text and image input costs"),

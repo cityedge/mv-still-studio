@@ -42,6 +42,7 @@ def init(c,root):
         "CREATE TABLE IF NOT EXISTS clips(n INTEGER PRIMARY KEY,pid TEXT,cut TEXT,job TEXT UNIQUE,mode TEXT,parent TEXT,status TEXT,snap TEXT,detail TEXT DEFAULT '',cache TEXT DEFAULT '',created INTEGER)",
         "CREATE TABLE IF NOT EXISTS exports(job TEXT PRIMARY KEY,pid TEXT,mode TEXT,status TEXT,detail TEXT)",
         "CREATE TABLE IF NOT EXISTS gpu_state(id INTEGER PRIMARY KEY,value TEXT)",
+        "CREATE TABLE IF NOT EXISTS video_queue_policy(pid TEXT PRIMARY KEY, policy TEXT NOT NULL)",
     ):
         c.execute(sql)
     c.execute("""INSERT OR IGNORE INTO gpu_state VALUES(1,'{"pending":[],"blocked":false}')""")
@@ -57,6 +58,8 @@ def init(c,root):
         c.execute("ALTER TABLE clips ADD COLUMN elapsed_ms INTEGER")
     if "started_at" not in {r[1] for r in c.execute("PRAGMA table_info(clips)")}:
         c.execute("ALTER TABLE clips ADD COLUMN started_at INTEGER")
+    c.execute("UPDATE clips SET status='failed',detail='補間が中断されました / Interpolation interrupted' "
+              "WHERE status='running' AND json_extract(snap,'$.slow') IS NOT NULL")
     c.execute("UPDATE clips SET status='failed',detail='停止前の実行 / Interrupted. Check ComfyUI history.' WHERE status='running'")
     c.execute("UPDATE exports SET status='failed',detail='中断 / Interrupted' WHERE status='running'")
     postprocess.init(c,root)
@@ -325,8 +328,9 @@ def generation_plan(c,pid,body,root):
             if reference.get("enabled") and video_models.config_version(snap["config"]) == "2.5":
                 snap["video_reference"]=video_reference.finish_reference(
                     reference,video_reference.settings(row),cfg["models"]["2.5"]["options"])
-            saved_seed=ltx_config.saved_pass2_seed(root/"jobs"/parent/"full.json")
-            snap["pass2_seed"]=saved_seed if saved_seed is not None else video_models.require_ltx().project_pass2_seed(snap["config"]["options"])
+            # Keep review tokens stable. The original graph is a pass 1 checkpoint,
+            # not a request to reuse its pass 2 noise.
+            snap["pass2_seed"]=None
             saved_cfg=snap["config"]
             guide_changed=vocal_stems.guide_changed(snap,vocal_stems.selected(row),stem_state)
             scale_changed=(saved_cfg.get("render_scale",1)!=scene_cfg["render_scale"]
@@ -393,7 +397,7 @@ def generation_plan(c,pid,body,root):
         if rough_id:
             entries[-1]["pair_changed"] = (flf!=first_last(row) or (flf and (end!=row["end_chosen"] or still!=row["chosen"])))
         if mode=="final":
-            snap["pass2_seed"]=video_models.require_ltx().project_pass2_seed(scene_cfg["options"])
+            snap["pass2_seed"]=None
             unused=[]
             for r in c.execute("SELECT job,snap FROM clips WHERE pid=? AND cut=? AND mode='draft' AND status='done' ORDER BY n",(pid,cid)):
                 saved=json.loads(r["snap"])
@@ -450,6 +454,15 @@ def confirm_generation(plan,body):
         raise ValueError("未採用の1パス候補があります。生成内容の確認が必要です / Review existing unadopted pass-1 candidates: "+", ".join(x["id"] for x in plan["warnings"]))
 
 
+def queue_policy(c,pid):
+    # Older projects may be opened read-only before schema initialization.
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='video_queue_policy'").fetchone():
+        row=c.execute("SELECT policy FROM video_queue_policy WHERE pid=?",(pid,)).fetchone()
+        if row:
+            return row[0]
+    return "auto"
+
+
 def decorate(c,pid,cuts,root):
     cfg,audio,name=project(c,pid)
     stem_state=vocal_stems.status(c,pid,audio,root)
@@ -489,6 +502,10 @@ def decorate(c,pid,cuts,root):
         if handles:card["handles"]=handles
         if r["status"] == "running":
             card["started_at"] = r["started_at"] if "started_at" in r.keys() else None
+        if "slow" in snap:
+            s["clips"].append({**card,"slow":snap["slow"],"size":snap["slow"]["size"],
+                               "detail":r["detail"],"elapsed_ms":r["elapsed_ms"],"stale":False})
+            continue
         if "face_repair" in snap:
             repair = snap["face_repair"]
             if repair.get("method") in face_repair.METHODS.values() and "qwen_prompt" not in repair:
@@ -538,7 +555,8 @@ def decorate(c,pid,cuts,root):
     pass1_sizes={scale:ltx_config.pass1_dimensions({**cfg,"render_scale":scale}) for scale in ltx_config.render_scales(cfg)}
     last_shift=c.execute("SELECT json_extract(previous,'$.moves[#-1]') FROM timelines WHERE pid=?",(pid,)).fetchone() if undo else None
     return {"cfg":cfg,"resolutionPresets":ltx_config.RESOLUTION_PRESETS,"pass1Sizes":pass1_sizes,"roughSize":ltx_config.rough_dimensions(cfg),"audio":name,"audioKey":audio,"revision":rev,"srtPath":path,"undo":undo,"undoBoundary":json.loads(last_shift[0])[:2] if last_shift and last_shift[0] else None,"exports":exports,"final_output":final_output,"gpu":gpu.status(c),
-            "postprocess":post,"vocals":stem_state,"faceRepairPrompts":face_repair.prompt_defaults()}
+            "postprocess":post,"vocals":stem_state,"faceRepairPrompts":face_repair.prompt_defaults(),
+            "queuePolicy":queue_policy(c,pid)}
 
 
 def enqueue(c,pid,body,root,checked_cfg=None):
@@ -561,6 +579,8 @@ def enqueue(c,pid,body,root,checked_cfg=None):
                 draft={**snap,"video_reference":video_reference.for_stage(snap["video_reference"],"draft")}
                 draft.pop("pass2_seed")
                 parent=insert(cid,"draft",None,draft)
+        if mode=="final" and snap["pass2_seed"] is None:
+            snap["pass2_seed"]=secrets.randbelow(2**53)
         insert(cid,"final" if mode=="direct" else mode,parent,snap,entry.get("timing_fit"))
     return {"count":len(plan["entries"])}
 
