@@ -6,8 +6,10 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import wave
 import zipfile
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
@@ -15,10 +17,68 @@ import scene_color
 from sr_delivery import delivery_args
 
 
-def run(tool,args):
+class ExportCancelled(Exception):
+    pass
+
+
+class ExportProcesses:
+    """Only the file writers owned by one export, including both render workers."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.children = set()
+        self.stopped = False
+
+    def check(self):
+        if self.stopped:
+            raise ExportCancelled
+
+    def attach(self, child):
+        with self.lock:
+            self.check()  # cancellation may have raced with Popen
+            self.children.add(child)
+
+    def detach(self, child):
+        with self.lock:
+            self.children.discard(child)
+
+    def stop(self):
+        with self.lock:
+            self.stopped = True
+            for child in self.children:
+                if child.poll() is None:
+                    child.kill()
+
+
+def run(tool,args,*,on_frame=None,processes=None):
     exe = shutil.which(tool)
     if not exe:
         raise ValueError(tool+" がPATHに必要です / Install FFmpeg and ffprobe on PATH")
+    if on_frame is not None or processes is not None:
+        # Only file-output FFmpeg commands opt in. Keep stderr separate so even
+        # verbose diagnostics cannot block the progress pipe.
+        command=[exe,"-hide_banner","-v","error","-nostats","-progress","pipe:1",*map(str,args)]
+        if processes:
+            processes.check()
+        with tempfile.TemporaryFile() as errors, subprocess.Popen(command,stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,stderr=errors,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as child:
+            try:
+                if processes:
+                    processes.attach(child)
+                for line in child.stdout:
+                    if on_frame and line.startswith(b"frame=") and line[6:].strip().isdigit():
+                        on_frame(int(line[6:]))
+                code=child.wait()
+                if processes:
+                    processes.check()
+                if code:
+                    errors.seek(max(0,errors.tell()-6000))
+                    raise ValueError(tool+" · "+errors.read().decode("utf-8","replace")[-1500:])
+            finally:
+                if processes:
+                    processes.detach(child)
+                if child.poll() is None:
+                    child.kill()
+        return b""
     p = subprocess.run([exe,"-hide_banner","-v","error",*map(str,args)],stdin=subprocess.DEVNULL,
                        stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     if p.returncode:
@@ -246,7 +306,7 @@ def available_handles(body, stored):
     return {**sides,"fps":stored["fps"]} if sides else {}
 
 
-def fit_video(path, info, frames, fps, fit, work, label, timing=None, *, offset=0, handles=None):
+def fit_video(path, info, frames, fps, fit, work, label, timing=None, *, offset=0, handles=None, processes=None):
     """Map the requested song window to the material available for this candidate."""
     if timing:
         a,t=(round(Fraction(k,timing["fps"])*fps) for k in (timing["origin"][0],timing["target"][0]))
@@ -259,7 +319,7 @@ def fit_video(path, info, frames, fps, fit, work, label, timing=None, *, offset=
         rate=handles["fps"]
         # Strip audio so all inputs to the concat demuxer have the same streams.
         body=work/(label+"-body.mp4")
-        run("ffmpeg",["-y","-i",path,"-map","0:v:0","-an","-c:v","copy",body])
+        run("ffmpeg",["-y","-i",path,"-map","0:v:0","-an","-c:v","copy",body],processes=processes)
         parts=[(body,info["frames"])]
         if before:
             parts.insert(0,(handle_path(path,"before"),before))
@@ -281,7 +341,7 @@ def fit_video(path, info, frames, fps, fit, work, label, timing=None, *, offset=
     if fit=="loop" and offset+frames>available:
         # An imported file's audio can outlast its video.
         cycle=work/(label+"-cycle"+(".webm" if Path(path).suffix.lower()==".webm" else ".mp4"))
-        run("ffmpeg",["-y","-i",path,"-map","0:v:0","-an","-c:v","copy",cycle])
+        run("ffmpeg",["-y","-i",path,"-map","0:v:0","-an","-c:v","copy",cycle],processes=processes)
         source=["-stream_loop","-1","-i",cycle]
         if offset>=0:offset%=available
     head=min(max(-offset,0),frames)
@@ -440,20 +500,149 @@ def transition_mix(current, neighbour, effect, incoming, start, count, fps):
     return f"[{current}][{neighbour}]blend=all_expr='{expr}':enable='between(n,{start},{start+count-1})'"
 
 
-def render_transitions(work, renders, edges, fps, encoding, sar, tags, size, report):
+class ExportProgress:
+    """Account for the actual rendering order, not the timeline cursor."""
+    def __init__(self,plan,edges,publish,processes=None):
+        self.publish=publish
+        self.processes=processes
+        self.lock=threading.Lock()
+        self.active={}
+        self.started=time.time()
+        self.clock=time.monotonic()
+        self.options=plan.get("segment_options",{})
+        self.counts=[n for _,_,n in plan["segments"]]
+        self.total=sum(self.counts)
+        self.segments=sum(n>0 for n in self.counts)
+        self.done=self.frames=self.work=self.plates=0
+        self.work_total=self.total
+        self.plate_count=0
+        for i in range(len(self.counts)):
+            lead,tail=transition_margins(edges,i)
+            self.plate_count+=bool(lead)+bool(tail)
+            self.work_total+=lead+tail
+        self.estimate=plan.get("encoding")=="convert"
+        self.show("inspect")
+
+    def item(self,phase,index=None,frame=0,count=0):
+        opt=self.options.get(str(index),{})
+        return dict(phase=phase,segment=index+1 if index is not None else None,
+                    scene=opt.get("cut") or opt.get("scene",""),graded=scene_color.has_grade(opt),
+                    frame=frame,count=count,plate=self.plates if phase=="plate" else None)
+
+    def show(self,phase=None,index=None,frame=0,count=0,*,work=0,checked=0,updated=None):
+        if not self.publish:
+            return
+        # All workers update and publish under the same lock. Never expose a
+        # mutable worker record to the state API or count a finished job twice.
+        active=[dict(task) for task in self.active.values()]
+        current=updated or (active[0] if active else self.item(phase,index,frame,count))
+        phase=current["phase"]
+        if active:
+            work=sum(t["frame"] for t in active if t["phase"]!="mux")
+        # Keep space for stream checks, the continuous soundtrack and verification.
+        fraction=(self.work+work)/max(1,self.work_total)
+        percent=95*fraction
+        if phase=="check":
+            percent=95+checked/max(1,self.segments)
+        elif phase=="mux":
+            percent=96+3*current["frame"]/max(1,current["count"])
+        elif phase=="verify":
+            percent=99
+        elapsed=time.monotonic()-self.clock
+        # Copy and reference joins can alternate between very different costs.
+        eta=None
+        if self.estimate and elapsed>=10 and .05<=fraction<1:
+            eta=round(elapsed*(1-fraction)/fraction)
+        # Include frames already output by the current encoder, never the
+        # auxiliary plates or the frames being copied into the final container.
+        video_frames=self.frames+sum(t["frame"] for t in active or [current]
+                                     if t["phase"] in ("encode","copy","transition"))
+        self.publish(dict(current,active=active,percent=min(99,round(percent,1)),started_at=self.started,
+                          completed=self.done,segments=self.segments,frames=video_frames,total=self.total,
+                          plates=self.plate_count,checked=checked,video_eta=eta))
+
+    def render(self,args,phase,index=None,plate_frames=0):
+        if not self.publish:
+            return run("ffmpeg",args,processes=self.processes)
+        count=plate_frames or (self.total if index is None else self.counts[index])
+        key=object()  # both sides of a segment can render at once
+        with self.lock:
+            if phase=="plate":
+                self.plates+=1
+            task=self.item(phase,index,0,count)
+            self.active[key]=task
+            self.show(updated=task)
+        def tick(frame):
+            with self.lock:
+                if task["frame"]<min(count,frame):
+                    task["frame"]=min(count,frame)
+                    self.show(updated=task)
+        try:
+            run("ffmpeg",args,on_frame=tick,processes=self.processes)
+        except BaseException:
+            with self.lock:
+                del self.active[key]
+            raise
+        with self.lock:
+            del self.active[key]
+            if phase!="mux":
+                self.work+=count
+                if phase!="plate":
+                    self.done+=1
+                    self.frames+=count
+            if self.active:
+                self.show()
+
+    def render_all(self,jobs):
+        """Run one dependency level. Only the owner thread prepares project paths and checks the DB."""
+        def render_one(job):
+            try:
+                self.render(*job)
+            except ValueError as exc:
+                index=job[2]
+                label=self.options.get(str(index),{}).get("scene",f"区間 / Segment {index+1}")
+                raise ValueError(f"{label} · {exc}") from exc
+        if len(jobs)<2 or not self.processes:
+            for job in jobs:
+                render_one(job)
+            return
+        queue=iter(jobs)
+        with ThreadPoolExecutor(max_workers=2,thread_name_prefix="mp4") as pool:
+            pending=set()
+            try:
+                while True:
+                    while len(pending)<2:
+                        self.processes.check()
+                        job=next(queue,None)
+                        if job is None:
+                            break
+                        pending.add(pool.submit(render_one,job))
+                    if not pending:
+                        return
+                    done,pending=wait(pending,return_when=FIRST_COMPLETED)
+                    for task in done:
+                        task.result()
+            except BaseException:
+                # Reap the other worker before the temporary directory goes away.
+                self.processes.stop()
+                raise
+
+
+def render_transitions(work, renders, edges, fps, encoding, sar, tags, size, report, progress):
     """Grade and fit the neighbouring footage before blending it at the same song time."""
     frame_tags=frame_color_tags(tags)
-    for index, (inputs, graph, frames, label) in renders.items():
+    plates=[]
+    for index, (inputs, graph, frames, label, windows) in renders.items():
         if report:
             report(f"{label} · 境界の映像を準備 / Preparing transition footage")
-        lead,tail=transition_margins(edges,index)
-        for side,first,count in (("first",0,lead),("last",lead+frames,tail)):
-            if count:
-                run("ffmpeg", ["-y", *inputs, "-filter_complex",
-                    graph + f";[v]trim=start_frame={first}:end_frame={first+count},setpts=PTS-STARTPTS[plate]",
-                    "-map", "[plate]", "-an", "-frames:v", count, "-c:v", "ffv1", work/f"{index}-{side}.nut"])
+        for side,count,plate_graph in windows:
+            plates.append((["-y", *inputs, "-filter_complex",plate_graph,"-map","[v]",
+                            "-an","-frames:v",count,"-c:v","ffv1",work/f"{index}-{side}.nut"],
+                           "plate",index,count))
+    progress.render_all(plates)
 
-    for index, (source, graph, frames, label) in renders.items():
+    composites=[]
+    for index, (source, graph, frames, label, windows) in renders.items():
         if report:
             report(f"{label} · 切替効果を合成 / Rendering transition")
         inputs = list(source)
@@ -490,8 +679,9 @@ def render_transitions(work, renders, edges, fps, encoding, sar, tags, size, rep
                 parts.append(f"{mix}[{output}]")
             current=output
         parts.append(f"[{current}]setsar={sar},{frame_tags}[out]")
-        run("ffmpeg", ["-y", *inputs, "-filter_complex", ";".join(parts), "-map", "[out]", "-an",
-                       "-frames:v", frames, *encoding, work/f"{index}.mp4"])
+        composites.append((["-y", *inputs, "-filter_complex", ";".join(parts), "-map", "[out]", "-an",
+                            "-frames:v", frames, *encoding, work/f"{index}.mp4"],"transition",index))
+    progress.render_all(composites)
 
 
 def transition_color_tags(segments, inspect):
@@ -521,10 +711,37 @@ def transition_color_tags(segments, inspect):
 VERIFY_EXPORT = "書き出した動画の尺を確認 / Verifying exported video"
 
 
-def assemble(plan,output,report=None):
+def final_format(options, encoding):
+    """Validate final-only geometry. The canvas and any upscaled files stay unchanged."""
+    keys=("output_size","output_fit","output_zoom")
+    if not any(k in options for k in keys):
+        return {}
+    if encoding!="convert":
+        raise ValueError("画面の調整には「変換して結合」を選んでください / Choose Convert and join for framing")
+    fit=options.get("output_fit","contain")
+    zoom=options.get("output_zoom",100)
+    if fit not in ("contain","cover"):
+        raise ValueError("縦横比の合わせ方を確認してください / Invalid output fit")
+    if type(zoom) not in (int,float) or not 100<=zoom<=110 or round(zoom,1)!=zoom:
+        raise ValueError("拡大率は100～110%を0.1%単位で指定してください / Use 100–110% in 0.1% steps")
+    result=dict(output_fit=fit,output_zoom=zoom)
+    if "output_size" in options:
+        size=options["output_size"]
+        if ("size_from" in options or not isinstance(size,(tuple,list)) or len(size)!=2
+                or any(type(n) is not int or not 2<=n<=8192 or n%2 for n in size)):
+            raise ValueError("幅と高さは2～8192の偶数を指定してください / Use even dimensions from 2 to 8192")
+        result["size"]=list(size)
+    return result
+
+
+def assemble(plan,output,report=None,*,progress=None,processes=None):
     w,h = plan["size"]
     fps = Fraction(str(plan["fps"]))
     mode=plan.get("encoding","convert")
+    # Use identical display-aspect and rounding rules for graded and plain shots.
+    framing=final_format(plan,mode)
+    framed=bool(framing)
+    fit,zoom=framing.get("output_fit","contain"),framing.get("output_zoom",100)
     song=plan.get("original_song")
     audio_kbps=audio_bitrate(plan.get("audio_kbps",256))
     audio_args=["-c:a","copy"] if song else ["-c:a","aac","-b:a",f"{audio_kbps}k"]
@@ -535,6 +752,9 @@ def assemble(plan,output,report=None):
     problems=[]
     copied=converted=colored=0
     edges={int(i):edge for i,edge in plan.get("transitions",{}).items()}
+    if not plan.get("preview") and processes is None:
+        processes=ExportProcesses()
+    tracker=ExportProgress(plan,edges,progress,processes)
     transitioning=set(edges) | {i+1 for i in edges}
     shifted={int(i) for i,opt in plan.get("segment_options",{}).items() if opt.get("timing_fit")}
     has_color=any(scene_color.has_grade(opt) for opt in plan.get("segment_options",{}).values())
@@ -570,9 +790,11 @@ def assemble(plan,output,report=None):
         work=Path(tmp)
         segments=[]
         renders={}
+        ordinary=[]
         for i,(path,kind,frames) in enumerate(plan["segments"]):
             if frames<=0:
                 continue
+            tracker.show("prepare",i)
             if report:
                 report(f"区間を準備 / Preparing segment · {i+1}/{len(plan['segments'])}")
             target=work/(str(i)+".mp4")
@@ -580,7 +802,7 @@ def assemble(plan,output,report=None):
             timing=options.get("timing_fit")
             lead,tail=transition_margins(edges,i)
             freeze=options.get("freeze")
-            window_args=dict(offset=0 if freeze else -lead,handles=options.get("handles"))
+            window_args=dict(offset=0 if freeze else -lead,handles=options.get("handles"),processes=processes)
             color=scene_color.has_grade(options)
             label=options.get("scene",f"区間 / Segment {i+1}")
             copy_segment=copy_video
@@ -592,7 +814,7 @@ def assemble(plan,output,report=None):
                 with Image.open(path) as im:
                     iw,ih=im.size
                     if ("A" in im.getbands() or "transparency" in im.info
-                            or (color and im.getexif().get(274,1)!=1)):
+                            or ((color or framed) and im.getexif().get(274,1)!=1)):
                         rgba=ImageOps.exif_transpose(im).convert("RGBA")
                         iw,ih=rgba.size
                         # Composite before scaling or grading so hidden RGB never bleeds into the picture.
@@ -643,39 +865,55 @@ def assemble(plan,output,report=None):
                 command=["-y",*source,"-map","0:v:0","-an","-c:v","copy",*timescale,target]
                 copied+=1
             else:
-                if color and kind!="black":
+                if (color or framed) and kind!="black":
                     if kind!="still":
                         iw,ih=display_size(info)
-                    ratio=min(w/iw,h/ih)
+                    ratio=(max if fit=="cover" else min)(w/iw,h/ih)*(zoom/100)
                     width,height=max(2,2*round(iw*ratio/2)),max(2,2*round(ih*ratio/2))
-                    extra,graph=scene_color.graph(scene_color.normalize(options.get("color",{})),width,height,
-                                                  temporal,(w,h),fps,sar,matrix,color_range,
-                                                  frame_tags,tags.get("pix_fmt","yuv420p"),options,lead)
-                    source=[*source,*extra]
-                    filters=["-filter_complex",graph,"-map","[v]"]
-                    colored+=1
-                else:
-                    vf=f"{temporal},scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos:out_color_matrix={matrix}:out_range={color_range},pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar={sar}"
+                def build_filters(first=0,count=None):
+                    # Select on the fitted timeline (including handles and padding)
+                    # before scaling or grading. Preserve the placement's effect clock.
+                    window=temporal
+                    if count is not None:
+                        window+=f",trim=start_frame={first}:end_frame={first+count},setpts=PTS-STARTPTS"
+                    if color and kind!="black":
+                        extra,graph=scene_color.graph(scene_color.normalize(options.get("color",{})),width,height,
+                                                      window,(w,h),fps,sar,matrix,color_range,
+                                                      frame_tags,tags.get("pix_fmt","yuv420p"),options,lead-first)
+                        return extra,graph,["-filter_complex",graph,"-map","[v]"]
+                    if framed and kind!="black":
+                        vf=(f"{window},scale={width}:{height}:flags=lanczos:out_color_matrix={matrix}:out_range={color_range},"
+                            +scene_color.frame_output(width,height,(w,h),sar))
+                    else:
+                        vf=f"{window},scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos:out_color_matrix={matrix}:out_range={color_range},pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar={sar}"
                     if has_color or match or edges or shifted: vf+=","+frame_tags
                     graph=f"[0:v]{vf},format={tags.get('pix_fmt','yuv420p')}[v]"
-                    filters=["-map","0:v:0","-vf",vf]
+                    return [],graph,["-map","0:v:0","-vf",vf]
+                extra,graph,filters=build_filters()
+                source=[*source,*extra]
+                colored+=color and kind!="black"
                 converted+=kind=="video"
                 if i in transitioning:
-                    renders[i]=(source,graph,frames,label)
+                    windows=[(side,n,build_filters(first,n)[1])
+                             for side,first,n in (("first",0,lead),("last",lead+frames,tail)) if n]
+                    renders[i]=(source,graph,frames,label,windows)
                     continue
                 command=["-y",*source,*filters,"-an","-frames:v",frames,*encoding,target]
-            try:
-                run("ffmpeg",command)
-            except ValueError as exc:
-                raise ValueError(f"{label} · {exc}") from exc
+            job=(command,"copy" if copy_segment and kind=="video" and not color else "encode",i)
+            if plan.get("preview"):
+                tracker.render_all([job])
+            else:
+                ordinary.append(job)
         if not problems:
-            render_transitions(work,renders,edges,fps,encoding,sar,tags,(w,h),report)
+            tracker.render_all(ordinary)
+            render_transitions(work,renders,edges,fps,encoding,sar,tags,(w,h),report,tracker)
         for i,(_,_,frames) in enumerate(plan["segments"]):
             target=work/f"{i}.mp4"
             if frames<=0 or not target.exists():
                 continue
             label=plan.get("segment_options",{}).get(str(i),{}).get("scene",f"区間 / Segment {i+1}")
             if copy_video or match:
+                tracker.show("check",i,checked=len(segments))
                 current=video_info(target)
                 if match and (current["frames"]!=frames or not current["cfr"]):
                     problems.append(f"{label} · 変換後の尺・FPSが不一致 / Segment timing differs after conversion")
@@ -705,8 +943,8 @@ def assemble(plan,output,report=None):
             delay=stream.get("has_b_frames",0)
             if stream["codec_name"]=="h264" and delay and ticks.denominator==1:
                 join_timescale+=["-bsf:v",f"setts=pts=PTS:dts=(N-{delay})*{ticks}:duration={ticks}"]
-        run("ffmpeg",["-y","-f","concat","-safe",1,"-i",manifest,"-i",song or plan["audio"],"-map","0:v:0","-map","1:a:0",
-                      "-c:v","copy",*join_timescale,*audio_args,"-movflags","+faststart",target])
+        tracker.render(["-y","-f","concat","-safe",1,"-i",manifest,"-i",song or plan["audio"],"-map","0:v:0","-map","1:a:0",
+                        "-c:v","copy",*join_timescale,*audio_args,"-movflags","+faststart",target],"mux")
         if song:
             import project_store
             if project_store.digest(song)!=Path(plan["audio"]).stem:
@@ -714,6 +952,7 @@ def assemble(plan,output,report=None):
             check_song_copy(target,plan["audio"])
         if report:
             report(VERIFY_EXPORT)
+        tracker.show("verify")
         if inspect_clip(target)[2]!=sum(x[2] for x in plan["segments"]):
             raise ValueError("書き出しのフレーム数が不一致 / Export frame count differs")
         if match:

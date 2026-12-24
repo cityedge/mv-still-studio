@@ -112,6 +112,7 @@ def post(s,h,path,query,raw):
             return {}
         ctx=project_store.current()
         initial=q.get("initial")==["1"]
+        backup=None
         created=[]
         try:
             if q.get("preview")==["1"]:
@@ -129,9 +130,14 @@ def post(s,h,path,query,raw):
                 else:
                     s.project(c,pid)
                 result=motion.bundle(s,c,pid,raw,confirmation=q.get("confirmation",[None])[0],created=created,initial=initial)
+                if ctx and result.get("cutins",{}).get("added"):
+                    import edit_store
+                    backup=edit_store.prepare_v3(c,ctx,{"upgrade":q.get("upgrade")==["1"]},minimum=project_store.CUTIN_VERSION)
                 saved=project_store.preserve_input(name or "MV_stills.zip",raw,"handoff/incoming")
                 if saved: created.append(ctx.paths.resolve(saved))
-                return result
+            if backup:
+                edit_store.finish_v3(ctx,backup)
+            return result
         except zipfile.BadZipFile as exc:
             raise ValueError("Invalid ZIP") from exc
     body=json.loads(raw)

@@ -98,6 +98,6 @@ LTX 2.3／2.5のどちらでも、同じシーンの **「完成まで生成 →
 
 **A.** 同じ完成候補の **「この2パスを超解像」** からモデルを **`kandinsky-vsr-fast`** に替え、同じ出力サイズで1本試します。看板・木の葉など奥のぼけと、手前の顔や髪を、同じ時刻で見比べてください。古い超解像が採用済みなら、タイムラインは引き続きそちらを優先します。新しい候補はサムネイルから直接再生でき、気に入ればその候補の「採用」で切り替えられます。
 
-短時間で仕上げたいときやWQHDで出力したいときは、[EfRLFN](MODEL_INVENTORY.md#efrlfn)を試してください。既定のComfyUIに **`Install_EfRLFN.cmd`** と4倍モデルを導入します。固定サイズでは画面端が切れる場合があります。
+短時間で仕上げたいときやWQHDで出力したいときは、[EfRLFN](MODEL_INVENTORY.md#efrlfn)を試してください。既定のComfyUIに **`Install_EfRLFN.cmd`** と4倍モデルを導入します。画面端を残したい場合は[「全体を収める（黒帯あり）」](05-upscale-and-export.md#縦横比が違うとき)を選びます。
 
 Real-ESRGANはStudio側に **`Install_RealESRGAN.cmd`** で導入します。Kandinsky高速版は既定のComfyUIに対応ノード・モデル4ファイル・Tritonを用意します。導入先は **「生成設定 → 導入環境・ComfyUI接続先 → 使える機能を確認」** で確認できます。[モデル別の出力サイズ](05-upscale-and-export.md#モデルと出力サイズ) · [Kandinskyのファイル名と導入手順](MODEL_INVENTORY.md#kandinsky-video-sr-高速版標準)

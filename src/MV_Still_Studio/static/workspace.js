@@ -134,6 +134,7 @@ function vocalSeparationDialog() {
   updateVocalViews();
 }
 function stopDialogMedia() {
+  if(typeof closeDeliveryPreview==="function")closeDeliveryPreview();
   vocalDialogView=null;
   if(typeof editBoundary!=="undefined")editBoundary.dispose();
   if(typeof disposeBoundaryTiming==="function")disposeBoundaryTiming();

@@ -592,6 +592,9 @@ def decorate(c,pid,cuts,root):
         if item["status"] == "running":
             item["cancelling"] = item["detail"] == CANCEL_EXPORT
             item["cancellable"] = not item["cancelling"] and item["detail"] != media.VERIFY_EXPORT
+            if item["mode"]=="final":
+                with _export_lock:
+                    item["progress"]=_export_progress.get((pid,item["job"]))
     cuts[:]=[x for x in cuts if not rows[x["id"]]["archived"]]
     post=postprocess.decorate(c,pid,cuts,root)
     windows=frame_windows(((scene["id"],scene["f"]) for scene in cuts),cfg)
@@ -823,6 +826,7 @@ def adopted_image_fields(row):
 
 def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=False):
     """Preview uses a disposable database. Apply uses the caller's project transaction."""
+    import cutins
     cut_plan.require_linked(c,pid)
     from PIL import Image
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -834,10 +838,11 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=Fa
         prefix=files[0][:-8]
         completed=not initial and prefix+"choices.json" in z.NameToInfo
         rows=s.parse_input(z.read(files[0]).decode("utf-8-sig"),completed=completed)
-        choices = bundle_choices(z, prefix, rows, s.MAX_SEED)
+        extras=cutins.planning_rows(s,z,prefix,rows,completed=completed)
+        choices = bundle_choices(z, prefix, rows+extras, s.MAX_SEED)
         def count(table,condition="1"):
             return c.execute(f"SELECT count(*) FROM {table} WHERE pid=? AND {condition}",(pid,)).fetchone()[0]
-        # A handoff only describes the main song. Never replace untimed footage with it.
+        # Only the main song is replaceable. A separate sheet can add cut-ins.
         main="json_extract(fields,'$.cutin_ms') IS NULL"
         song_rows="cut IN (SELECT id FROM cuts WHERE "+main+")"
         live=song_rows+" AND status!='deleted'"
@@ -845,7 +850,7 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=Fa
                  "videos":count("clips",live), "upscales":count("post_jobs",live+" AND kind='clip'")}
         replacing=bool(current["scenes"])
         supplement=initial and replacing
-        images=[(r,field,r[field]) for r in rows for field in adopted_image_fields(r) if r.get(field)]
+        images=[(r,field,r[field]) for r in rows+extras for field in adopted_image_fields(r) if r.get(field)]
         if initial and images:
             raise ValueError("採用画像を含むZIPは「完成画像セットZIPを開く」で読み込めます / Use Open cut bundle ZIP for adopted stills")
         if supplement:
@@ -888,6 +893,26 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=Fa
                             if name not in names:
                                 raise ValueError(f"{row['cut_id']}：終了画像の参照素材がありません / Missing last-frame reference: {name}")
             s.merge(c,pid,planned,initialize_canvas=not replacing,preview=preview,completed=completed)
+        details={}
+        if extras:
+            info=cutins.register_planned(s,c,pid,extras,preview=preview,completed=completed,initial=initial)
+            keep=set(info["kept"])
+            images=[item for item in images if item[0]["cut_id"] not in keep]
+            details["cutins"]=info
+            if initial:
+                refs={r[0] for r in c.execute("SELECT name FROM refs WHERE pid=?",(pid,))}
+                for row in extras:
+                    if row["cut_id"] in keep:
+                        continue
+                    if (row["video_input_mode"]!="t2v" and row["image_method"]!="direct"
+                            and row["image_profile"] in s.CONFIG_IDS and not s.guess_bindings(row,refs)):
+                        raise ValueError(f"{row['cut_id']}：開始画像の参照先を確認 / Missing start-frame reference")
+                    required=json.loads(row.get("end_reference_assets") or "[]") if row["video_input_mode"]=="flf2v" else []
+                    if row.get("video_msr_reference"):
+                        required.append(row["video_msr_reference"])
+                    for name in required:
+                        if name not in refs:
+                            raise ValueError(f"{row['cut_id']}：参照素材がありません / Missing reference: {name}")
         for f,field,name in images:
             member=prefix+name.replace("\\","/")
             if member not in z.NameToInfo:
@@ -927,7 +952,7 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=Fa
             if not preview:
                 cut_plan.capture(c,pid,cues=timeline.load(c,pid)[0],srt=original)
         if preview:
-            return {"current":current,"count":len(rows),"images":len(images),
+            return {**details,"current":current,"count":len(rows),"images":len(images),
                     "srt":prefix+"mv.srt" in z.namelist(),"confirmation":token}
         if initial and not supplement:
             for name in ("mv_plan.md","jizura.srt"):
@@ -935,7 +960,7 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=Fa
                     saved=project_store.preserve_input(name,z.read(prefix+name),"inputs")
                     if saved and created is not None:
                         created.append(project_store.current().paths.resolve(saved))
-        return {"pid":pid,"count":len(rows),"references":references,"supplement":supplement}
+        return {**details,"pid":pid,"count":len(rows),"references":references,"supplement":supplement}
 
 
 def scene_audio_plan(s, c, body):
@@ -1080,6 +1105,9 @@ def plan_export(s,c,pid,mode,options=None):
     delivery={}
     if mode=="final":
         prefs=postprocess.delivery_settings(c,pid,options)
+        output=media.final_format(options,encoding)
+        size=output.pop("size",size)
+        delivery.update(output)
         if encoding=="convert":
             delivery["quality"]=prefs["quality"]
         if prefs["audio_mode"]=="copy":
@@ -1097,10 +1125,9 @@ def export_path(root,mode,job):
 
 
 CANCEL_EXPORT = "取り消し待ち / Cancelling after the current step"
-
-
-class ExportCancelled(Exception):
-    pass
+_export_progress = {}
+_export_processes = {}
+_export_lock = threading.Lock()
 
 
 def cancel_export(c, pid, job):
@@ -1110,6 +1137,10 @@ def cancel_export(c, pid, job):
                         (CANCEL_EXPORT, pid, job, media.VERIFY_EXPORT))
     if not changed.rowcount:
         raise ValueError("書き出しは確定中または終了済みです / Export is finalizing or already finished")
+    with _export_lock:
+        processes=_export_processes.get((pid,job))
+    if processes:
+        processes.stop()
 
 
 def assemble(s,pid,mode,options=None):
@@ -1131,17 +1162,32 @@ def assemble(s,pid,mode,options=None):
             c.execute("CREATE TABLE IF NOT EXISTS mv_edit_exports(job TEXT PRIMARY KEY, revision TEXT NOT NULL)")
             c.execute("INSERT INTO mv_edit_exports VALUES(?,?)", (job, plan["edit_revision"]))
     def work():
+        processes=media.ExportProcesses() if mode=="final" else None
+        if processes:
+            with _export_lock:
+                _export_processes[pid,job]=processes
+        def progress(snapshot):
+            # Transient measurements must not bump the project revision.
+            with _export_lock:
+                _export_progress[pid,job]=snapshot
         def report(message):
+            if mode=="final" and message!=media.VERIFY_EXPORT:
+                with s.db(read_only=True) as c:
+                    if not c.execute("SELECT 1 FROM exports WHERE job=? AND pid=? AND status='running' AND detail<>?",
+                                     (job,pid,CANCEL_EXPORT)).fetchone():
+                        raise media.ExportCancelled
+                return
             with s.db() as c:
                 # The final verification report and cancel request serialize on
                 # the same transaction, before the output is atomically published.
                 updated=c.execute("UPDATE exports SET detail=? WHERE job=? AND pid=? AND status='running' AND detail<>?",
                                   (message,job,pid,CANCEL_EXPORT))
                 if not updated.rowcount:
-                    raise ExportCancelled
+                    raise media.ExportCancelled
         try:
             output=export_path(s.DATA,mode,job)
-            result=media.assemble(plan,output,report)
+            result=media.assemble(plan,output,report,progress=progress if mode=="final" else None,
+                                  processes=processes)
             output.with_suffix(".json").write_text(json.dumps({"plan":plan,"result":result},ensure_ascii=False,indent=2),encoding="utf-8")
             stat,detail="done",("映像無再圧縮 / Video stream copied" if result["encoding"]=="copy" else "映像を再エンコード / Video re-encoded")
             if result["encoding"]=="match":
@@ -1163,11 +1209,16 @@ def assemble(s,pid,mode,options=None):
                     value=f"{q['value']/1000:g} Mbps" if q["mode"] in ("cbr","vbr") else str(q["value"])
                     detail+=f" · {q['mode'].upper()} {value}"
                 detail+=" · "+("原音源コピー / Song copied" if plan.get("original_song") else f"AAC {plan['audio_kbps']} kbps")
-        except ExportCancelled:
+        except media.ExportCancelled:
             stat,detail="cancelled",""
         except Exception as e:
             stat,detail="failed",str(e)
-        with s.db() as c:
-            c.execute("UPDATE exports SET status=?,detail=? WHERE job=? AND pid=?",(stat,detail,job,pid))
+        try:
+            with s.db() as c:
+                c.execute("UPDATE exports SET status=?,detail=? WHERE job=? AND pid=?",(stat,detail,job,pid))
+        finally:
+            with _export_lock:
+                _export_progress.pop((pid,job),None)
+                _export_processes.pop((pid,job),None)
     s.background(work)
     return {"job":job}

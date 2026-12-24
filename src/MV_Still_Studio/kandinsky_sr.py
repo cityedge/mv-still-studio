@@ -98,7 +98,7 @@ def process(source, work, settings, spec, report, cancelled):
     native,ticket = infer(server,models,input_path,input_key,spec["scale"],spec["input"]["frames"],work,report,cancelled)
     target = work/"result.mp4"
     report("作品サイズ・音声で保存 / Encoding delivery video")
-    vf = f"settb={fps.denominator}/{fps.numerator},setpts=N," + delivery_filter(spec)
+    vf = f"settb={fps.denominator}/{fps.numerator},setpts=N," + upscale_stream.delivery_filter(spec)
     audio_input,audio_args,codec = upscale_stream.audio_options(source,audio_mode,spec.get("audio_kbps",256))
     upscale_stream.run(["ffmpeg","-y","-i",native,*audio_input,"-map","0:v:0","-vf",vf,"-r",spec["fps"],
                         *media.delivery_args(fps,size=spec["size"],quality=spec.get("quality")),*audio_args,"-movflags","+faststart",target],work,"delivery",cancelled)
@@ -140,10 +140,3 @@ def run_graph(server, graph, output_node, label, frames, work, report, cancelled
     if media.video_info(native)["frames"] != frames:
         raise ValueError(label+"のフレーム数が不一致 / Frame count changed during SR")
     return native,ticket
-
-
-def delivery_filter(spec):
-    w,h = spec["size"]
-    cw,ch = spec["content_size"]
-    return (f"scale={cw}:{ch}:flags=lanczos:out_color_matrix=bt709:out_range=tv,"
-            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")

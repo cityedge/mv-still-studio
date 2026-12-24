@@ -14,7 +14,7 @@ from server import PromptServer
 import torch
 
 from . import engine
-from .sr_delivery import center_crop, delivery_args
+from .sr_delivery import center_crop, contained_size, delivery_args
 
 
 def model_path():
@@ -35,12 +35,23 @@ async def runtime(request):
                               **{tool: bool(shutil.which(tool)) for tool in ("ffmpeg", "ffprobe")}})
 
 
-def process(source, dest, width, height, fps, frames, quality=None):
+def process(source, dest, width, height, fps, frames, quality=None, framing="cover"):
     data = sp.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
                             "-show_entries", "stream=width,height", "-of", "json", source])
     video = json.loads(data)["streams"][0]
     w, h = video["width"], video["height"]
-    rect = center_crop(w, h, width, height)
+    vf = "scale=out_color_matrix=bt709:out_range=tv"
+    if framing == "contain":
+        rect = (0, 0, w, h)
+        cw, ch = contained_size(w, h, width, height)
+        if cw > 4*w or ch > 4*h:
+            raise ValueError("Target exceeds 4x")
+        vf += f",pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+    elif framing == "cover":
+        rect = center_crop(w, h, width, height)
+        cw, ch = width, height
+    else:
+        raise ValueError("Invalid upscale framing")
     device = mm.get_torch_device()
     if device.type != "cuda" or torch.version.cuda is None:
         raise RuntimeError("EfRLFN requires CUDA")
@@ -52,8 +63,8 @@ def process(source, dest, width, height, fps, frames, quality=None):
               "-vf", "scale=in_color_matrix=bt709", "-fps_mode", "passthrough",
               "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     encode = [*prefix, "-n", "-f", "rawvideo", "-pix_fmt", "rgb24",
-              "-video_size", f"{width}x{height}", "-framerate", str(fps), "-i", "-",
-              "-vf", "scale=out_color_matrix=bt709:out_range=tv,setsar=1",
+              "-video_size", f"{cw}x{ch}", "-framerate", str(fps), "-i", "-",
+              "-vf", vf + ",setsar=1",
               *delivery_args(fps, size=(width,height), quality=quality), "-threads", "6", dest]
     bar = ProgressBar(frames)
     children = []
@@ -67,7 +78,7 @@ def process(source, dest, width, height, fps, frames, quality=None):
             raw = reader.stdout.read(w*h*3)
             if len(raw) != w*h*3:
                 raise ValueError(f"EfRLFN: incomplete frame {n+1}/{frames}")
-            writer.stdin.write(scaler.render(raw, w, h, rect, width, height))
+            writer.stdin.write(scaler.render(raw, w, h, rect, cw, ch))
             bar.update_absolute(n+1, frames)
         writer.stdin.close()
         if reader.stdout.read(1):
@@ -93,7 +104,8 @@ class Video:
                              "height": ("INT", {"default": 1080, "min": 2, "step": 2}),
                              "fps": ("STRING", {"default": "24"}),
                              "frames": ("INT", {"default": 95, "min": 1})},
-                "optional": {"quality": ("STRING", {"default": ""})}}
+                "optional": {"quality": ("STRING", {"default": ""}),
+                             "framing": (["cover", "contain"],)}}
 
     OUTPUT_NODE = True
     RETURN_TYPES = ()
@@ -104,7 +116,7 @@ class Video:
     def IS_CHANGED(cls, **kwargs):
         return float("nan")
 
-    def upscale(self, video, width, height, fps, frames, quality=""):
+    def upscale(self, video, width, height, fps, frames, quality="", framing="cover"):
         root = Path(folder_paths.get_input_directory()).resolve()
         source = (root / video).resolve()
         if not source.is_relative_to(root) or not source.is_file() or source.suffix.lower() != ".mp4":
@@ -114,7 +126,7 @@ class Video:
             raise ValueError("Use even dimensions and 1–60 fps")
         out = Path(folder_paths.get_temp_directory()) / ("studio_sr_"+uuid.uuid4().hex+".mp4")
         try:
-            process(source, out, width, height, rate, frames, json.loads(quality) if quality else None)
+            process(source, out, width, height, rate, frames, json.loads(quality) if quality else None, framing)
         except BaseException:
             out.unlink(missing_ok=True)
             raise

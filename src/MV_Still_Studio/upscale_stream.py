@@ -85,6 +85,18 @@ def read_frame(stream,length,cancelled):
     return b"".join(parts)
 
 
+def delivery_filter(spec):
+    """Frame the native SR output once, immediately before the delivery encode."""
+    tw,th=spec["size"]
+    cw,ch=spec["content_size"]
+    scale=f"scale={cw}:{ch}:flags=lanczos:out_color_matrix=bt709:out_range=tv"
+    if spec.get("framing")=="cover":
+        # Crop at native resolution. Even portrait-to-landscape never needs a huge intermediate.
+        return (f"crop=w='min(iw,round(ih*{tw}/{th}))':h='min(ih,round(iw*{th}/{tw}))':"
+                f"x='(iw-ow)/2':y='(ih-oh)/2':exact=1,{scale},setsar=1")
+    return f"{scale},pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+
+
 def process(source,work,exe,spec,tile,audio_mode,report,cancelled):
     if audio_mode not in ("keep","none","aac","copy"):
         raise ValueError("Unknown audio mode")
@@ -104,8 +116,8 @@ def process(source,work,exe,spec,tile,audio_mode,report,cancelled):
     decoder=start([*prefix,"-noautorotate","-i",source,"-map","0:v:0","-an","-fps_mode","passthrough",
                    "-pix_fmt","rgb24","-f","rawvideo","pipe:1"],stdout=subprocess.PIPE,stderr=decoder_log)
     try:
-        tw,th=spec["size"];cw,ch=spec["content_size"]
-        vf=f"scale={cw}:{ch}:flags=lanczos:out_color_matrix=bt709:out_range=tv,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+        tw,th=spec["size"]
+        vf=delivery_filter(spec)
         encoded=work/"video.mp4"
         # One continuous encoder avoids B-frame decode-delay changes at tiny tails.
         encoder=start([*prefix,"-f","image2pipe","-framerate",fps,"-c:v","png","-i","pipe:0",

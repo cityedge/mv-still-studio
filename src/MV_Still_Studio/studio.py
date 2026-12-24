@@ -292,11 +292,15 @@ def parse_input(raw, *, completed=False):
     return result
 
 
-def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,completed=False):
+def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,completed=False,new_cutin=False):
     if from_import:
         cut_plan.require_linked(c,pid)
     if from_import and initialize_canvas:
-        motion.import_canvas(c, pid, rows)
+        inserts = {r[0] for r in c.execute(
+            "SELECT id FROM cuts WHERE pid=? AND json_extract(fields,'$.cutin_ms') IS NOT NULL",(pid,))}
+        main = [r for r in rows if r["cut_id"] not in inserts]
+        if main:
+            motion.import_canvas(c, pid, main)
     nextord=c.execute("SELECT coalesce(max(ord),0)+1 FROM cuts WHERE pid=? AND json_extract(fields,'$.cutin_ms') IS NULL",(pid,)).fetchone()[0]
     active_timeline={x["id"]:x for x in timeline.load(c,pid)[0]}
     # A cue created from SRT has no input-mode decision yet. A later import
@@ -308,12 +312,21 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,com
         cid=row["cut_id"]
         old=c.execute("SELECT * FROM cuts WHERE pid=? AND id=?",(pid,cid)).fetchone()
         f=json.loads(old["fields"]) if old else {"image_method":"direct","image_profile":"qwen21-comfy"}
-        if from_import and ("cutin_ms" in f or "cutin_ms" in row):
-            raise ValueError(cid+"：カットインのIDは本編に使えません / Reserved cut-in scene")
+        if from_import and not new_cutin:
+            if {"cutin_ms","cutin_plan","cutin_draft","cutin_range"} & row.keys():
+                raise ValueError(cid+"：カットインの追加は企画ZIPを使用 / Use a planning ZIP to add cut-ins")
+            if "cutin_ms" in f:
+                allowed = {"cut_id","shot_ja",*IMAGE_FIELDS,"video_direction_ja","video_prompt",
+                           "video_source_image","video_profile","video_controls","video_msr_reference"}
+                if not f.get("cutin_plan") or old["archived"] or row.keys()-allowed:
+                    raise ValueError(cid+"：企画カットインの指示だけ変更できます / Reserved cut-in scene")
+                source = row.get("video_source_image")
+                if source and (not old["chosen"] or source!=f"stills/{cid}_{old['chosen'][:12]}.png"):
+                    raise ValueError(cid+"：採用画像が変わりました / Re-export the current selection")
         invalidates = any(k in row and f.get(k)!=row[k] for k in ("reference_assets","image_bindings","image_method"))
         video_changed = any(k in row and f.get(k, "") != row[k] for k in
                             ("video_direction_ja", "video_prompt", "video_profile", "video_controls"))
-        if active_timeline and not old:
+        if active_timeline and not old and not new_cutin:
             raise ValueError(cid+"：まずSRTにシーンを追加 / Add the scene via SRT first")
         f.pop("video_msr_reference",None)
         f.update({k:v for k,v in row.items() if k not in ("aspect_ratio","video_input_mode","video_msr_reference",*END_COLUMNS)})
@@ -364,7 +377,7 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,com
             reference["enabled"] = bool(name)
             # The reference filename is portable across LTX models. Keep the scene's model.
             c.execute("UPDATE cuts SET video_reference=? WHERE pid=? AND id=?", (dump(reference),pid,cid))
-    if from_import and not preview:
+    if from_import and not preview and not new_cutin:
         cut_plan.capture(c,pid,sheet=rows)
 
 
@@ -1004,9 +1017,16 @@ def export_project(c,pid):
     project(c,pid)
     cut_plan.require_linked(c,pid)
     cfg = motion.project(c,pid)[0]
-    rows=[]; files=[]; log=[]
-    for cut in c.execute("SELECT * FROM cuts WHERE pid=? AND archived=0 AND json_extract(fields,'$.cutin_ms') IS NULL ORDER BY ord,id",(pid,)):
+    rows=[]; extras=[]; files=[]; log=[]
+    for cut in c.execute("""SELECT * FROM cuts WHERE pid=? AND archived=0 AND
+                        (json_extract(fields,'$.cutin_ms') IS NULL OR json_extract(fields,'$.cutin_plan') IS NOT NULL)
+                        ORDER BY ord,id""",(pid,)):
         f=json.loads(cut["fields"])
+        is_insert="cutin_ms" in f
+        if is_insert:
+            for k in ("order","cutin_plan","cutin_draft","cutin_range"):
+                f.pop(k,None)
+            f["video_input_mode"]="i2v"
         f["selected_image"]=""
         reference = video_reference.settings(cut)
         f["video_msr_reference"] = reference["name"] if reference["enabled"] else ""
@@ -1043,6 +1063,8 @@ def export_project(c,pid):
             f[field]=out
             if tk["elapsed_ms"] is not None:
                 snap["elapsed_ms"] = tk["elapsed_ms"]
+            if is_insert and "f" in snap:
+                snap["f"]={k:v for k,v in snap["f"].items() if not k.startswith("cutin_")}
             log.append({**snap,"cut_id":cut["id"],field:out,"seed":tk["seed"],"edit_seed":tk["editseed"]})
             if last:
                 continue
@@ -1052,14 +1074,19 @@ def export_project(c,pid):
                 f["video_source_image"]=out
         if cfg.get("cut_aspect_ratio"):
             f["aspect_ratio"] = cfg["cut_aspect_ratio"]
-        rows.append(f)
-    if not files and not any(f.get("video_input_mode")=="t2v" for f in rows):
+        (extras if is_insert else rows).append(f)
+    if not files and not any(f.get("video_input_mode")=="t2v" for f in rows+extras):
         raise ValueError("採用した画像がありません / No chosen stills")
-    csvbuf=io.StringIO(newline=""); fields=list(dict.fromkeys(k for f in rows for k in f))
-    writer=csv.DictWriter(csvbuf,fieldnames=fields);writer.writeheader();writer.writerows(rows)
+    def csv_bytes(items):
+        csvbuf=io.StringIO(newline="")
+        fields=list(dict.fromkeys(k for f in items for k in f))
+        writer=csv.DictWriter(csvbuf,fieldnames=fields);writer.writeheader();writer.writerows(items)
+        return csvbuf.getvalue().encode("utf-8-sig")
     outbuf=io.BytesIO()
     with zipfile.ZipFile(outbuf,"w",compression=zipfile.ZIP_STORED) as z:
-        z.writestr("cuts.csv",csvbuf.getvalue().encode("utf-8-sig"))
+        z.writestr("cuts.csv",csv_bytes(rows))
+        if extras:
+            z.writestr("cutins.csv",csv_bytes(extras))
         cues=timeline.load(c,pid)[0]
         if cues:z.writestr("mv.srt",timeline.as_srt(cues))
         z.writestr("choices.json",json.dumps(log,ensure_ascii=False,indent=2))

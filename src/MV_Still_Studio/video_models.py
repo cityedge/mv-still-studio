@@ -153,4 +153,5 @@ def handoff(c, pid, cfg):
     cfg = normalize(cfg)
     return {"default_model":cfg["default_model"], "scenes":{
         row["id"]:{"override":override(row), "model":override(row) or cfg["default_model"]}
-        for row in c.execute("SELECT * FROM cuts WHERE pid=? AND archived=0 AND json_extract(fields,'$.cutin_ms') IS NULL", (pid,))}}
+        for row in c.execute("""SELECT * FROM cuts WHERE pid=? AND archived=0 AND
+                            (json_extract(fields,'$.cutin_ms') IS NULL OR json_extract(fields,'$.cutin_plan') IS NOT NULL)""", (pid,))}}

@@ -29,7 +29,7 @@ def init(c,root):
     c.execute("INSERT OR IGNORE INTO post_runtime VALUES(1,'')")
     c.execute("CREATE TABLE IF NOT EXISTS post_config(pid TEXT PRIMARY KEY,size TEXT)")
     for table,columns in (
-        ("post_config",(("model",f"TEXT DEFAULT '{upscale.MODEL}'"),("audio_mode","TEXT DEFAULT 'keep'"),("quality","TEXT"),("audio_kbps","INTEGER DEFAULT 256"))),
+        ("post_config",(("model",f"TEXT DEFAULT '{upscale.MODEL}'"),("audio_mode","TEXT DEFAULT 'keep'"),("quality","TEXT"),("audio_kbps","INTEGER DEFAULT 256"),("framing","TEXT"))),
         ("post_jobs",(("kind","TEXT DEFAULT 'clip'"),("cancel_requested","INTEGER DEFAULT 0"),("source_name","TEXT DEFAULT ''"),("started_at","INTEGER"))),
     ):
         existing={r[1] for r in c.execute("PRAGMA table_info("+table+")")}
@@ -44,7 +44,7 @@ def init(c,root):
 
 def initialize_output_size(c, pid, aspect_ratio):
     size = upscale.OUTPUT_SIZES[aspect_ratio][0]
-    c.execute("INSERT OR IGNORE INTO post_config(pid,size) VALUES(?,?)",(pid,json.dumps(size)))
+    c.execute("INSERT OR IGNORE INTO post_config(pid,size,framing) VALUES(?,?,'cover')",(pid,json.dumps(size)))
 
 
 def delivery_settings(c,pid,changes=None):
@@ -65,7 +65,7 @@ def delivery_settings(c,pid,changes=None):
 
 
 def save_export_settings(c,pid,settings):
-    c.execute("INSERT INTO post_config(pid,size,quality,audio_mode,audio_kbps) VALUES(?,?,?,?,?) "
+    c.execute("INSERT INTO post_config(pid,size,quality,audio_mode,audio_kbps,framing) VALUES(?,?,?,?,?,'cover') "
               "ON CONFLICT(pid) DO UPDATE SET quality=excluded.quality,"
               "audio_mode=excluded.audio_mode,audio_kbps=excluded.audio_kbps",
               (pid,json.dumps(upscale.OUTPUT_SIZES["landscape"][0]),json.dumps(settings["quality"]),
@@ -75,10 +75,12 @@ def save_export_settings(c,pid,settings):
 def settings(c,pid):
     exe=c.execute("SELECT executable FROM post_runtime WHERE id=1").fetchone()[0]
     if project_store.MANAGER: exe=project_store.MANAGER.runtime.get("upscale_executable","")
-    row=c.execute("SELECT size,model FROM post_config WHERE pid=?",(pid,)).fetchone()
-    model=row[1] if row else upscale.MODEL
-    result={"executable":exe,"size":json.loads(row[0]) if row else list(upscale.OUTPUT_SIZES["landscape"][0]),
+    row=c.execute("SELECT * FROM post_config WHERE pid=?",(pid,)).fetchone()
+    model=row["model"] if row else upscale.MODEL
+    framing=dict(row).get("framing") if row else "cover"
+    result={"executable":exe,"size":json.loads(row["size"]) if row else list(upscale.OUTPUT_SIZES["landscape"][0]),
             "sizes":upscale.SIZES,"model":model,
+            "framing":upscale.resolve_framing(model,framing),"framing_by_model":framing is None,
             **delivery_settings(c,pid), "models":[],
             "server":project_store.endpoint_settings(project_store.MANAGER.runtime if project_store.MANAGER else {})["default"]}
     if pid:
@@ -87,7 +89,8 @@ def settings(c,pid):
         result["double_size"] = result["factor_sizes"][upscale.DOUBLE]
         result["output_size"] = result["factor_sizes"][result["size"]] if isinstance(result["size"],str) else result["size"]
     for key,profile in upscale.MODELS.items():
-        item={"id":key,"label_ja":profile["label_ja"],"label_en":profile["label_en"]}
+        item={"id":key,"label_ja":profile["label_ja"],"label_en":profile["label_en"],
+              "legacy_framing":upscale.resolve_framing(key)}
         if key==efrlfn_sr.MODEL:
             item["extra_sizes"]=upscale.WQHD
         if key in upscale.REMOTE:
@@ -112,6 +115,11 @@ def settings(c,pid):
 def configure(c,pid,body):
     size=body["size"]
     model=body.get("model",upscale.MODEL)
+    framing=body.get("framing")
+    if "framing" not in body:
+        saved=c.execute("SELECT framing FROM post_config WHERE pid=?",(pid,)).fetchone()
+        framing=saved[0] if saved else None
+    upscale.resolve_framing(model,framing)
     if isinstance(size,str) and size in upscale.FACTORS:
         if size!=upscale.DOUBLE and model!=kandinsky_sr.MODEL:
             raise ValueError("この倍率にはKandinskyが必要です / Select Kandinsky for this scale")
@@ -130,8 +138,8 @@ def configure(c,pid,body):
             project_store.MANAGER.persist_runtime()
     elif model not in upscale.REMOTE:
         c.execute("UPDATE post_runtime SET executable=? WHERE id=1",(exe,))
-    c.execute("INSERT OR REPLACE INTO post_config(pid,size,model,quality,audio_mode,audio_kbps) VALUES(?,?,?,?,?,?)",
-              (pid,json.dumps(size),model,json.dumps(delivery["quality"]),delivery["audio_mode"],delivery["audio_kbps"]))
+    c.execute("INSERT OR REPLACE INTO post_config(pid,size,model,quality,audio_mode,audio_kbps,framing) VALUES(?,?,?,?,?,?,?)",
+              (pid,json.dumps(size),model,json.dumps(delivery["quality"]),delivery["audio_mode"],delivery["audio_kbps"],framing))
 
 
 def source_candidate(c,pid,cut,root,source=None):
@@ -199,16 +207,15 @@ def valid_result(c,pid,row,root=None):
     return root is None or (root/'upscaled'/(row['job']+'.mp4')).is_file()
 
 
-def engine_settings(config):
+def engine_settings(config,require_contain=False):
     # Omit legacy defaults to preserve exact JSON deduplication and old node support.
     quality=config.get("quality",DEFAULT_QUALITY)
     options={"quality":quality} if quality!=DEFAULT_QUALITY else {}
     if config["model"] in upscale.REMOTE:
-        engine = efrlfn_sr if config["model"]==efrlfn_sr.MODEL else kandinsky_sr
-        if engine is efrlfn_sr and options:
-            engine.installed_models(config["server"], custom_quality=True)
+        if config["model"]==efrlfn_sr.MODEL:
+            efrlfn_sr.installed_models(config["server"],custom_quality=bool(options),require_contain=require_contain)
         else:
-            engine.installed_models(config["server"])
+            kandinsky_sr.installed_models(config["server"])
         return {"server": config["server"],**options}
     return {"executable":str(upscale.executable(config["executable"],config["model"])),**options}
 
@@ -218,7 +225,8 @@ def enqueue(s,c,pid,entries):
     # final candidate priority and validity, then freezes a file, hash and delivery spec.
     import motion
     config=settings(c,pid)
-    engine=engine_settings(config)
+    engine=None
+    checked_contain=False
     scale=upscale.FACTORS.get(config["size"]) if isinstance(config["size"],str) else None
     cfg,audio,_=video_format.read_project(c,pid)
     if not isinstance(entries,list) or not entries:
@@ -247,7 +255,8 @@ def enqueue(s,c,pid,entries):
             w,h=media.display_size(info)
             fitted={**info,"width":w,"height":h,"side_data_list":[],"sample_aspect_ratio":"1:1",
                     "frames":timing["frames"],"cfr":True,"fps":str(cfg["fps"])}
-            spec=upscale.parameters(path,config["output_size"],cfg["fps"],config["model"],input_info=fitted,native_scale=scale)
+            spec=upscale.parameters(path,config["output_size"],cfg["fps"],config["model"],input_info=fitted,
+                                    native_scale=scale,framing=config["framing"])
             spec["timeline"]=timing
             if asset:spec["source_path"]=asset["path"]
             if fit:
@@ -255,9 +264,15 @@ def enqueue(s,c,pid,entries):
                 if parent.get("handles"):spec["source_handles"]=parent["handles"]
                 if not asset:spec["song"]=parent["audio"]
         else:
-            spec=upscale.parameters(path,config["output_size"],cfg["fps"],config["model"],native_scale=scale)
+            spec=upscale.parameters(path,config["output_size"],cfg["fps"],config["model"],
+                                    native_scale=scale,framing=config["framing"])
             if spec["input"]["frames"]!=parent["b"]-parent["a"]:
                 raise ValueError("元動画の尺が一致しません / Source frame count differs")
+        # A mixed batch may first require the newer EfRLFN node partway through.
+        needs_contain=spec.get("framing")=="contain"
+        if engine is None or (needs_contain and not checked_contain):
+            engine=engine_settings(config,needs_contain)
+            checked_contain=needs_contain
         snap={**spec,**engine,"source_sha256":upscale.digest(path),"audio_mode":"none" if asset else "keep"}
         existing=c.execute("SELECT job,status,timing_fit FROM post_jobs WHERE pid=? AND source=? AND snap=? AND status IN ('queued','running','done')",
                            (pid,source,json.dumps(snap)))
@@ -373,6 +388,7 @@ def decorate(c,pid,cuts,root):
             "source_available":bool(parent and any(x['job']==row['source'] and x['status']=='done' for x in cut['clips'])
                                     and external_media.candidate_path(root,"videos",row['source']+".mp4",parent).is_file()),
             "detail":row["detail"],"elapsed_ms":row["elapsed_ms"],"size":snap["size"],"model":snap.get("model",upscale.MODEL),
+            "framing":upscale.job_framing(snap),
             "quality":snap.get("quality",DEFAULT_QUALITY),
             "missing_file":missing_file,"short":boundary_timing.insufficient(row),
             "stale":missing_file or boundary_timing.insufficient(row) or not parent or timing_changed(parent,snap,original,cfg,audio)})
@@ -410,8 +426,8 @@ def enqueue_file(s,c,body):
     source=file_source(body["path"])
     source_name=source.name;ctx=project_store.current()
     config=settings(c,"")
-    engine=engine_settings(config)
-    spec=upscale.parameters(source,config["size"],model=config["model"])
+    spec=upscale.parameters(source,config["size"],model=config["model"],framing=config["framing"])
+    engine=engine_settings(config,spec.get("framing")=="contain")
     snap={**spec,**engine,"source_sha256":upscale.digest(source),"audio_mode":config["audio_mode"]}
     if config["audio_mode"]=="aac":
         snap["audio_kbps"]=config["audio_kbps"]
@@ -443,6 +459,7 @@ def file_state(c):
                      "detail":row["detail"],"elapsed_ms":row["elapsed_ms"],"size":snap["size"],
                      "started_at":row["started_at"] if "started_at" in row.keys() else None,
                      "model":snap.get("model",upscale.MODEL),"audio_mode":snap.get("audio_mode","keep"),
+                     "framing":upscale.job_framing(snap),
                      "quality":snap.get("quality",DEFAULT_QUALITY),"audio_kbps":snap.get("audio_kbps",256),
                      "cancel_requested":bool(row["cancel_requested"]),"result":json.loads(row["result"])})
     return {"config":settings(c,""),"jobs":jobs}

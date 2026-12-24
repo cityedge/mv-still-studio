@@ -85,7 +85,7 @@ class BoundaryPreview {
     if(!source||source.seeking||source.readyState<2||source.error)return;
     const iw=source.videoWidth||source.naturalWidth||source.width,ih=source.videoHeight||source.naturalHeight||source.height;
     if(!iw||!ih)return;
-    const scale=Math.min(w/iw,h/ih);
+    const scale=(this.cover?Math.max:Math.min)(w/iw,h/ih)*(this.zoom||1);
     ctx.drawImage(source,(w-iw*scale)/2,(h-ih*scale)/2,iw*scale,ih*scale);
   }
   draw(player){
@@ -161,7 +161,8 @@ class BoundaryPreview {
   }
 }
 class TimelinePreview {
-  constructor(root) {
+  constructor(root,delivery=false) {
+    this.delivery=delivery;
     this.root=root;this.position=0;this.duration=0;this.scenes=[];this.running=false;this.buffering=false;
     this.signature="";this.mediaKey="";this.active=null;this.stamp=performance.now();
     const head=el("div","preview-head");
@@ -169,8 +170,10 @@ class TimelinePreview {
     this.edited=btn("",()=>switchMonitor(false));this.edited.id="showEdit";
     this.raw=btn("",()=>switchMonitor(true));this.raw.id="showGenerated";
     this.expand=btn("",()=>{if(!this.expander)this.expander=new ExpandedPreview(this);this.expander.open();});this.expand.id="expandPreview";
-    this.generate=$("generatePreviewVideo");this.generate.onclick=confirmPreviewVideo;
-    this.exportResults=$("previewVideoResults");this.exportResults.onclick=()=>perform(previewExportsDialog);
+    if(!delivery){
+      this.generate=$("generatePreviewVideo");this.generate.onclick=confirmPreviewVideo;
+      this.exportResults=$("previewVideoResults");this.exportResults.onclick=()=>perform(previewExportsDialog);
+    }
     head.append(this.edited,this.raw,this.current);
     this.stage=el("div","preview-stage");this.image=el("img");this.image.hidden=true;
     this.image.onerror=()=>{this.imageError=true;this.image.hidden=true;this.blank.hidden=false;this.paint();};
@@ -188,7 +191,7 @@ class TimelinePreview {
     this.audio=el("audio");this.audio.preload="auto";
     this.audio.onloadedmetadata=()=>{
       if(!this.latest)return;
-      if(editMode&&rawPreview&&this.audio.duration>generatedLayout.duration+.001)draw();
+      if(!delivery&&editMode&&rawPreview&&this.audio.duration>generatedLayout.duration+.001)draw();
       this.updateDuration();this.seek(this.position);
     };
     this.audio.onended=()=>{this.audioDone=true;this.stamp=performance.now();};
@@ -209,8 +212,19 @@ class TimelinePreview {
     this.body=el("div","preview-body");this.body.id="previewBody";this.sidebar=el("div","preview-sidebar");
     const navigation=el("div","preview-navigation");navigation.append(controls,this.warning);
     this.sidebar.append(navigation);this.body.append(this.stage,this.sidebar);
+    if(delivery){
+      head.replaceChildren(this.current);
+      this.expand.remove();followLabel.remove();
+      this.body.id="deliveryBody";this.seekbar.id="deliverySeek";this.playButton.id="deliveryPlay";
+      this.audio.muted=true;
+    }
     root.append(head,this.body,this.audio);
-    const tick=now=>{this.tick(now);requestAnimationFrame(tick);};requestAnimationFrame(tick);
+    const tick=now=>{this.tick(now);this.animation=requestAnimationFrame(tick);};
+    this.animation=requestAnimationFrame(tick);
+  }
+  dispose(){
+    cancelAnimationFrame(this.animation);
+    this.clear();this.colorView.close();
   }
   labels() {
     this.edited.textContent=tr("編集結果","MV edit");
@@ -220,10 +234,15 @@ class TimelinePreview {
     this.raw.disabled=!generatedLayout;
     this.raw.title=tr("手動配置・トリム・固定・効果を外した生成素材の試写","Review source takes without placements, trims, pins or effects");
     this.expand.textContent=tr("拡大プレビュー","Expand preview");this.expand.disabled=!this.duration;this.expand.hidden=!!this.expanded;
-    this.exportLabels();this.expander?.labels();
+    if(!this.delivery)this.exportLabels();
+    this.expander?.labels();
     this.playButton.textContent=this.running?tr("❚❚ 一時停止","❚❚ Pause"):tr("▶ 再生","▶ Play");
     this.prev.textContent="|◀";this.prev.title=tr("最初のシーンの先頭へ","Go to first scene start");this.prev.setAttribute("aria-label",this.prev.title);
     this.next.textContent="▶|";this.next.title=tr("最後のシーンの先頭へ","Go to last scene start");this.next.setAttribute("aria-label",this.next.title);
+    if(this.delivery){
+      this.prev.title=tr("前のカット","Previous cut");this.next.title=tr("次のカット","Next cut");
+      for(const b of [this.prev,this.next])b.setAttribute("aria-label",b.title);
+    }
     this.prev.disabled=this.next.disabled=!this.scenes.length;
     this.mute.textContent=this.audio.muted?tr("消音中","Muted"):tr("音声 ON","Sound on");this.mute.setAttribute("aria-pressed",String(this.audio.muted));
     this.seekbar.setAttribute("aria-label",tr("曲全体の再生位置","Song playback position"));
@@ -247,14 +266,14 @@ class TimelinePreview {
     return 0;
   }
   update(data) {
-    const audioKey=data.video?.audioKey||"",identity=data.pid+"/"+audioKey;
+    const audioKey=data.video?.audioKey||"",identity=data.pid+"/"+audioKey+(this.delivery&&data.raw?"/main":"");
     if(this.identity!==identity) {
       const time=this.latest?.pid===data.pid?this.position:0;
       this.clear();this.identity=identity;this.position=time;this.hasAudio=!!audioKey;
       if(audioKey){
         const url="/api/preview-audio?"+new URLSearchParams({pid:data.pid,key:audioKey,...(data.raw?{}:{edit:1})});
         this.audio.src=url;
-        this.loadWaveform(url);
+        if(!this.delivery)this.loadWaveform(url);
       }
       this.stamp=performance.now();
     }
@@ -284,7 +303,7 @@ class TimelinePreview {
     this.exportResults.textContent=tr("プレビュー動画の生成結果","Preview video results");this.exportResults.disabled=!pid||!items.some(x=>x.mode==='preview');
   }
   updateDuration() {
-    const edit=this.latest?.editing&&this.latest.edit;
+    const edit=(this.delivery||this.latest?.editing)&&this.latest?.edit;
     this.duration=edit?.total?edit.total/edit.cfg.fps:
       Math.max(0,...this.scenes.map(x=>x.end),Number.isFinite(this.audio.duration)?this.audio.duration:0);
     this.position=Math.min(this.position,this.duration);this.seekbar.max=this.duration||1;this.seekbar.disabled=!this.duration;
@@ -361,6 +380,14 @@ class TimelinePreview {
     this.display(true,follow);this.syncVideo(true);this.paint(follow);this.mark(follow);this.resumeAudio();
   }
   step(direction) {
+    if(this.delivery){
+      const index=this.scenes.indexOf(this.scene);
+      const target=index>=0?this.scenes[index+direction]:(direction<0?
+        this.scenes.findLast(s=>s.start<this.position):this.scenes.find(s=>s.start>this.position));
+      if(target)this.seek(target.start,false);
+      else if(direction<0)this.seek(0,false);
+      return;
+    }
     const target=direction>0?this.scenes.at(-1):this.scenes[0];
     if(target)this.seek(target.start);
   }
@@ -416,7 +443,7 @@ class TimelinePreview {
     else v.pause();
   }
   tick(now) {
-    if(!editMode)return;
+    if(!editMode&&!this.delivery)return;
     const dt=Math.min(.25,(now-this.stamp)/1000);this.stamp=now;
     if(this.running&&!this.buffering) {
       if(this.hasAudio&&!this.audioDone) {if(!this.audio.paused)this.position=this.audio.currentTime;}
@@ -455,6 +482,7 @@ class TimelinePreview {
     this.warning.textContent=message;this.warning.hidden=!message;
   }
   mark(follow=false,force=false) {
+    if(this.delivery)return;
     const scene=previewSceneAt(this.scenes,this.position),id=scene?.id||"";
     if(this.marked===id&&!force&&!follow) return;
     this.marked=id;

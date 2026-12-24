@@ -38,7 +38,7 @@ class Segment:
 
 def assemble(segments, source, work, spec, mode, report, cancelled):
     w,h = spec["size"]
-    scale = kandinsky_sr.delivery_filter(spec) + ",format=yuv420p"
+    scale = upscale_stream.delivery_filter(spec) + ",format=yuv420p"
     target = work/"result.mp4"
     audio_input,audio_args,codec = upscale_stream.audio_options(source,mode,spec.get("audio_kbps",256))
     prefix = ["ffmpeg","-hide_banner","-loglevel","error","-y"]
@@ -94,15 +94,18 @@ def assemble(segments, source, work, spec, mode, report, cancelled):
 def segmented(source, work, cache, settings, spec, report, cancelled):
     total = spec["input"]["frames"]
     ef = spec["model"] == efrlfn_sr.MODEL
-    engine = efrlfn_sr if ef else kandinsky_sr
-    models = engine.installed_models(settings["server"], **({"custom_quality":True} if ef and spec.get("quality") else {}))
     if ef:
+        models = efrlfn_sr.installed_models(settings["server"], custom_quality=bool(spec.get("quality")),
+                                            require_contain=spec.get("framing")=="contain")
         # No temporal context or blending. Cache final video, keyed by output size.
         key = [1, spec["model"], CORE, spec["size"], spec["fps"], spec["contract"],
                settings["source_sha256"], models]
         if spec.get("quality"):
             key.append(spec["quality"])
+        if spec.get("framing")=="contain":
+            key.append("contain")
     else:
+        models = kandinsky_sr.installed_models(settings["server"])
         key = [2, CORE, CONTEXT, settings["source_sha256"], spec["fps"], spec["scale"], models]
     identity = json.dumps(key, sort_keys=True).encode()
     folder = cache / hashlib.sha256(identity).hexdigest()

@@ -172,13 +172,22 @@ def _animation(options, fps, lead):
     return camera,curves
 
 
+def frame_output(width,height,size,sar):
+    """Size each plate before compositing transitions, with no additional resampling."""
+    w,h=size
+    crop=""
+    if width>w or height>h:
+        crop=f"crop={min(width,w)}:{min(height,h)}:(iw-ow)/2:(ih-oh)/2:exact=1,"
+    return f"{crop}pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar={sar}"
+
+
 def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, frame_tags, pix_fmt,
           options=None, lead=0):
     """Frame -> placement grade -> MV grade -> black/white fade -> letterbox."""
     options = options or {}
     master = normalize(options.get("global_color",{}))
     camera,curves = _animation(options,fps,lead)
-    delivery=f"pad={size[0]}:{size[1]}:(ow-iw)/2:(oh-ih)/2,setsar={sar},{frame_tags}[v]"
+    delivery=frame_output(width,height,size,sar)+","+frame_tags+"[v]"
     if values=={"flip_horizontal":1} and not (master or camera or curves):
         return [], (f"[0:v]{temporal},scale={width}:{height}:flags=lanczos:out_color_matrix={matrix}:out_range={color_range},"
                     f"format={pix_fmt},hflip,{delivery}")

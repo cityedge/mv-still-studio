@@ -5,11 +5,13 @@ function workflowSummary(data) {
   const cuts=data.cuts||[],total=cuts.length,done=x=>x.status==="done"&&!x.stale;
   const still=s=>(s.takes||[]).filter(x=>["done","imported"].includes(x.status)&&x.image);
   const count=fn=>cuts.filter(fn).length;
+  const planned=(data.cutins||[]).filter(s=>s.f.cutin_plan);
   const video=(mode,picked=false)=>count(s=>(s.clips||[]).some(x=>done(x)&&x.mode===mode&&(!picked||x.job===s[mode])));
   const referenceScenes=cuts.filter(s=>!s.t2v&&s.f.image_method&&s.f.image_method!=="direct");
   const unresolvedReferences=referenceScenes.filter(s=>!s.refs?.length||s.refs.some(r=>!(data.refs||[]).includes(r)));
   const referenceReady=referenceScenes.length-unresolvedReferences.length;
-  return {total,audio:!!data.video?.audioKey,srt:!!data.video?.revision,referenceTotal:referenceScenes.length,referenceReady,
+  return {total,plannedCutins:planned.length,readyCutins:planned.filter(s=>s.t2v||(s.chosen&&(!s.flf2v||s.end_chosen))).length,
+    audio:!!data.video?.audioKey,srt:!!data.video?.revision,referenceTotal:referenceScenes.length,referenceReady,
     unresolvedReferences,images:count(s=>still(s).length>0),chosenImages:count(s=>still(s).some(x=>x.job===s.chosen)&&
       (!s.flf2v||still(s).some(x=>x.job===s.end_chosen))),textScenes:count(s=>s.t2v),
     prompts:count(s=>s.video_prompt_ready===true),pending:cuts.filter(s=>s.video_prompt_ready!==true),
@@ -189,7 +191,7 @@ class WorkflowGuide {
     if(index===3){
       if(!locked){
         const b=add("スキル用セットを書き出す","Export handoff for the skill",()=>{closeDlg();$("export").click();});
-        b.disabled=!(this.progress.chosenImages||this.progress.textScenes)||!!this.data.project?.readonly;
+        b.disabled=!(this.progress.chosenImages||this.progress.textScenes||this.progress.readyCutins)||!!this.data.project?.readonly;
         add("updates.jsonを読み込む","Import updates.json",importer,true);
         const finish=add("企画を確定してカット編集を開始…","Finalize plan to edit cuts…",()=>confirmPlan(p,video));
         finish.id="finalizePlan";finish.disabled=!video?.plan?.ready||!!this.data.project?.readonly;
@@ -211,6 +213,7 @@ class WorkflowGuide {
       [tr("ラフ完成：", "Roughs done: ")+ratio(p.rough),tr("1パス完成：", "Pass 1 done: ")+ratio(p.draft),tr("完成動画／採用：", "Final clips / adopted: ")+p.final+" / "+p.chosenFinal+tr("（全", " (of ")+p.total+tr("シーン）", " scenes)")],
       [tr("超解像完成／採用：", "Upscales done / adopted: ")+p.upscales+" / "+p.chosenUpscales+tr("（全", " (of ")+p.total+tr("シーン）", " scenes)"),this.outputStatus(p),tr("書き出し後に素材を変更した場合は、完成MP4も確認してください。", "If you changed material after exporting, review the saved MP4 as well.")]
     ][index];
+    if(p.plannedCutins&&[1,2,3].includes(index))lines.push(tr("企画カットイン（必要画像を採用済み、またはT2V）","Planned cut-ins (stills ready or T2V)")+" · "+p.readyCutins+" / "+p.plannedCutins);
     if(index===1&&this.data.video?.plan?.confirmed)lines[1]=tr("Studio用カット表：確定済み","Studio cut sheet: finalized");
     if(index===3){
       if(this.data.video?.plan?.confirmed)lines.pop();

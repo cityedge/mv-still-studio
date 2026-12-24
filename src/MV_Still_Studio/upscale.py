@@ -11,7 +11,7 @@ import upscale_stream
 import kandinsky_sr
 import kandinsky_file
 import efrlfn_sr
-from sr_delivery import center_crop
+from sr_delivery import center_crop, contained_size
 
 REMOTE = (kandinsky_sr.MODEL, efrlfn_sr.MODEL)
 WQHD = ((2560,1440), (1440,2560), (1920,1920))
@@ -62,7 +62,23 @@ def scaled_size(dimensions, mode):
     return [max(2, 2*int(n*FACTORS[mode]/2 + 0.5)) for n in dimensions]
 
 
-def parameters(source, size, fps=None, model=MODEL, *, input_info=None, native_scale=None):
+def resolve_framing(model, framing=None):
+    # Older projects and queued jobs used the engine's fixed framing.
+    if framing is None:
+        return "cover" if model == efrlfn_sr.MODEL else "contain"
+    if framing not in ("contain", "cover"):
+        raise ValueError("縦横比の合わせ方を確認してください / Invalid upscale framing")
+    return framing
+
+
+def job_framing(snap):
+    source=snap.get("input") or {}
+    if source.get("width") and source.get("height") and source["width"]*snap["size"][1]==source["height"]*snap["size"][0]:
+        return "same"
+    return resolve_framing(snap.get("model"),snap.get("framing"))
+
+
+def parameters(source, size, fps=None, model=MODEL, *, input_info=None, native_scale=None, framing=None):
     if model not in MODELS:
         raise ValueError("Unknown upscaling model")
     info=input_info if input_info is not None else media.video_info(source)
@@ -84,8 +100,13 @@ def parameters(source, size, fps=None, model=MODEL, *, input_info=None, native_s
         raise ValueError("HDRは未対応です。SDR動画を使用してください / HDR is not supported; use SDR video")
     if any(abs(float(x.get("rotation",0)))>.01 for x in info.get("side_data_list",[])):
         raise ValueError("回転メタデータを適用済みの動画を使用してください / Bake video rotation before upscaling")
-    ratio=min(size[0]/info["width"],size[1]/info["height"])
+    framing=resolve_framing(model,framing)
+    w,h=info["width"],info["height"]
+    ratio=(max if framing=="cover" else min)(size[0]/w,size[1]/h)
     if ratio>4:
+        if framing=="cover" and min(size[0]/w,size[1]/h)<=4:
+            raise ValueError("中央クロップでは4倍を超えます。黒帯ありに変更するか出力サイズを下げてください / "
+                             "Center crop exceeds 4x. Use black bars or a smaller output")
         raise ValueError("元動画が小さすぎます。出力サイズを下げるか、より大きい採用動画を使ってください / "
                          "Target exceeds 4x. Choose a smaller output or a larger source clip")
     if model == kandinsky_sr.MODEL:
@@ -94,12 +115,15 @@ def parameters(source, size, fps=None, model=MODEL, *, input_info=None, native_s
             raise ValueError("Unsupported Kandinsky scale")
     else:
         scale=next(n for n in MODELS[model]["scales"] if n>=max(2,math.ceil(ratio)))
-    content=[max(2,round(n*ratio/2)*2) for n in (info["width"],info["height"])]
-    if model == efrlfn_sr.MODEL:
-        center_crop(info["width"],info["height"],*size)
-        content = list(size)
-    return {"input":info,"size":list(size),"content_size":content,"fps":str(Fraction(str(fps))),
-            "scale":scale,"model":model,"contract":CONTRACT}
+    if model == efrlfn_sr.MODEL and framing=="cover":
+        center_crop(w,h,*size)
+    content=contained_size(w,h,*size) if framing=="contain" else list(size)
+    spec={"input":info,"size":list(size),"content_size":content,"fps":str(Fraction(str(fps))),
+          "scale":scale,"model":model,"contract":CONTRACT}
+    # Keep old, byte-identical job keys, including when both modes give the same frame.
+    if framing!=resolve_framing(model) and w*size[1]!=h*size[0]:
+        spec["framing"]=framing
+    return spec
 
 
 def execute(source, output, settings, report=lambda message:None, cancelled=lambda:False, *, file_segments=False):
@@ -107,7 +131,8 @@ def execute(source, output, settings, report=lambda message:None, cancelled=lamb
     model=settings.get("model",MODEL)
     remote=model in REMOTE
     exe=None if remote else executable(settings.get("executable",""),model)
-    spec=parameters(source,settings["size"],settings["fps"],model,native_scale=settings.get("scale"))
+    spec=parameters(source,settings["size"],settings["fps"],model,native_scale=settings.get("scale"),
+                    framing=settings.get("framing"))
     if "quality" in settings:
         spec["quality"]=settings["quality"]
     if "audio_kbps" in settings:

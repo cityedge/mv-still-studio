@@ -3,6 +3,12 @@ from fractions import Fraction
 from math import gcd
 
 
+def contained_size(width, height, ow, oh):
+    """Keep the full source and round to even dimensions for H.264 4:2:0."""
+    ratio = min(ow / width, oh / height)
+    return [max(2, round(n * ratio / 2) * 2) for n in (width, height)]
+
+
 def center_crop(width, height, ow, oh):
     """Largest integer rectangle of the target aspect, as in Generator."""
     divisor = gcd(ow, oh)

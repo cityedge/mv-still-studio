@@ -9,16 +9,33 @@ function upscaleModelField(p,cfg) {
 function remoteUpscaler(id) {
   return id==="kandinsky-vsr-fast" || id==="efrlfn-x4";
 }
-function upscaleFraming(panel,model) {
+function framingLabel(value) {
+  if(value==="cover")return tr("中央クロップ","Center crop");
+  if(value==="contain")return tr("黒帯あり","Black bars");
+  return tr("同じ縦横比","Same aspect ratio");
+}
+function upscaleFraming(panel,cfg,model) {
+  const title=tr("縦横比が違うとき","When aspect ratios differ");
+  const select=field(panel,title,"","select");
+  select.setAttribute("aria-label",title);
+  select.append(option("cover",tr("画面を埋める（中央クロップ）","Fill frame (center crop)")),
+    option("contain",tr("全体を収める（黒帯あり）","Fit entire image (black bars)")));
+  select.value=cfg.framing||"cover";
   const text=el("p","info");
   panel.append(text);
   function update(){
-    text.textContent=model.value==="efrlfn-x4"?
-      tr("4倍で処理し、出力の縦横比に合わせて中央を切り抜いてから縮小します。画面の端が切れることがあります。",
-         "Upscales 4×, center-crops to the output aspect and downsizes. Edges may be cropped."):
-      tr("構図を保ち、必要な余白は黒帯にします。","Preserves framing, adding black bars if needed.");
+    text.textContent=select.value==="cover"?
+      tr("中央を残し、上下または左右の端を切り取ります。","Crops the top and bottom or sides, keeping the center."):
+      tr("映像全体を残し、上下または左右の余白を黒帯で埋めます。","Keeps the full image and adds black bars above and below or on both sides.");
   }
-  model.addEventListener("change",update);update();
+  let byModel=cfg.framing_by_model;
+  select.addEventListener("change",()=>{byModel=false;update();});
+  model.addEventListener("change",()=>{
+    if(byModel)select.value=cfg.models.find(m=>m.id===model.value).legacy_framing;
+    update();
+  });
+  update();
+  return ()=>byModel?null:select.value;
 }
 function upscaleSizeField(panel,cfg,title,model) {
   const select=field(panel,title,"","select");
@@ -57,8 +74,8 @@ function upscaleRuntime(panel,cfg,model) {
     exe.parentElement.style.display=remote?"none":"";
     guide.hidden=!remote;
     info.textContent=model.value==="efrlfn-x4"?tr(
-      "画質変更には最新版のノードとComfyUIの再起動が必要です。既定のComfyUIに Install_EfRLFN.cmd でノードを導入し、models/upscale_models に EfRLFN-4x-model.pt を配置してください。接続先 ",
-      "For custom quality, update the node and restart ComfyUI. Run Install_EfRLFN.cmd for the default ComfyUI and place EfRLFN-4x-model.pt in models/upscale_models. Server ")+cfg.server:
+      "黒帯の追加や画質変更には最新版のノードが必要です。既定のComfyUIに Install_EfRLFN.cmd で導入・更新し、models/upscale_models に EfRLFN-4x-model.pt を配置してComfyUIを再起動してください。接続先 ",
+      "For black bars or custom quality, update via Install_EfRLFN.cmd, place EfRLFN-4x-model.pt in models/upscale_models and restart the default ComfyUI server. Server ")+cfg.server:
       remote?tr("Kandinsky高速版は既定のComfyUIで処理します。導入環境でノード・モデル・Tritonを確認できます。接続先 ",
       "Kandinsky runs on the default ComfyUI server. Check nodes, weights and Triton in Environment. Server ")+cfg.server:
       (cfg.models.find(x=>x.id===model.value)?.ready?tr("Real-ESRGAN 導入済み","Real-ESRGAN installed"):
@@ -138,12 +155,12 @@ function upscaleDialog(entries=null) {
   const model=upscaleModelField(p,cfg);
   p.append(el("p","info","H.264 · "+state.video.cfg.fps+" fps"));
   const size=upscaleSizeField(p,cfg,tr("MVの出力サイズ","MV output size"),model);
-  upscaleFraming(p,model);
+  const framing=upscaleFraming(p,cfg,model);
   p.append(el("p","info",tr("取り込み動画はタイムラインの尺・FPSに合わせます。",
     "Imported clips follow the timeline duration and FPS.")));
   const quality=videoQualityFields(p,cfg);
   const exe=upscaleRuntime(p,cfg,model);
-  const save=async()=>V("post-settings",{...quality.read(),size:upscaleSizeValue(size),executable:exe.value,model:model.value});
+  const save=async()=>V("post-settings",{...quality.read(),size:upscaleSizeValue(size),framing:framing(),executable:exe.value,model:model.value});
   const queue=async items=>{
     await save();const result=await V("post-enqueue",{entries:items});
     changeView("video");await refresh(true);closeDlg();toast(result.count+tr("件の超解像を予約"," upscales queued"));
@@ -170,7 +187,7 @@ function upscaleDialog(entries=null) {
 }
 function upscaleDetails(s,x) {
   const p=openDlg(s.id+" · "+tr("超解像と元動画","Upscaled and original"));
-  if(x.size)p.append(el("p","info",[x.model,x.size.join("×"),qualitySummary(x.quality)].join(" · ")));
+  if(x.size)p.append(el("p","info",[x.model,x.size.join("×"),framingLabel(x.framing),qualitySummary(x.quality)].join(" · ")));
   if(x.status==="done") {
       if(x.missing_file) p.append(el("p","warn",tr("超解像MP4が見つかりません。","The upscaled MP4 is missing.")));
       else {p.append(el("h3","",tr("超解像","Upscaled")));mediaPlayer(p,upscaleSrc(x.job));}
@@ -197,7 +214,7 @@ function upscaleCard(s,x,strip,simple=false) {
   } else if (x.status==="running"||x.status==="queued") {
     const pending=btn("",inspect,"pending video-pending");videoProgressContent(pending,x);box.append(pending);
   } else box.append(el("p",x.status==="failed"?"warn":"info",x.detail||t(x.status)));
-  box.append(el("small","",tr("超解像","Upscaled")+" · "+x.size.join("×")));
+  box.append(el("small","",tr("超解像","Upscaled")+" · "+x.size.join("×")+(x.framing&&x.framing!=="same"?" · "+framingLabel(x.framing):"")));
   if(x.status!=="done")box.append(btn(tr("詳細","Details"),inspect));
   if(x.model) box.append(el("small","",x.model));
   if(x.elapsed_ms!=null) box.append(el("small","",(x.elapsed_ms/1000).toFixed(1)+tr("秒"," s")));
@@ -262,7 +279,7 @@ async function fileUpscaleDialog() {
     "Choosing a file copies it into Studio. An absolute path avoids this copy for large MVs.")));
   const model=upscaleModelField(p,cfg);
   const size=upscaleSizeField(p,cfg,tr("出力サイズ","Output size"),model);
-  upscaleFraming(p,model);
+  const framing=upscaleFraming(p,cfg,model);
   const segmentHint=el("p","info",tr("動画を区間ごとにComfyUIへ転送します。中断後は履歴から再開できます。","Video is uploaded to ComfyUI in segments. Resume an interrupted job from its history."));
   p.append(segmentHint);
   const updateHint=()=>{segmentHint.hidden=!remoteUpscaler(model.value);};
@@ -286,7 +303,7 @@ async function fileUpscaleDialog() {
       const audioInfo=job.result?.audio_codec||job.audio_mode;
       const label=({none:tr("映像のみ","Video only"),keep:tr("音声自動","Auto audio"),
         copy:tr("原音源コピー","Audio copy"),aac:"AAC "+(job.audio_kbps||256)+" kbps"})[audioInfo];
-      block.append(el("strong","",job.name),el("p","info",[job.model,job.size.join("×"),qualitySummary(job.quality),label].join(" · ")));
+      block.append(el("strong","",job.name),el("p","info",[job.model,job.size.join("×"),framingLabel(job.framing),qualitySummary(job.quality),label].join(" · ")));
       const status={queued:tr("待機中","Queued"),running:tr("処理中","Processing"),done:tr("完了","Done"),failed:tr("失敗","Failed"),cancelled:tr("中止","Cancelled")};
       if (job.status==="running"||job.status==="queued") {
         const progress=el("div");
@@ -315,7 +332,7 @@ async function fileUpscaleDialog() {
     }
   }
   actions(p,btn(tr("超解像を開始","Start upscaling"),async()=>{
-    await V("file-post-settings",{...quality.read(),...audio(),size:upscaleSizeValue(size),model:model.value,executable:exe.value});
+    await V("file-post-settings",{...quality.read(),...audio(),size:upscaleSizeValue(size),framing:framing(),model:model.value,executable:exe.value});
     fileUpscaleInput=input.value;
     await V("file-post-enqueue",{path:input.value});await update();toast(tr("超解像を予約しました","Upscaling queued"));
   },"primary"));

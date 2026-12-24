@@ -184,6 +184,8 @@ LTX 2.5一式に下記のLoRAとカスタムノード `ComfyUI-LTX2.5-MSR` を�
 
 高速な超解像やWQHD出力に使う任意機能です。シーンと単体動画で同じ構成を使います。
 
+旧ノードでも中央クロップは使えます。黒帯を加える場合は手順2でノードを更新し、ComfyUIを再起動してください。モデルはそのまま使えます。
+
 1. Studioの既定の接続先で、CUDA版PyTorchが動くNVIDIA GPUと、PATHから実行できる `ffmpeg`・`ffprobe` を用意します。Studio側でもFFmpegとffprobeが必要です。Tritonは不要です。
 2. `Setup.cmd` 実行後、配布ルートの **`Install_EfRLFN.cmd`** を開きます。既定のComfyUIの `main.py` と `custom_nodes` があるフォルダーを指定します。同梱の `MVStudioEfRLFN4` ノードを `custom_nodes/mv_studio_efrlfn/` に配置します。Pythonパッケージの変更やモデルの自動取得は行いません。
 3. [EfRLFNの配布元](https://github.com/EvgeneyBogatyrev/EfRLFN)の[4倍モデル](https://drive.google.com/file/d/1vJgrsz62IAMeS9i2ChDhQGO6UO1ZUXhr/view)を **`models/upscale_models/EfRLFN-4x-model.pt`** に置きます。MV Clip Generatorで同じファイルを取得済みなら再利用できます。2倍出力にもこの1本を使います。

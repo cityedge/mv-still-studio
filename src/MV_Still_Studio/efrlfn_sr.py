@@ -41,7 +41,7 @@ def requirements(info, runtime=None):
     return rows
 
 
-def installed_models(server, *, custom_quality=False):
+def installed_models(server, *, custom_quality=False, require_contain=False):
     info = json.loads(comfy.request(server, "/object_info/"+NODE, timeout=12))
     runtime = runtime_info(server) if NODE in info else None
     missing = [r["name"] for r in requirements(info, runtime) if r["status"] != "present"]
@@ -49,7 +49,11 @@ def installed_models(server, *, custom_quality=False):
         if runtime and runtime.get("model")=="invalid":
             missing.append("SHA-256 mismatch")
         raise ValueError("EfRLFNの導入環境を確認 / Check "+INSTALL+" · "+server+" · "+", ".join(missing))
-    if custom_quality and "quality" not in info[NODE].get("input",{}).get("optional",{}):
+    optional=info[NODE].get("input",{}).get("optional",{})
+    if require_contain and "framing" not in optional:
+        raise ValueError("EfRLFNで黒帯を付けるには Install_EfRLFN.cmd を再実行し、ComfyUIを再起動してください。中央クロップはそのまま使えます。"
+                         " / For black bars, update via Install_EfRLFN.cmd and restart ComfyUI, or use center crop.")
+    if custom_quality and "quality" not in optional:
         raise ValueError("画質を変更するには Install_EfRLFN.cmd を再実行し、ComfyUIを再起動してください。従来のCRF 16はそのまま使えます。"
                          " / Update via Install_EfRLFN.cmd and restart ComfyUI, or use CRF 16.")
     return {"model":WEIGHT}
@@ -64,6 +68,8 @@ def infer(server, chunk, key, spec, frames, work, report, cancelled):
                                               "fps":spec["fps"], "frames":frames}}}
     if spec.get("quality"):
         graph["1"]["inputs"]["quality"]=json.dumps(spec["quality"])
+    if spec.get("framing")=="contain":
+        graph["1"]["inputs"]["framing"]="contain"
     path, ticket = kandinsky_sr.run_graph(server, graph, "1", "EfRLFN", frames, work, report, cancelled)
     info = media.video_info(path)
     if (info["width"], info["height"]) != (w, h) or Fraction(info["fps"]) != Fraction(spec["fps"]) or not info["cfr"]:

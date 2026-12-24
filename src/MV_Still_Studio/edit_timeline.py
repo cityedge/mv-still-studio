@@ -584,6 +584,8 @@ def _media_path(paths, relative):
 
 def _segment_options(p, fps, global_color=()):
     result = {"scene": p.id}  # The renderer uses this label to select a match reference.
+    if p.scene:
+        result["cut"] = p.scene  # Human-readable source when a placement is split or reused.
     if p.color:
         result["color"] = dict(p.color)
     if global_color and not p.skip_global and p.source.stage not in ("black","empty"):

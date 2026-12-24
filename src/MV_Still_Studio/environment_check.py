@@ -95,10 +95,10 @@ def bundles():
                    "subtitle": ["設定用のお試し生成ノード", "Settings trial node"],
                    "graph": {"trial": {"class_type": "MVStudioNextTrialVideo", "inputs": {}}}})
     result.append({"id":efrlfn_sr.MODEL, "group":"optional", "label":efrlfn_sr.LABEL,
-                   "subtitle":["動画超解像（中央切り抜き・WQHD対応）","Video upscale (center crop, WQHD)"],
+                   "subtitle":["動画超解像（中央クロップ・黒帯・WQHD対応）","Video upscale (center crop, black bars, WQHD)"],
                    "graph":{}, "media":True, "install":efrlfn_sr.INSTALL,
-                   "setup_note":["既定のComfyUIに同梱ノードを導入し、models/upscale_models に EfRLFN-4x-model.pt を配置して再起動します。CUDA版PyTorchとFFmpeg・ffprobeが必要です。",
-                                 "Install the bundled node on the default ComfyUI server. Place EfRLFN-4x-model.pt in models/upscale_models and restart. Requires CUDA PyTorch, FFmpeg and ffprobe."]})
+                   "setup_note":["既定のComfyUIに同梱ノードを導入し、models/upscale_models に EfRLFN-4x-model.pt を配置して再起動します。CUDA版PyTorchとFFmpeg・ffprobeが必要です。黒帯を付けるには旧ノードを更新してください。",
+                                 "Install the bundled node on the default ComfyUI server. Place EfRLFN-4x-model.pt in models/upscale_models and restart. Requires CUDA PyTorch, FFmpeg and ffprobe. Update older nodes to add black bars."]})
     result.append({"id":kandinsky_sr.MODEL, "group":"optional", "label":"Kandinsky Video SR · INT8 / Triton",
                    "subtitle":["高速版の動画超解像（2倍・2.25倍・4倍）","Fast video upscaling (2×, 2.25×, 4×)"],
                    "graph":{}, "media":True,

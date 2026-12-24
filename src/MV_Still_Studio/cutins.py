@@ -1,10 +1,98 @@
 """Still inputs and non-destructive placement defaults for untimed scenes."""
 import base64
+import hashlib
 import io
 import json
+import re
 
 import external_media
 import media
+
+
+def planning_rows(s, archive, prefix, main, *, completed=False):
+    """Only a separate sheet can create untimed footage. Never infer it from an ID."""
+    sheets = [p for p in archive.namelist() if p.rsplit("/", 1)[-1].casefold() == "cutins.csv"]
+    if not sheets:
+        return []
+    if sheets != [prefix + "cutins.csv"]:
+        raise ValueError("cutins.csv は cuts.csv と同じ階層に1つだけ置いてください / Misplaced or duplicate cutins.csv")
+    rows = s.parse_input(archive.read(sheets[0]).decode("utf-8-sig"), completed=completed)
+    ids = {r["cut_id"].casefold() for r in main}
+    for row in rows:
+        cid = row["cut_id"]
+        if not re.fullmatch(r"KI[0-9]{2,8}", cid) or not int(cid[2:]) or cid.casefold() in ids:
+            raise ValueError(f"cutins.csv: カットインIDが不正または重複 / Invalid or duplicate ID: {cid}")
+        ids.add(cid.casefold())
+        ms = row.get("cutin_ms", "")
+        if not re.fullmatch(r"[0-9]{1,5}", ms) or not 100 <= int(ms) <= 60000:
+            raise ValueError(f"{cid}: cutin_ms は100〜60000の整数です / Expected 100–60000 ms")
+        timed = ("order","start_ms","end_ms","lyric","lyric_start_ms","lyric_end_ms","lyric_cue_id",
+                 "lyric_cues","section","start","end","audio","audio_id")
+        if (any(k.startswith("cutin_") and k!="cutin_ms" for k in row)
+                or any(row.get(k) for k in timed) or row.get("lip_sync","") not in ("","none")
+                or row.get("audio_mode","") not in ("","none")):
+            raise ValueError(f"{cid}: カットインに本編の時刻・歌詞・音源は指定できません / Untimed, silent cut-in expected")
+        for key in (*timed, "audio_mode"):
+            row.pop(key, None)
+        mode = row.get("video_input_mode")
+        if mode not in ("i2v", "flf2v", "t2v") or not row.get("video_prompt","").strip():
+            raise ValueError(f"{cid}: 入力方式と動画プロンプトが必要です / Missing mode or video prompt")
+        if mode != "t2v" and not row.get("image_prompt","").strip():
+            raise ValueError(f"{cid}: 開始画像の指示が必要です / Missing image prompt")
+        if ((mode != "flf2v" and row.get("selected_end_image")) or
+                (mode == "t2v" and (row.get("selected_image") or row.get("video_source_image")))):
+            raise ValueError(f"{cid}: 入力方式と採用画像が不一致 / Incompatible selected images")
+        row.setdefault("shot_ja","")
+        row.setdefault("image_method","direct")
+        row.setdefault("image_profile","qwen21-comfy")
+        row.update(cutin_ms=int(ms), lip_sync="none")
+    return rows
+
+
+def register_planned(s, c, pid, rows, *, preview, completed, initial):
+    """Keep local cut-ins and existing decisions. A matching empty plan can receive finished stills."""
+    added, filled, kept = [], [], []
+    order = c.execute("SELECT COALESCE(MAX(ord),0) FROM cuts WHERE pid=? AND json_extract(fields,'$.cutin_ms') IS NOT NULL",
+                      (pid,)).fetchone()[0]
+    for row in rows:
+        cid = row["cut_id"]
+        old = c.execute("SELECT * FROM cuts WHERE pid=? AND id=? COLLATE NOCASE", (pid,cid)).fetchone()
+        if old:
+            fields = json.loads(old["fields"])
+            if "cutin_ms" not in fields:
+                raise ValueError(f"{cid}: 本編とカットインのIDが重複 / Conflicting main ID")
+            # Only complete a still-empty, unchanged cut-in from the same proposal.
+            if (initial or old["archived"] or old["id"]!=cid or not row.get("selected_image")
+                    or fields.get("cutin_plan") != plan_signature(row)
+                    or fields.get("cutin_plan") != plan_signature(fields)
+                    or fields.get("cutin_draft") != draft_signature(fields)
+                    or old["bindings"]!="null"
+                    or old["t2v"] or bool(old["flf2v"]) != (row["video_input_mode"]=="flf2v")
+                    or (old["flf2v"] and (not row.get("selected_end_image")
+                        or json.loads(old["end_settings"])!=s.imported_end_settings(row,completed=completed)))
+                    or c.execute("SELECT 1 FROM takes WHERE pid=? AND cut=?", (pid,cid)).fetchone()
+                    or c.execute("SELECT 1 FROM clips WHERE pid=? AND cut=?", (pid,cid)).fetchone()):
+                kept.append(cid)
+                continue
+            fields.update(video_prompt=row["video_prompt"], video_source_image=row.get("video_source_image",""))
+            c.execute("UPDATE cuts SET fields=? WHERE pid=? AND id=?", (s.dump(fields),pid,cid))
+            filled.append(cid)
+            continue
+        order += 1
+        entry = dict(row, order=str(order), cutin_plan=plan_signature(row), cutin_draft=draft_signature(row))
+        s.merge(c,pid,[entry],initialize_canvas=False,preview=preview,completed=completed,new_cutin=True)
+        added.append(cid)
+    return {"added":added, "filled":filled, "kept":kept}
+
+
+def plan_signature(row):
+    keys = ("cut_id","cutin_ms","shot_ja","image_method","image_profile","image_prompt","image_edit_prompt",
+            "reference_assets","image_bindings","image_controls","video_profile","video_direction_ja","video_controls")
+    return hashlib.sha256(json.dumps([row.get(k,"") for k in keys],ensure_ascii=False).encode()).hexdigest()
+
+
+def draft_signature(row):
+    return hashlib.sha256(row.get("video_prompt","").encode()).hexdigest()
 
 
 def choose_first(c, job):

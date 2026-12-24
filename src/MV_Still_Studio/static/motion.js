@@ -152,6 +152,19 @@ function memoryDialog() {
     await V("release",{urls:picks.filter(x=>x[1].checked).map(x=>x[0])}); closeDlg(); await refresh(true);
   },"primary"));
 }
+function cutinImportSummary(data){
+  const group=data.cutins;
+  if(!group)return "";
+  const kept=group.kept.length?tr(" · 既存を保持 "," · Kept existing ")+group.kept.join(", "):"";
+  return tr("カットイン追加 ","Cut-ins added ")+group.added.length+
+    (group.filled.length?tr(" · 採用画像を反映 "," · Stills applied ")+group.filled.length:"")+kept;
+}
+function confirmBundleUpgrade(review,options){
+  if(state.project?.format_version!==1||!review.cutins?.added.length)return true;
+  if(!confirm(editUpgradeNotice()))return false;
+  options.upgrade="1";
+  return true;
+}
 function startFromBundle(initial){
   const owner=pid,input=el("input");
   input.type="file";input.accept=".zip";
@@ -162,10 +175,12 @@ function startFromBundle(initial){
       if(initial)return importPlanningZip(file,pid);
       const target=pid, review=await binary("bundle",file,target,{preview:"1"});
       if(pid!==target||review.current.scenes)throw Error(tr("空の作品で開いてください","Open in an empty project"));
-      await binary("bundle",file,target,{confirmation:review.confirmation});
+      const options={confirmation:review.confirmation};
+      if(!confirmBundleUpgrade(review,options))return;
+      await binary("bundle",file,target,options);
       if(pid!==target)return;
       cutinBoard=false;closeDlg();await refresh(true);
-      toast(review.count+tr(" シーンの完成画像セットを読み込みました"," scenes imported from image set"));
+      toast(review.count+tr(" シーンの完成画像セットを読み込みました"," scenes imported from image set")+(review.cutins?" · "+cutinImportSummary(review):""));
     };
     if(pid)return load();
     portableNewProject({name:file.name.replace(/\.zip$/i,"")},load);
@@ -176,7 +191,13 @@ function chooseInitialBundle() {
   return startFromBundle(true);
 }
 async function importPlanningZip(file,target){
-    const result=await binary("bundle",file,target,{initial:"1"});
+    const options={initial:"1"};
+    if(state.project?.format_version===1){
+      const review=await binary("bundle",file,target,{...options,preview:"1"});
+      if(pid!==target||!confirmBundleUpgrade(review,options))return;
+      options.confirmation=review.confirmation;
+    }
+    const result=await binary("bundle",file,target,options);
     if(pid!==target)return;
     cutinBoard=false;
     await refresh(true);
@@ -185,6 +206,7 @@ async function importPlanningZip(file,target){
     const progress=workflowSummary(state);
     p.append(el("p","",result.count+tr(" シーン · ZIP内の参照画像 "," scenes · references from ZIP: ")+result.references),
       el("p","",tr("静止画の参照割り当て済み：","Stills with references bound: ")+progress.referenceReady+" / "+progress.referenceTotal));
+    if(result.cutins)p.append(el("p","info",cutinImportSummary(result)));
     if(result.supplement)p.append(el("p","info",tr("既存のシーン設定・候補・採用を保持しました。","Existing scene settings, candidates and selections were preserved.")));
     for(const s of progress.unresolvedReferences)p.append(el("p","info",s.id+" · "+(s.f.image_bindings||s.f.reference_assets||tr("参照先を確認してください","Check reference assignment"))));
     if(!progress.audio)actions(p,btn(tr("原曲を登録","Add song audio"),()=>videoSettings("assets")));
@@ -195,9 +217,11 @@ function bundleControls(p) {
   localFile(p,tr("完成画像セットZIPを開く","Open cut bundle ZIP"),".zip",async f=>{
     const target=pid;
     const load=async(options)=>{
+      if(target&&!confirmBundleUpgrade(review,options))return;
       const result=await binary("bundle",f,target,options);
       cutinBoard=false;
       await switchTo(result.pid);closeDlg();
+      if(result.cutins)toast(cutinImportSummary(result));
     };
     if(!target)return load({});
     const input=p.querySelector('input[type="file"]');
@@ -214,6 +238,7 @@ function bundleControls(p) {
         tr("ZIPにmv.srtがありません。以前の字幕対応を解除します。","No mv.srt in this ZIP. The previous subtitle mapping will be cleared.")),
       el("p","info",tr("本編のシーン設定・採用・書き出し履歴も置き換えます。カットイン、原曲・参照素材・作品全体の設定と、既存のファイルは保持します。",
         "Main scene settings, selections and export history will be reset. Cut-ins, song, references, project settings and existing files are kept.")));
+    if(review.cutins)reviewPanel.append(el("p","info",cutinImportSummary(review)));
     actions(reviewPanel,btn(t("cancel"),closeDlg),btn(tr("現在のシーンを置き換えて読み込む","Replace current scenes and import"),()=>load({confirmation:review.confirmation}),"primary"));
   });
   if(!pid) return;
@@ -1362,7 +1387,10 @@ function sceneAudioControls(p) {
 }
 function exportsDialog() {
   if(editMode&&manualEdit.draft)return manualEdit.guard(exportsDialog);
-  const p=openDlg(tr("本番MP4を書き出す","Export final MP4"));
+  const panel=openDlg(tr("本番MP4を書き出す","Export final MP4"));
+  const layout=el("div","delivery-editor"),visual=el("div","delivery-visual"),p=el("div","delivery-settings");
+  layout.append(visual,p);panel.append(layout);
+  const monitor=outputMonitor(visual,state);
   const sourceLabel=el("label","field",tr("完成MVに使用する動画","Video source for final MV")),source=el("select");
   source.setAttribute("aria-label",tr("使用する動画","Video source"));
   source.append(option("original",tr("本編のみ · 採用した完成動画（MV編集なし）","Main scenes · adopted finals (no MV edit)")),
@@ -1374,18 +1402,34 @@ function exportsDialog() {
   const incomplete=saved&&(!visible.length||saved.audioMissing||visible.some(s=>s.missing||s.preview_source.kind==="empty"));
   const stills=visible?.some(s=>s.preview_source.kind==="image");
   const summary=el("p","info"),target=el("strong");
-  p.append(summary,target);
+  p.append(summary);
   const encodingLabel=el("label","field",tr("本番の結合方法","Final joining method")),encoding=el("select");
   encoding.setAttribute("aria-label",tr("本番の結合方法","Final joining method"));
-  encoding.append(option("copy",tr("無劣化結合（形式不一致なら停止）","Lossless join (stop on incompatibility)")),
-    option("match",tr("基準シーンに合わせて結合（必要なシーンだけ再圧縮）","Match a reference scene (re-encode only where needed)")),
-    option("convert",tr("変換して結合（再圧縮あり）","Convert and join (re-encode)")));
+  encoding.append(option("convert",tr("変換して結合（サイズ・画質を指定）","Convert and join (set size and quality)")),
+    option("match",tr("基準シーンに合わせて結合（必要な区間だけ変換）","Match a reference scene (convert where needed)")),
+    option("copy",tr("無劣化結合（形式不一致なら停止）","Lossless join (stop on incompatibility)")));
   encodingLabel.append(encoding);p.append(encodingLabel);
   const referencePanel=el("div");p.append(referencePanel);
   const reference=field(referencePanel,tr("結合の基準シーン","Reference scene for joining"),"","select");
   const sizePanel=el("div");p.append(sizePanel);
   const size=field(sizePanel,tr("今回の出力サイズ","Output size for this export"),"","select");
   size.id="editOutputSize";
+  const custom=el("div","still-dimensions");
+  const dimensions=[tr("幅 (px)","Width (px)"),tr("高さ (px)","Height (px)")].map((label,i)=>{
+    const input=field(custom,label,"");
+    Object.assign(input,{id:i?"outputHeight":"outputWidth",type:"number",min:"2",max:"8192",step:"2",required:true});
+    input.setAttribute("aria-label",label);
+    return input;
+  });
+  sizePanel.append(custom);
+  const framePanel=el("div","delivery-framing");
+  visual.append(framePanel);
+  const framing=finalFraming(framePanel,()=>{compare=false;render();updateExportViews();});
+  let compare=false;
+  const compareButton=btn("",()=>{compare=!compare;render();});
+  compareButton.id="compareOutput";
+  const caption=el("div","delivery-caption");caption.append(target,compareButton);
+  visual.prepend(caption);
   target.id="editOutputFormat";
   const exportNote=el("p","info");p.append(exportNote);
   const quality=videoQualityFields(p,state.video.postprocess);
@@ -1395,11 +1439,24 @@ function exportsDialog() {
   for(const n of saved?.edge_notes||[])pendingEffects.append(el("div","warn",editBoundary.reason(saved,n)));
   p.append(pendingEffects);
   const useEdit=()=>source.value==="edit";
+  const customSize=()=>dimensions.map(el=>el.valueAsNumber);
+  const videoSize=state.video.cfg.canvas_size||[state.video.cfg.width,state.video.cfg.height].map(n=>Math.floor(n/64)*64);
+  const baseSize=()=>useEdit()?saved.cfg.canvas_size:source.value==="upscaled"?state.video.postprocess.output_size:videoSize;
+  const selection=()=>size.value==="custom"?customSize():JSON.parse(size.selectedOptions[0].dataset.size);
+  const validFrame=()=>encoding.value!=="convert"||(framing.valid()&&
+    (size.value!=="custom"||dimensions.every(input=>input.validity.valid)));
+  function conversion(){
+    if(encoding.value!=="convert")return {};
+    if(!validFrame())throw Error(tr("出力寸法と拡大率を確認してください","Check output dimensions and zoom"));
+    const fromEdit=useEdit()&&size.selectedOptions[0].dataset.placement;
+    return {output_fit:framing.fit.value,output_zoom:framing.slider.valueAsNumber,
+      ...(fromEdit?{size_from:size.value}:{output_size:selection()})};
+  }
   const options=()=>({encoding:encoding.value,...audio(),
     ...(encoding.value==="match"?{reference_scene:reference.value}:{}),
-    ...(useEdit()&&encoding.value==="convert"&&size.value?{size_from:size.value}:{})});
+    ...conversion()});
   const report=saved&&editBoundary.preflight(p,saved,options);
-  let formats,problem="",editModeChoice,editRef;
+  let formats,problem="",editModeChoice="convert",editRef;
   const placed=[...new Map(visible?.filter(x=>x.preview_source.job).map(x=>[x.placement,x])).values()];
   const counts=[
     [tr("超解像","Upscales"),placed.filter(x=>x.preview_source.mode==="upscale").length],
@@ -1407,7 +1464,7 @@ function exportsDialog() {
     [tr("仮素材","Temporary"),placed.filter(x=>x.temporary).length]];
   const editLabel=[tr("MV編集の表示対象","Visible footage"),...counts.filter(([,n])=>n).map(([label,n])=>label+" "+n)].join(" · ");
   const format=(dims,fps)=>dims.join("×")+" · "+fps+" fps";
-  const blocked=()=>useEdit()&&(incomplete||!formats||(encoding.value==="copy"&&formats.encoding!=="copy")
+  const blocked=()=>!validFrame()||useEdit()&&(incomplete||!formats||(encoding.value==="copy"&&formats.encoding!=="copy")
     ||(stills&&encoding.value!=="convert"));
   function render(){
     const edit=useEdit();
@@ -1415,15 +1472,32 @@ function exportsDialog() {
     const waiting=edit&&!formats&&!incomplete;
     encoding.disabled=waiting;
     pendingEffects.hidden=!edit;
-    if(report)report(edit&&!waiting);
+    if(report)report(edit&&!waiting&&validFrame());
     referencePanel.hidden=!match||waiting;
     quality.block.hidden=!convert;
-    sizePanel.hidden=!edit||!convert||!formats;
+    sizePanel.hidden=!convert||waiting;
+    custom.hidden=size.value!=="custom";
+    framePanel.hidden=!convert;
+    compareButton.hidden=!convert;
+    if(!convert)compare=false;
+    compareButton.textContent=compare?tr("調整後に戻る","Show adjusted"):tr("調整前と比較","Compare original");
+    compareButton.setAttribute("aria-pressed",String(compare));
     target.textContent="";
     summary.textContent=edit?editLabel:
       tr("本編の全シーンに採用が必要です。MV編集のカットイン・トリム・カラー・切替は含みません。",
          "Adopt a clip in every main scene. MV edit cut-ins, trims, grades and transitions are excluded.");
     exportNote.className=edit&&(problem||(!waiting&&blocked()))?"warn":"info";
+    const ref=edit?formats?.references[reference.value]:mainRefs.get(reference.value);
+    const dims=convert&&validFrame()?selection():match&&ref?ref.size:baseSize();
+    const adjusted=convert&&validFrame()&&!compare;
+    monitor.show(source.value,dims,adjusted?framing.fit.value:"contain",adjusted?framing.slider.valueAsNumber:100);
+    if(!validFrame()){
+      exportNote.className="warn";
+      exportNote.textContent=tr("幅・高さは2～8192の偶数、拡大率は100～110%を0.1%単位で指定してください。",
+        "Use even dimensions from 2 to 8192 and a zoom of 100–110% in 0.1% steps.");
+      return;
+    }
+    if(!edit)target.textContent=tr("出力 ","Output ")+format(dims,match&&ref?ref.fps:state.video.cfg.fps);
     if(edit){
       if(incomplete){
         exportNote.textContent=tr("未配置または不足素材があります。MV編集で配置と素材を確認してください。","Review unfilled placements or missing files in MV edit.");
@@ -1433,8 +1507,6 @@ function exportsDialog() {
         exportNote.textContent=problem||tr("使用する映像の寸法と形式を確認中…","Checking sizes and stream formats…");
         return;
       }
-      const ref=formats.references[reference.value];
-      const dims=convert?(formats.sizes.find(x=>x.from_id===size.value)?.size||formats.canvas):saved.cfg.canvas_size;
       if(!match||ref)target.textContent=tr("出力 ","Output ")+(match?format(ref.size,ref.fps):format(dims,saved.cfg.fps));
       if(blocked()){
         exportNote.textContent=stills?tr("静止画を含むため「変換して結合」を選択してください。","Choose Convert and join for still images."):
@@ -1446,19 +1518,25 @@ function exportsDialog() {
     exportNote.textContent=match?
       tr("基準動画の寸法・FPSに合わせます。形式が違う区間と、トリムやカラー、切替などの編集区間だけを再圧縮します。縦横比が違う場合は余白が入ります。",
          "Use the reference clip’s size and frame rate. Re-encode only mismatched or edited segments, including trims, grades and transitions. Different aspect ratios are padded."):
-      convert?tr("全編を指定画質で再圧縮します。縦横比が異なる映像は余白を付けて収めます。",
-                 "Re-encode the whole MV at the selected quality. Pad footage with a different aspect ratio."):
+      convert?tr("全編を指定画質で変換します。画面の調整は今回のMP4だけに適用されます。",
+                 "Convert the whole MV at the selected quality. Framing applies only to this MP4."):
       tr("トリムやカラー、切替などの編集区間だけを再圧縮します。形式が揃わない場合は停止します。",
          "Re-encode only edited segments, including trims, grades and transitions. Stop on incompatible formats.");
     if(edit&&match&&!reference.value)exportNote.textContent=tr("基準にできる動画がありません。「変換して結合」を選択してください。",
       "No eligible reference video. Choose Convert and join.");
   }
+  const mainRefs=new Map();
   function listReferences(){
+    mainRefs.clear();
     const edit=useEdit(),upscaled=source.value==="upscaled";
     const choices=edit?visible.filter(s=>formats?.references[s.id]):state.cuts.filter(s=>{
       if(s.num==null)return false;
       const adopted=upscaled?s.upscaled:s.final;
-      return (upscaled?s.upscales:s.clips)?.some(x=>x.job===adopted&&x.status==="done"&&!x.stale);
+      const clip=(upscaled?s.upscales:s.clips)?.find(x=>x.job===adopted&&x.status==="done"&&!x.stale);
+      if(!clip)return false;
+      mainRefs.set(s.id,{size:upscaled||clip.external||clip.slow?clip.size||baseSize():videoSize,
+        fps:clip.external?.fps||clip.fps||state.video.cfg.fps});
+      return true;
     }).sort((a,b)=>a.num-b.num);
     reference.replaceChildren(...choices.map(s=>{
       const ref=edit&&formats.references[s.id];
@@ -1468,31 +1546,67 @@ function exportsDialog() {
     if(!choices.length)reference.append(option("",tr("基準にできる動画がありません","No eligible reference video")));
     reference.disabled=!choices.length;
   }
+  const sizeChoices=new Map();
+  let lastSource="";
+  function listSizes(){
+    if(lastSource)sizeChoices.set(lastSource,{value:size.value,custom:dimensions.map(input=>input.value)});
+    lastSource=source.value;
+    const options=new Map();
+    function add(key,dims,label,placement=false){
+      const text=dims.join("×"),o=option(key,text+" · "+label);
+      o.dataset.size=JSON.stringify(dims);
+      if(placement)o.dataset.placement="1";
+      options.set(text,o);
+    }
+    if(useEdit()&&formats){
+      for(const item of formats.sizes)add(item.from_id,item.size,tr("使用素材","Footage"),true);
+    }
+    add("canvas",baseSize(),useEdit()?tr("編集サイズ","Edit canvas"):tr("元の出力サイズ","Source size"),useEdit());
+    for(const [w,h,label] of [[1280,720,"HD"],[1920,1080,"FHD"],[2560,1440,"WQHD"],[3840,2160,"4K UHD"]]){
+      for(const pair of [[w,h],[h,w]]){
+        if(!options.has(pair.join("×")))add(pair.join("x"),pair,label);
+      }
+    }
+    for(const side of [960,1080,1440,1920]){
+      if(!options.has(side+"×"+side))add(side+"x"+side,[side,side],tr("正方形","Square"));
+    }
+    size.replaceChildren(...options.values(),option("custom",tr("カスタム…","Custom…")));
+    const previous=sizeChoices.get(lastSource);
+    if(previous&&[...size.options].some(o=>o.value===previous.value))size.value=previous.value;
+    dimensions.forEach((el,i)=>el.value=size.value==="custom"?previous.custom[i]:selection()[i]);
+  }
   function showSource(){
-    encoding.value=useEdit()&&editModeChoice||"copy";
-    listReferences();render();updateExportViews();
+    compare=false;
+    encoding.value=useEdit()?editModeChoice:"convert";
+    listSizes();listReferences();render();updateExportViews();
   }
   source.onchange=showSource;
   encoding.onchange=()=>{if(useEdit())editModeChoice=encoding.value;render();updateExportViews();};
   reference.onchange=()=>{if(useEdit())editRef=reference.value;render();updateExportViews();};
-  size.onchange=render;
-  if(report)audioPanel.onchange=quality.block.onchange=()=>report(useEdit()&&!encoding.disabled);
+  size.onchange=()=>{
+    compare=false;
+    if(size.value!=="custom")dimensions.forEach((el,i)=>el.value=selection()[i]);
+    render();updateExportViews();
+  };
+  for(const input of dimensions)input.oninput=()=>{compare=false;render();updateExportViews();};
+  if(report)audioPanel.onchange=quality.block.onchange=()=>report(useEdit()&&!encoding.disabled&&validFrame());
   showSource();
   if(saved&&!incomplete){
     V("edit-plan",{action:"output-formats",edit_revision:saved.revision}).then(data=>{
       if(!target.isConnected)return;
-      formats=data;editModeChoice=data.encoding;
-      const choices=new Map(data.sizes.map(x=>[x.size.join("×"),x.from_id]));
-      choices.set(data.canvas.join("×"),"canvas");
-      for(const [label,key] of choices)size.append(option(key,label+(key==="canvas"?tr(" · 編集サイズ"," · Edit canvas"):"")));
+      formats=data;
+      if(lastSource==="edit")lastSource="";
       if(useEdit())showSource();
     }).catch(error=>{
       if(!target.isConnected)return;
       problem=error.message;if(useEdit())render();
     });
   }
-  attachExportHistory(p);
+  const live=el("div","delivery-live");live.setAttribute("role","status");
+  attachExportHistory(p,null,live);
   const start=async()=>{
+    monitor.pause();
+    if(compare){compare=false;render();}
     const temporary=useEdit()&&visible.some(c=>c.temporary);
     if(temporary&&!confirm(tr("仮素材を含めて本番MP4を書き出しますか？","Export the final MP4 with temporary footage?")))return;
     await V("assemble",{mode:"final",...(useEdit()?{edit_revision:saved.revision,temporary}:{}),...options(),
@@ -1502,7 +1616,7 @@ function exportsDialog() {
   run.onclick=()=>perform(async()=>{run.disabled=true;try{await start();}finally{updateExportViews();}});
   activeExportView.button=run;
   activeExportView.missingReference=()=>blocked()||encoding.value==="match"&&!reference.value;
-  actions(p,run);updateExportViews();
+  actions(panel,btn(tr("閉じる","Close"),closeDlg),live,run);updateExportViews();
 }
 const cleanupName=kind=>({
   unadopted:tr("不採用を削除","Delete unadopted"),

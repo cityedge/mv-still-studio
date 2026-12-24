@@ -275,10 +275,17 @@ async function refresh(force = false) {
     pid = "";
     return refresh(true);
   }
-  // A Demucs tick must not redraw the boards or interrupt timeline editing.
+  // Background measurements must not redraw the boards or interrupt timeline editing.
   const {progress,...vocals}=s.video?.vocals||{};
-  const snapshot=JSON.stringify(progress?{...s,video:{...s.video,vocals}}:s);
+  const exporting=s.video?.exports?.some(item=>item.progress);
+  const snapshot=JSON.stringify(progress||exporting?{...s,video:{...s.video,
+    ...(progress?{vocals}:{}),...(exporting?{exports:s.video.exports.map(withoutExportProgress),
+      final_output:withoutExportProgress(s.video.final_output)}:{})}}:s);
   if (snapshot === lastState && !force) {
+    if(exporting){
+      state.video.exports=s.video.exports;state.video.final_output=s.video.final_output;
+      updateExportViews();
+    }
     if(progress&&JSON.stringify(progress)!==JSON.stringify(state.video.vocals.progress)){
       state.video.vocals.progress=progress;
       updateVocalViews();
@@ -570,7 +577,7 @@ function draw() {
   drawProjectHome();
   $("loaded").hidden = !hasScenes;
   $("refs").disabled = !pid;
-  $("export").disabled = !state.cuts.some(s=>s.chosen||s.t2v);
+  $("export").disabled = !allScenes().some(s=>(!s.f.cutin_ms||s.f.cutin_plan)&&(s.chosen||s.t2v));
   $("chooseLatest").disabled = !boardScenes().some(s => !s.t2v && s.takes.some(x => x.image && (x.status==="done" || x.external_path || x.cutin_input) &&
     (x.still_role==="end" ? s.flf2v && !s.end_chosen && x.job!==s.chosen : !s.chosen && x.job!==s.end_chosen)));
   $("allrun").disabled = !boardScenes().some(s=>!s.t2v);
@@ -1271,7 +1278,7 @@ $("files").onchange = () => perform(async () => {
     return;
   } else {
     const result = await act("import", {raw,filename:f.name});
-    cutinBoard=false;
+    cutinBoard=result.ids.length>0&&result.ids.every(id=>state.cutins?.some(s=>s.id===id));
     marked = new Set(result.ids);
     await refresh(true);
   }

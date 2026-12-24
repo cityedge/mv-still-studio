@@ -14,9 +14,9 @@
 
 ### 1. ダウンロード先と空き容量を決める
 
-[3.2.0のRelease](https://github.com/cityedge/mv-still-studio/releases/tag/v3.2.0) から [Studio本体（MV-Still-Studio-3.2.0-source.zip）](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/MV-Still-Studio-3.2.0-source.zip) をダウンロードします。すべて展開し、`Setup.cmd` と `Start.cmd` が並ぶ場所を確認します。GitHubが自動生成する「Source code (zip)」とは別のファイルです。
+[3.2.1のRelease](https://github.com/cityedge/mv-still-studio/releases/tag/v3.2.1) から [Studio本体（MV-Still-Studio-3.2.1-source.zip）](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.1/MV-Still-Studio-3.2.1-source.zip) をダウンロードします。すべて展開し、`Setup.cmd` と `Start.cmd` が並ぶ場所を確認します。GitHubが自動生成する「Source code (zip)」とは別のファイルです。
 
-企画・参照画像・シーン画像をまとめて扱う場合は [制作プラグイン](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/mv-still-studio-workflow.zip)、企画だけなら [企画スキル単体](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/plan-music-video.zip) を追加します。両方を入れる必要はありません。[サンプル作品](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) は本体と別のフォルダーに展開します。
+企画・参照画像・シーン画像をまとめて扱う場合は [制作プラグイン](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.1/mv-still-studio-workflow.zip)、企画だけなら [企画スキル単体](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.1/plan-music-video.zip) を追加します。両方を入れる必要はありません。[サンプル作品](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.1/Hoshikuzu_Diary_MV_Studio_Sample.zip) は本体と別のフォルダーに展開します。
 
 初回は次の場所を区別すると、インストーラーの質問に迷いません。
 
@@ -136,7 +136,7 @@ Studio側で `Install_RealESRGAN.cmd` を実行します。Vulkan版の実行フ
 
 1. **`Install_EfRLFN.cmd`** を実行し、既定の接続先で使うComfyUIのフォルダーを指定します。CUDA版PyTorchとFFmpeg・ffprobeが必要です。
 2. [モデル配置一覧の4倍モデル](MODEL_INVENTORY.md#efrlfn)をComfyUIの `models/upscale_models/EfRLFN-4x-model.pt` に置き、ComfyUIを再起動します。
-3. 「導入環境」でEfRLFNの項目を確認し、「ツール → 採用動画の超解像」または「単体動画の超解像」で **EfRLFN** を選びます。FHDやWQHDでは出力に合わせて中央を切り抜くので、端が切れてもよいか確認します。[出力例とサイズ](05-upscale-and-export.md#モデルと出力サイズ)
+3. 「導入環境」でEfRLFNの項目を確認し、「ツール → 採用動画の超解像」または「単体動画の超解像」で **EfRLFN** を選びます。中央クロップと黒帯ありを選べます。旧ノードで黒帯を付けたい場合は手順1を再実行し、ComfyUIを再起動します。[出力例とサイズ](05-upscale-and-export.md#縦横比が違うとき)
 
 ### その他の任意機能
 

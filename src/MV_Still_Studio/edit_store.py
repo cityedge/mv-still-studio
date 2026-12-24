@@ -563,8 +563,10 @@ def _delivery(s,c,pid,options,saved,edit):
         raise ValueError("仮素材の使用を確認してください / Confirm temporary footage")
     prefs = postprocess.delivery_settings(c, pid, options)
     paths = project_store.Paths(s.DATA)
-    # A conversion can use the edit canvas or the dimensions of a visible
-    # placement. Resolve the ID here instead of accepting arbitrary dimensions.
+    output=media.final_format(options,options.get("encoding","copy"))
+    if "size" in output:
+        edit=replace(edit,size=tuple(output.pop("size")))
+    # Legacy canvas and source size choices are resolved from the visible edit.
     if "size_from" in options:
         key = options["size_from"]
         if options.get("encoding")!="convert":
@@ -585,6 +587,7 @@ def _delivery(s,c,pid,options,saved,edit):
                    audio_kbps=prefs["audio_kbps"])
     plan = et.render_plan(edit, paths, encoding=options.get("encoding", "copy"),
                           reference=options.get("reference_scene"))
+    plan.update(output)
     plan["edit_revision"] = saved.revision
     return plan
 
@@ -642,6 +645,10 @@ def preflight(s, c, pid, options, saved):
         if opt.get("timing_fit"):
             reasons.append("freeze" if opt.get("freeze") else "timing")
         resize = None
+        if kind == "video" and mode=="convert" and "output_fit" in plan:
+            src_size=media.display_size(inspect(path))
+            if list(src_size)!=plan["size"]:
+                resize=src_size
         if kind == "video" and mode != "convert":
             info = inspect(path)
             if list(media.display_size(info)) != plan["size"]:
