@@ -25,6 +25,7 @@ import postprocess
 import slow_motion
 import upscale_stream
 import timeline
+import cut_plan
 import project_store
 import diagnostics
 import video_cleanup
@@ -145,6 +146,15 @@ def post(s,h,path,query,raw):
         return {"policy":policy}
     if op=="cutin-save":
         return timeline.save_cutin(s,pid,body)
+    if op in ("cutin-range","cutin-range-save"):
+        import cutins
+        return cutins.usage(s,pid,body,op=="cutin-range-save")
+    if op=="cut-review":
+        import cut_edit
+        with s.db(read_only=True) as c:
+            return cut_edit.review(c,s.project(c,pid),body)
+    if op in ("plan-confirm","boundary-shift","cut-change"):
+        return cut_plan.save(s,pid,body,shift=op=="boundary-shift",structural=op=="cut-change")
     if op in ("slow-info","slow-create","slow-cancel","slow-retry"):
         return slow_motion.operation(s,pid,op,body)
     if op in ("edit-plan", "edit-save"):
@@ -265,6 +275,10 @@ def post(s,h,path,query,raw):
             s.EVENT.set()
             return {}
         s.project(c,pid)
+        if op=="cancel-queued":
+            result=cancel_queued(c,pid,body)
+            s.EVENT.set()
+            return result
         if op.startswith("post-"):
             if op=="post-settings":
                 postprocess.configure(c,pid,body)
@@ -311,9 +325,6 @@ def post(s,h,path,query,raw):
             cfg,_,_=video_format.read_project(c,pid)
             cues,_,revision,_=motion.timeline.load(c,pid)
             scene_transition.save(c,pid,body,cues,revision,cfg["fps"])
-        elif op=="boundary-shift":
-            cfg,audio,_=video_format.read_project(c,pid)
-            motion.boundary_timing.shift(c,pid,body,cfg,audio)
         elif op=="scene-model":
             cfg,audio,_=motion.project(c,pid)
             video_models.save_scene(c,pid,body['cut'],body['model'],body.get('original'),
@@ -364,16 +375,19 @@ def post(s,h,path,query,raw):
             if 'url' in body:
                 project_store.set_endpoint("video",body['url'])
         elif op=="srt":
-            cues,path,revision=timeline.read(c,pid,body)
+            cut_plan.require_linked(c,pid)
+            cues,path,source=timeline.read(c,pid,body)
             diff=timeline.examine(c,pid,cues)
             if body.get("apply"):
                 ctx=project_store.current()
                 if ctx and ctx.id and (not path or not ctx.paths.resolve(path).is_file()):
-                    path=project_store.preserve_input("mv.srt",body.get("raw",timeline.as_srt(cues)).encode("utf-8"),"inputs/subtitles")
+                    path=project_store.preserve_input("mv.srt",source.encode("utf-8"),"inputs/subtitles")
                 timeline.apply(c,pid,cues,path,body["revision"],body["mapping"])
+                cut_plan.capture(c,pid,cues=timeline.load(c,pid)[0],srt=source.encode("utf-8"))
             else:
-                return {**diff,"new":cues,"path":path,"raw":timeline.as_srt(cues)}
+                return {**diff,"new":cues,"path":path,"raw":source}
         elif op=="timeline-restore":
+            cut_plan.require_linked(c,pid)
             diff=timeline.from_cut_table(c,pid,s.parse_input(body["raw"]))
             if not body.get("apply"):
                 return diff
@@ -385,6 +399,8 @@ def post(s,h,path,query,raw):
             timeline.apply(c,pid,diff["new"],path or "",diff["revision"],diff["mapping"])
             return {"count":len(diff["mapping"]),"ids":diff["mapping"]}
         elif op=="undo":
+            if not body.get("revision"):
+                cut_plan.require_linked(c,pid)
             timeline.undo(c,pid,body.get("revision"))
         elif op=="prompt":
             r=s.record(c,pid,body["cut"])
@@ -466,6 +482,36 @@ def work_one(s):
         if project_store.database_busy(exc):
             return False
         raise
+
+
+def cancel_queued(c,pid,body):
+    """Only cancel a reservation if the worker has not already claimed it."""
+    kind,job=body.get("kind"),body.get("job")
+    if not isinstance(kind,str):
+        raise ValueError("Unknown queue")
+    table={"clips":"clips","upscales":"post_jobs","takes":"takes"}.get(kind)
+    if not table or not isinstance(job,str) or not job:
+        raise ValueError("予約を選択してください / Select a queued candidate")
+    scope=" AND kind='clip'" if kind=="upscales" else ""
+    if not c.execute("UPDATE "+table+" SET status='cancelled',detail='' "
+                     "WHERE pid=? AND job=? AND status='queued'"+scope,(pid,job)).rowcount:
+        return {"count":0}
+    # Only a linked finish or a last frame conditioned on this pending first
+    # frame depends on it. Cancelling a child never affects its parent.
+    if kind=="upscales":
+        return {"count":1}
+    link=("mode='final' AND parent=?" if kind=="clips" else "json_extract(snapshot,'$.start_source')=?")
+    dependent=c.execute("SELECT job FROM "+table+" WHERE pid=? AND status='queued' AND "+link+
+                        " AND cut=(SELECT cut FROM "+table+" WHERE pid=? AND job=?)",
+                        (pid,job,pid,job)).fetchone()
+    if not dependent:
+        return {"count":1}
+    if dependent["job"]!=body.get("dependent"):
+        # Roll back the entire write transaction if the dialog didn't show this pair.
+        raise ValueError("連動する予約を確認してください / Reopen the card to review its dependent job")
+    c.execute("UPDATE "+table+" SET status='cancelled',detail='' WHERE pid=? AND job=? AND status='queued'",
+              (pid,dependent["job"]))
+    return {"count":2}
 
 
 def next_entry(c):

@@ -1,10 +1,12 @@
-"""Only initial placement reads the generation board.
+"""Timeline calculations operate on a resolved snapshot of the generation board.
 
 A detached timeline can be compiled for the existing
 FFmpeg renderer even after the generating project is closed or moved.
 """
 from dataclasses import dataclass, replace
 from fractions import Fraction
+import hashlib
+import re
 import wave
 
 import media
@@ -21,18 +23,54 @@ class Source:
     handles: tuple[tuple[str, int], ...]
     reference: tuple[int, int]  # Original song interval in project frames, not file duration.
     external_duration: float | None = None
+    upscale_size: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True)
+class SyncPoint:
+    """Song and source frames use the edit FPS. Source zero is after preroll."""
+    song_frame: int
+    source_frame: int
+    body_ms: tuple[int, int]  # Untrimmed endpoints, preserving original subtitle precision.
+
+    def at(self, frame):
+        return self.source_frame + frame - self.song_frame
 
 
 @dataclass(frozen=True)
 class Placement:
     id: str
-    scene: str                # Provenance only. Never look up a new take by this ID.
+    scene: str                # Only automatic synchronized placements follow this scene.
     source: Source
     start_ms: int             # Absolute endpoints, before rounding to delivery frames.
     end_ms: int
     source_in: int            # Project frames relative to body start. May use preroll.
     color: tuple[tuple[str, int], ...] = ()
     fill: str = ""  # Only on a resolved gap, never on editable footage.
+    sync: SyncPoint | None = None  # None for free placements, including v3.0/3.1 snapshots.
+    pinned: bool = False
+    locked: bool = False
+    hidden: bool = False
+    dormant: bool = False
+    provisional: bool = False
+    pending: str = ""
+    # Keep explicit trims even if a replacement happens to end at that exact time.
+    explicit: tuple[bool, bool] = (False, False)
+    track: str = ""  # Persistent group for free clips, never a sync lane number.
+    skip_global: bool = False
+    effects: tuple = ()
+    effect_window: tuple = ()  # Resolved spans keep the original trimmed interval.
+    final_only: bool = False  # Follow the final pick even when an upscale is adopted.
+
+    def source_at(self, frame, fps):
+        if self.sync:
+            return self.sync.at(frame)
+        return self.source_in + frame - frames(self, fps)[0]
+
+    def trim_ms(self):
+        """An untouched end follows the body. An edited end is absolute song time."""
+        return tuple(None if actual == natural and not fixed else actual
+                     for actual, natural, fixed in zip((self.start_ms, self.end_ms), self.sync.body_ms, self.explicit))
 
 
 @dataclass(frozen=True)
@@ -41,6 +79,27 @@ class Transition:
     right: str
     effect: str
     frames: int
+    anchor: str = ""
+    at: int | None = None
+    fit: int = 0  # Minimum length approved by the editor. Keep the requested length.
+
+    @property
+    def id(self):
+        return switch_id(self.left, self.right, self.anchor)
+
+
+def switch_id(left, right, anchor):
+    # Independent of the visible fragment number, track, source take and song position.
+    return hashlib.sha256(repr((left,right,anchor)).encode()).hexdigest()[:24]
+
+
+@dataclass(frozen=True)
+class Priority:
+    cut: str
+    start: int
+    end: int
+    enter: str  # Separate endpoint IDs survive a split in the middle.
+    leave: str
 
 
 @dataclass(frozen=True)
@@ -57,10 +116,39 @@ class Edit:
     unapplied: tuple[tuple[str, str], ...] = ()  # Legacy effects without a matching placement.
     guides: tuple[tuple[str, int, int], ...] = ()
     fills: tuple[tuple[str, str], ...] = ()  # Exact hole (range + neighbours), policy.
+    automatic: bool = False
+    latest: bool = False
+    preferences: tuple[Priority, ...] = ()
+    global_color: tuple = ()
+    global_enabled: bool = True
 
 
 def _window(start_ms, end_ms, fps):
     return (round(Fraction(start_ms, 1000) * fps), round(Fraction(end_ms, 1000) * fps))
+
+
+def initial_id(scene):
+    # Keep familiar P0001 IDs for C001 etc. Reordering the guides must not
+    # transfer a placement's identity to a different cut.
+    if re.fullmatch(r"C[0-9]+", scene):
+        return "P0" + scene[1:]
+    return "P_" + scene.encode("utf-8").hex()
+
+
+def sync_point(source, start_ms, end_ms, fps, offset):
+    """Recover the whole body even if the board already shifted a boundary."""
+    start, end = _window(start_ms, end_ms, fps)
+    first = start - offset
+    last = first + source.reference[1] - source.reference[0]
+    return SyncPoint(first, 0, (start_ms if start == first else millis(first, fps),
+                                end_ms if end == last else millis(last, fps)))
+
+
+def synchronized(key, scene, source, sync, trims, fps, color=()):
+    start, end = (base if trim is None else trim for base, trim in zip(sync.body_ms, trims))
+    offset = sync.at(_window(start, end, fps)[0])
+    return Placement(key, scene, source, start, end, offset, color, sync=sync,
+                     explicit=tuple(t is not None and t == v for t,v in zip(trims,sync.body_ms)))
 
 
 def capture(studio, c, pid, options=None):
@@ -79,7 +167,7 @@ def capture(studio, c, pid, options=None):
 
     options = options or {}
     policy = options.get("source", "final")
-    if policy not in ("final", "upscale", "prefer", "preview", "empty"):
+    if policy not in ("final", "upscale", "prefer", "preview", "empty", "auto"):
         raise ValueError("Invalid initial source policy")
     cfg, audio, _ = video_format.read_project(c, pid)
     cues = timeline.load(c, pid)[0]
@@ -95,7 +183,7 @@ def capture(studio, c, pid, options=None):
     missing = []
     preview = ({scene["id"]: scene["preview_source"] for scene in studio.state(c, pid)["cuts"]}
                if policy == "preview" else {})
-    for i, cue in enumerate(cues if policy != "empty" else (), 1):
+    for cue in cues if policy not in ("empty", "auto") else ():
         cid = cue["id"]
         row = rows[cid]
         upscale = policy == "upscale" or (policy == "prefer" and bool(row["upscale_pick"]))
@@ -132,13 +220,20 @@ def capture(studio, c, pid, options=None):
         source = Source(job, stage, paths.relative(path) if path else "",
                         info.get("fit"), tuple(handles.items()),
                         tuple(timing["origin"]) if timing else window, info.get("duration"))
-        placements.append(Placement(f"P{i:04d}", cid, source, start, end,
-                                    window[0] - source.reference[0], tuple(scene_color.read(row).items()) if path else ()))
+        offset = window[0] - source.reference[0]
+        sync = sync_point(source, start, end, fps, offset)
+        placements.append(Placement(initial_id(cid), cid, source, start, end, offset,
+                                    tuple(scene_color.read(row).items()) if path else (), sync=sync))
     if missing:
         raise ValueError("本番採用が必要 / Choose current final clips: " + ", ".join(missing))
 
     # Resolve the old scene-to-scene settings once. All subsequent edge lookups
     # are by placement identity, including when the same source is used twice.
+    guides = tuple((cue['id'], int(cue['start']), int(cue['end'])) for cue in cues)
+    if policy == "auto":
+        import edit_auto
+        placements = edit_auto.resolve(c, pid, paths, guides, (), fps, audio, duration, options.get("latest",False))
+        placements = [replace(p, color=tuple(scene_color.read(rows[p.scene]).items())) for p in placements]
     ids = {p.scene: p.id for p in placements if p.source.job}
     edges = scene_transition.boundaries(cues, fps, rows) if placements else {}
     transitions = tuple(Transition(ids[cid], ids[edge["to"]], edge["effect"], edge["frames"])
@@ -160,7 +255,7 @@ def capture(studio, c, pid, options=None):
             else video_format.project_size(cfg))
     return Edit(paths.relative(master), duration, fps, tuple(size), tuple(placements),
                 transitions, tuple(prefs["quality"].items()), prefs["audio_kbps"], original, tuple(unapplied),
-                tuple((cue['id'], int(cue['start']), int(cue['end'])) for cue in cues))
+                guides, automatic=policy=="auto", latest=policy=="auto" and options.get("latest") is True)
 
 
 def frames(p, fps):
@@ -184,7 +279,68 @@ def owner(p):
     return p.id.partition("~")[0]
 
 
-def visible_parts(edit):
+def free_track_order(placements):
+    """Back to front. A track exists only while it has at least one member."""
+    return list(reversed(dict.fromkeys(p.track for p in reversed(placements) if p.track)))
+
+
+def lanes(edit):
+    """Display sync above free footage. Lane numbers never decide playback."""
+    result = {}
+    synced, free = [], []
+    for p in edit.placements:
+        if p.hidden or p.dormant or not p.source.job:
+            continue
+        if not p.sync:
+            free.append(p)
+            continue
+        # Reserve the untrimmed body so trimming either end won't shuffle
+        # the other rows. Include handles only when actually used.
+        a,b = frames(p, edit.fps)
+        lo,hi = _window(*p.sync.body_ms, edit.fps)
+        synced.append((min(a,lo),max(b,hi),p.id))
+    ends = []
+    for a,b,key in sorted(synced,key=lambda item:item[0]):
+        lane = next((i for i,end in enumerate(ends) if end <= a), len(ends))
+        if lane == len(ends):
+            ends.append(b)
+        else:
+            ends[lane] = b
+        result[key] = lane
+
+    base = max(len(ends), int(edit.automatic))
+    if edit.automatic:
+        # Match the stored back-to-front order (last occurrence of a track).
+        tracks = dict.fromkeys(p.track or p.id for p in reversed(free))
+        rows = {key:i for i,key in enumerate(reversed(tracks), base)}
+        for p in free:
+            result[p.id] = rows[p.track or p.id]
+    else:
+        # Fixed layouts have no track IDs. Keep the stack order of overlaps.
+        placed = []
+        for p in free:
+            a,b = frames(p, edit.fps)
+            lane = max((i+1 for x,y,i in placed if a<y and x<b), default=base)
+            placed.append((a,b,lane))
+            result[p.id] = lane
+    return result
+
+
+def priorities(edit):
+    """Legacy snapshots keep stack order. For sync clips the *original* start wins."""
+    order = {cid:i for i,(cid,_,_) in enumerate(edit.guides)}
+    tracks = {p.track or p.id:i for i,p in enumerate(edit.placements) if not p.sync}
+    def priority(p, rank):
+        if not edit.automatic:
+            return (0, -rank)
+        if not p.sync:
+            return (0, -tracks[p.track or p.id], -rank)
+        return (2 if p.source.stage=="image" else 1, p.sync.song_frame,
+                order.get(p.scene,len(order)), p.id)
+    return {p.id:priority(p,rank) for rank,p in enumerate(edit.placements)}
+
+
+def visible_parts(edit, overlaps=None):
     """Resolve the back-to-front stack once for both preview and FFmpeg.
 
     Count even fully obscured placements. Split at frame boundaries, never
@@ -194,12 +350,15 @@ def visible_parts(edit):
     fps = edit.fps
     total = round(edit.duration * fps)
     starts, ends, times = {}, {}, {}
-    layers = {}
-    for rank, p in enumerate(edit.placements):
+    layers = priorities(edit)
+    if len(layers) != len(edit.placements):
+        raise ValueError("配置IDが重複しています / Duplicate placement")
+    for p in edit.placements:
+        if p.hidden or p.dormant:
+            continue
         a, b = frames(p, fps)
-        if p.id in layers or not 0 <= a < b <= total:
+        if not 0 <= a < b <= total:
             raise ValueError(p.id + " · 配置区間を確認 / Invalid placement")
-        layers[p.id] = rank
         starts.setdefault(a, []).append(p)
         ends.setdefault(b, []).append(p)
         times[a], times[b] = p.start_ms, p.end_ms
@@ -213,20 +372,41 @@ def visible_parts(edit):
         starts.setdefault(a, []).append(gap)
         ends.setdefault(b, []).append(gap)
         times[a], times[b] = start, end
+    chosen = {}
+    previous = 0
+    for rule in edit.preferences:
+        if not edit.automatic or not previous <= rule.start < rule.end <= total:
+            raise ValueError("優先区間を確認 / Invalid priority range")
+        times.setdefault(rule.start,millis(rule.start,fps))
+        times.setdefault(rule.end,millis(rule.end,fps))
+        chosen[rule.start] = rule.cut
+        chosen[rule.end] = ""
+        previous = rule.end
+    preferred = ""
     active = {}
     runs = []
     points = sorted(times)
     for a, b in zip(points, points[1:]):
+        preferred = chosen.get(a,preferred)
         for p in ends.get(a, ()):
             active.pop(p.id, None)
         for p in starts.get(a, ()):
             active[p.id] = p
-        if not active:
-            continue
         real = [p for p in active.values() if p.source.job]
-        if len(real) > 2:
-            raise ValueError(f"{a}–{b} f · 同時に配置できるのは2本までです / At most two placements")
-        p = max(real or active.values(), key=lambda x: layers.get(x.id, -1))
+        def rank(p):
+            return (0.5,) if preferred==p.id and p.sync and p.source.job else layers.get(p.id, (3,))
+        p = min(real or active.values(), key=rank, default=None)
+        if edit.automatic and overlaps is not None:
+            candidates = [t.id for t in sorted(real,key=lambda t:layers[t.id]) if t.sync]
+            if len(candidates)>1 or preferred:
+                details = dict(choices=candidates, cut=preferred, visible=p.id if p and p.source.job else "")
+                if (overlaps and overlaps[-1]["end"]==a and a not in chosen and
+                        all(overlaps[-1][k]==v for k,v in details.items())):
+                    overlaps[-1]["end"] = b
+                else:
+                    overlaps.append(dict(start=a,end=b,**details))
+        if not p:
+            continue
         if runs and runs[-1][0] is p and runs[-1][2] == a:
             runs[-1] = (p, runs[-1][1], b)
         else:
@@ -235,8 +415,9 @@ def visible_parts(edit):
     for p, a, b in runs:
         n = seen[p.id] = seen.get(p.id, 0) + 1
         parts.append(replace(p, id=p.id if n == 1 else f"{p.id}~{n}",
+                             effect_window=frames(p,fps) if p.effects else (),
                              start_ms=times[a], end_ms=times[b],
-                             source_in=p.source_in + a - frames(p, fps)[0]))
+                             source_in=p.source_at(a, fps)))
     return parts
 
 
@@ -259,7 +440,7 @@ def holes(parts, fps):
         i = j
 
 
-def compose(edit, parts=None):
+def _filled(edit, parts):
     fps = edit.fps
     parts = visible_parts(edit) if parts is None else list(parts)
     fills = dict(edit.fills)
@@ -278,15 +459,110 @@ def compose(edit, parts=None):
                 raise ValueError("隙間の補完元がありません / Missing hold source")
             a, b = frames(p, fps)
             offset = p.source_in + (b-a-1 if policy == "previous" else 0)
-            gap = replace(p, id=key, start_ms=start, end_ms=end, source_in=offset, fill=policy)
+            gap = replace(p, id=key, start_ms=start, end_ms=end, source_in=offset, fill=policy, sync=None)
         parts[i:j] = [gap]
-    edges = {(e.left, e.right): e for e in edit.transitions}
-    applicable = []
-    for left, right, limit in joins(parts, fps):
-        edge = edges.get((owner(left), owner(right)))
-        if edge and 2 <= edge.frames <= limit:
-            applicable.append(replace(edge, left=left.id, right=right.id))
-    return replace(edit, placements=tuple(parts), transitions=tuple(applicable), guides=(), fills=())
+    return parts
+
+
+def _switches(edit, parts):
+    windows = {p.id:frames(p, edit.fps) for p in edit.placements}
+    ends = {(r.end,r.cut):r.leave for r in edit.preferences}
+    starts = {(r.start,r.cut):r.enter for r in edit.preferences}
+    for left, right, limit in joins(parts, edit.fps):
+        a, b = owner(left), owner(right)
+        at = frames(right,edit.fps)[0]
+        anchors = []
+        if left.fill or right.fill:
+            anchors.append("fill-"+left.fill+"-"+right.fill)
+        else:
+            # A priority can start on the first usable frame. Nudging that
+            # switch should move the priority, not trim the underlying take.
+            if (at,b) in starts:
+                anchors.append(starts[at,b])
+            if (at,a) in ends:
+                anchors.append(ends[at,a])
+            if windows[a][1]==at:
+                anchors.append("out")
+            if windows[b][0]==at:
+                anchors.append("in")
+        yield dict(cut=a,to=b,left=left.id,right=right.id,at=at,max_frames=limit), anchors
+
+
+def bind_transitions(edit):
+    """Bind old pair-only settings against their own layout, before any reflow."""
+    if all(e.anchor for e in edit.transitions):
+        return edit
+    pairs = {}
+    for s,anchors in _switches(edit,_filled(edit,None)):
+        pairs.setdefault((s["cut"],s["to"]),[]).append((s["at"],anchors[0]))
+    def bind(e):
+        if e.anchor:
+            return e
+        matches = pairs.get((e.left,e.right),[])
+        if len(matches)==1:
+            at,anchor = matches[0]
+            return replace(e,anchor=anchor,at=at)
+        # Older drafts could already have a covered scene-to-scene join.
+        if not matches:
+            left = next((p for p in edit.placements if p.id==e.left),None)
+            right = next((p for p in edit.placements if p.id==e.right),None)
+            if left and right:
+                at = frames(left,edit.fps)[1]
+                if frames(right,edit.fps)[0]==at:
+                    return replace(e,anchor="out",at=at)
+        return replace(e,anchor="unresolved")
+    return replace(edit,transitions=tuple(map(bind,edit.transitions)))
+
+
+def resolve(edit, parts=None):
+    """One switch decision for the monitor, playback, preflight and final render."""
+    edit = bind_transitions(edit)
+    parts = _filled(edit,parts)
+    edges = {e.id:e for e in edit.transitions}
+    switches, applicable, notices = [], [], []
+    def note(e,reason,at=None,limit=0):
+        notices.append(dict(id=e.id,cut=e.left,to=e.right,effect=e.effect,frames=e.frames,
+                            at=e.at if at is None else at,reason=reason,limit=limit))
+    for s,anchors in _switches(edit,parts):
+        if not anchors:
+            raise ValueError("境界の位置を確認 / Unidentified switch endpoint")
+        keys = [switch_id(s["cut"],s["to"],x) for x in anchors]
+        matched = [k for k in keys if k in edges]
+        key = matched[0] if len(matched)==1 else keys[0]
+        limit = s["max_frames"]
+        s.update(id=key,anchor=anchors[keys.index(key)],effect="cut",frames=min(limit,8))
+        switches.append(s)
+        if len(matched)>1:
+            for k in matched:
+                note(edges.pop(k),"ambiguous",s["at"])
+            s["ambiguous"] = True
+            continue
+        edge = edges.pop(key,None)
+        if not edge:
+            continue
+        n = min(limit,edge.frames)
+        if n<2 or n<edge.frames and not 2<=edge.fit<=n:
+            note(edge,"short",s["at"],limit)
+            continue
+        if n<edge.frames:
+            note(edge,"shortened",s["at"],limit)
+        s.update(effect=edge.effect,frames=n)
+        applicable.append(replace(edge,left=s["left"],right=s["right"],frames=n,at=s["at"]))
+    for e in edges.values():
+        note(e,"ambiguous" if e.anchor=="unresolved" else "hidden")
+    # Only the resolved plan follows a full set of matching upscales. Keep the
+    # original canvas for mixed cuts and when a selection is later withdrawn.
+    size = edit.size
+    if edit.automatic:
+        sizes = {p.source.upscale_size for p in parts if p.source.stage != "black"}
+        if len(sizes) == 1 and None not in sizes:
+            size = sizes.pop()
+    linear = replace(edit,size=size,placements=tuple(parts),transitions=tuple(applicable),guides=(),fills=(),preferences=())
+    return linear, switches, notices
+
+
+def compose(edit, parts=None):
+    return resolve(edit,parts)[0]
 
 
 def joins(parts, fps):
@@ -306,10 +582,16 @@ def _media_path(paths, relative):
     return str(path)
 
 
-def _segment_options(p, fps):
+def _segment_options(p, fps, global_color=()):
     result = {"scene": p.id}  # The renderer uses this label to select a match reference.
     if p.color:
         result["color"] = dict(p.color)
+    if global_color and not p.skip_global and p.source.stage not in ("black","empty"):
+        result["global_color"] = dict(global_color)
+    if p.effects:
+        result["effects"] = {k:dict(v) for k,v in p.effects}
+        start,end = p.effect_window or frames(p,fps)
+        result["effect_window"] = dict(start=start,end=end,at=frames(p,fps)[0],fps=fps)
     if p.source.fit:
         result["fit"] = p.source.fit
     if p.source.handles:
@@ -366,7 +648,7 @@ def render_plan(edit, root, *, encoding="copy", reference=None):
         seen.add(p.id)
         if a > head:
             segments.append(("", "black", a - head))
-        options[str(len(segments))] = _segment_options(p, edit.fps)
+        options[str(len(segments))] = _segment_options(p, edit.fps, edit.global_color if edit.global_enabled else ())
         kind = "still" if p.source.stage == "image" else "video"
         if kind == "still" and encoding != "convert":
             raise ValueError("静止画を含むため変換して結合を選択してください / Choose conversion for still images")

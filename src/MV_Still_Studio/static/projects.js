@@ -225,12 +225,19 @@ function projectHeader() {
   $("projectMaterials").disabled=!p||readonly;
   $("generationDiagnostics").textContent=diagnosticName();
   for(const id of ["settings","import","projectAssets"])$(id).disabled=!p||readonly;
+  const locked=state.video?.plan?.confirmed;
+  $("projectAssets").textContent=locked?tr("原曲・カット表","Song & cut sheet"):tr("原曲・SRT・画像セット","Song, SRT & image bundle");
+  for(const id of ["import","export"]){
+    if(locked)$(id).disabled=true;
+    $(id).title=locked?tr("企画確定済みのため一括連携は終了しました","Plan finalized. Bulk handoff has ended."):"";
+  }
   const status=$("projectStatus");status.replaceChildren();status.hidden=!p;
   if(p){
     const label=readonly?tr("読み取り専用（別のStudioで使用中）","Read-only (open in another Studio)"):tr("自動保存","Autosaved");
     status.append(el("span",readonly?"readonly":"",label),el("span","project-path",p.path));
     status.title=p.path+" · "+p.saved_at;
     if(state.missing?.length)status.append(el("span","readonly",tr("不足素材 ","Missing assets: ")+state.missing.length));
+    updateVocalViews();
   }
   if(readonly){
     for(const id of ["refs","import","chooseLatest","batch","allrun","stop","settings","projectAssets","projectVideoSettings","clipUpscale","videoExport","export","fileUpscale"])

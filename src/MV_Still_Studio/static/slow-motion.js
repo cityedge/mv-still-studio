@@ -4,15 +4,30 @@ function slowButton(clip,kind="final"){
   const b=btn(tr("スロー動画を作成","Create slow motion"),async()=>{
     const source={job:clip.job,kind},owner=pid;
     const info=await V("slow-info",source);
-    if(owner===pid&&b.isConnected&&$("dialog").open)slowDialog(source,info);
+    if(owner===pid&&b.isConnected&&$("dialog").open)clipRangeDialog(source,info);
   });
   b.disabled=!!state.project?.readonly;
   return b;
 }
 
-function slowDialog(source,info){
+function cutinRangeButton(scene){
+  const item=footageEntries("",[scene])[0],range=scene.f.cutin_range;
+  const detail=item?tr("新しい配置で使う範囲を指定","Set the default range for new placements"):
+    tr("完成動画か超解像を採用してください","Adopt a final or upscale first");
+  const button=sceneSetting(tr("使用範囲","Range"),async()=>{
+    const source={job:item.job,kind:item.mode},owner=pid;
+    const info=await V("cutin-range",source);
+    if(owner===pid)clipRangeDialog(source,info,true);
+  },!!range,detail+(range?" · "+(range.start+1)+"–"+range.end+" f":""),"cutin-range");
+  button.disabled=!item||!!state.project?.readonly;
+  return button;
+}
+
+function clipRangeDialog(source,info,usage=false){
   const {cut,frames,fps,target,size}=info,owner=pid;
-  const panel=openDlg(cut+" · "+tr("スロー動画を作成","Create slow motion")+" · 0.5×");
+  const minimum=usage?1:2;
+  const panel=openDlg(cut+" · "+(usage?tr("使用範囲","Placement range")+" · "+modeName(source.kind):
+    tr("スロー動画を作成","Create slow motion")+" · 0.5×"));
   const form=el("div","slow-editor");panel.append(form);
   const seconds=n=>(n/fps).toFixed(3);
   const span=n=>seconds(n)+" s · "+n+" f";
@@ -29,16 +44,24 @@ function slowDialog(source,info){
   if(fit.disabled)check.append(el("small","warn",locked>frames?tr("元動画の長さが足りません","Source too short"):
     tr("この尺では使用できません","Unavailable for this duration")));
   const selection=el("div","slow-track"),bar=el("div"),head=el("i");
-  selection.append(bar,head);form.append(check,selection);
+  selection.append(bar,head);
+  if(!usage)form.append(check);
+  form.append(selection);
   const controls=el("div","slow-fields");form.append(controls);
   const summary=el("strong","slow-summary");summary.setAttribute("role","status");form.append(summary);
-  const name=field(form,tr("素材名","Name"),"");name.maxLength=100;name.id="slowName";
-  const note=el("small","info",tr("元動画を等速で確認できます。指定区間をコマ補間し、無音のカットインとして追加します。MV編集の配置は変わりません。",
+  const name=usage?null:field(form,tr("素材名","Name"),"");
+  if(name){name.maxLength=100;name.id="slowName";}
+  const note=el("small","info",usage?tr("MV編集に新しく配置する区間です。生成尺や配置済みのクリップは変わりません。「全体」で指定を解除できます。",
+    "Applies to new placements only. Generation length and existing placements stay unchanged. Full clears the range."):
+    tr("元動画を等速で確認できます。指定区間をコマ補間し、無音のカットインとして追加します。MV編集の配置は変わりません。",
     "Preview the source at normal speed. Interpolate the selection into a silent cut-in. Existing placements stay unchanged."));
   form.append(note);
-  const agree=cutinUpgrade(form);
+  if(usage&&info.adjusted)form.append(el("small","warn",tr(
+    "保存した範囲をこの動画の尺に合わせて表示しています。保存するまで元の指定は残ります。",
+    "Showing the range fitted to this take. Your previous setting is kept until you save.")));
+  const agree=usage?null:cutinUpgrade(form);
 
-  let start=0,end=frames,autoName="",looping=false,raf=0;
+  let start=info.start??0,end=info.end??frames,autoName="",looping=false,raf=0;
   const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
   const position=()=>clamp(Math.floor(video.currentTime*fps+1e-5),0,frames-1);
   const loop=btn("",()=>{
@@ -79,7 +102,7 @@ function slowDialog(source,info){
     const row=el("div","slow-point");controls.append(row);
     const range=el("input"),num=el("input"),time=el("input");
     range.type="range";num.type=time.type="number";
-    num.id=first?"slowIn":"slowOut";range.id=num.id+"Range";time.id=num.id+"Time";
+    num.id=(usage?"cutin":"slow")+(first?"In":"Out");range.id=num.id+"Range";time.id=num.id+"Time";
     for(const input of [num,time,range]){
       input.setAttribute("aria-label",label+(input===time?tr("（秒）"," (seconds)"):tr("（コマ）"," (frame)")));
       input.step=input===time?"0.001":"1";
@@ -87,9 +110,9 @@ function slowDialog(source,info){
     const change=value=>{
       stop();
       if(first){
-        start=clamp(value,0,fit.checked?frames-locked:end-2);
+        start=clamp(value,0,fit.checked?frames-locked:end-minimum);
         if(fit.checked)end=start+locked;
-      }else end=clamp(value,start+2,frames);
+      }else end=clamp(value,start+minimum,frames);
       update(first?start:end-1);
     };
     const set=btn(tr("現在位置","Use playhead"),()=>change(position()+(first?0:1)));
@@ -99,7 +122,7 @@ function slowDialog(source,info){
     num.onchange=()=>Number.isFinite(num.valueAsNumber)?change(Math.round(+num.value)-(first?1:0)):update();
     time.onchange=()=>Number.isFinite(time.valueAsNumber)?change(Math.round(+time.value*fps)):update();
     return ()=>{
-      const min=first?1:start+2,max=first?(fit.checked?frames-locked+1:end-1):frames;
+      const min=first?1:start+minimum,max=first?(fit.checked?frames-locked+1:end-minimum+1):frames;
       // Both sliders use the entire source as their scale, even with length locked.
       num.min=min;num.max=max;num.value=first?start+1:end;
       range.min=1;range.max=frames;range.value=num.value;
@@ -111,10 +134,10 @@ function slowDialog(source,info){
   const options=[tr("全体","Full"),tr("前半","First half"),tr("後半","Second half"),tr("指定区間","Custom")];
   const choices=options.map((label,i)=>{
     const b=btn(label,()=>{
-      if(i===3){$("slowIn").focus();$("slowIn").select();return;}
+      if(i===3){const n=$(usage?"cutinIn":"slowIn");n.focus();n.select();return;}
       stop();
       if(i===0)fit.checked=false;
-      const length=i===0?frames:fit.checked?locked:Math.max(2,half);
+      const length=i===0?frames:fit.checked?locked:Math.max(minimum,half);
       start=i===2?frames-length:0;
       end=start+length;
       update(start);
@@ -130,9 +153,14 @@ function slowDialog(source,info){
     }
     update(start);
   };
-  const save=btn(tr("カットインを作成","Create cut-in"),async()=>{
+  const save=btn(usage?tr("使用範囲を保存","Save range"):tr("カットインを作成","Create cut-in"),async()=>{
     if(owner!==pid||!valid()||agree&&!agree.checked)return;
     stop();
+    if(usage){
+      await V("cutin-range-save",{...source,info,start,end});
+      if(owner!==pid)return;
+      closeDlg();await refresh(true);toast(cut+tr(" の使用範囲を保存しました"," range saved"));return;
+    }
     const result=await V("slow-create",{...source,info,start,end,fit:fit.checked,name:name.value,upgrade:!!agree?.checked});
     if(owner!==pid)return;
     closeDlg();cutinBoard=true;marked.clear();
@@ -143,10 +171,10 @@ function slowDialog(source,info){
     $("rows").querySelector('[data-cut="'+result.id+'"]')?.scrollIntoView({block:"nearest"});
     toast(result.id+tr(" のスロー動画を予約しました"," slow motion queued"));
   },"primary");
-  save.id="slowCreate";
+  save.id=usage?"saveCutinRange":"slowCreate";
   actions(panel,btn(t("cancel"),closeDlg),save);
   const length=()=>fit.checked?target:2*(end-start);
-  const valid=()=>length()>=fps/10&&length()<=60*fps;
+  const valid=()=>usage?start>=0&&start<end&&end<=frames:length()>=fps/10&&length()<=60*fps;
   function update(seek){
     drawIn();drawOut();
     if(seek!=null)video.currentTime=(seek+.1)/fps;
@@ -154,6 +182,10 @@ function slowDialog(source,info){
     const section=start===0&&end===frames?0:end-start===(fit.checked?locked:half)&&start===0?1:
       end-start===(fit.checked?locked:half)&&end===frames?2:3;
     choices.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===section)));
+    if(usage){
+      summary.textContent=tr("使用範囲 ","Use ")+(start+1)+"–"+end+" f · "+span(end-start);
+      save.disabled=!valid();return;
+    }
     const label=cut+" "+modeName("slow")+" ("+options[section]+")";
     if(name.value===autoName)name.value=label;
     autoName=label;
@@ -163,7 +195,7 @@ function slowDialog(source,info){
     save.disabled=!valid()||!!agree&&!agree.checked;
   }
   if(agree)agree.onchange=()=>update();
-  update();
+  update(usage?start:undefined);
 }
 
 function slowClipDialog(scene,clip){

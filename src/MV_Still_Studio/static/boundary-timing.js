@@ -19,11 +19,90 @@ function timingFitText(fit,clip={}) {
   return parts.join(" · ")||tr("調整なし","No adjustment");
 }
 
-function boundaryTimingDialog(left) {
-  const right=state.cuts.find(s=>s.id===left.boundary.to);
-  const {revision,audioKey,cfg,vocals,undoBoundary}=state.video,owner=pid,fps=cfg.fps;
-  const first=left.frame_window.start,last=right.frame_window.end,edge=left.frame_window.end;
-  const p=openDlg(left.id+" → "+right.id+" · "+tr("境界のタイミング","Boundary timing"));
+function undoCutLabel(video){
+  if(video.undoCut==="split")return tr("直前の分割を戻す","Undo last split");
+  if(video.undoCut==="merge")return tr("直前の結合を戻す","Undo last merge");
+  return tr("直前の境界移動を戻す","Undo last boundary move");
+}
+async function reviewCut(panel,video,move,back){
+  const anchor=panel.firstChild;
+  const owner=pid,summary=await V("cut-review",move);
+  if(owner!==pid||!$("dialog").open||anchor!==panel.firstChild)return;
+  if(video.revision!==state.video.revision)throw Error(tr("カット表を開き直してください","Reopen the cut sheet"));
+  const {kind,left,right,first,edge,end,fps}=summary;
+  const split=kind==="split",undo=kind==="undo",merge=kind==="merge";
+  const p=openDlg(undo?undoCutLabel(video):tr("カット変更の確認","Review cut changes"));
+  const seconds=n=>(n/fps).toFixed(3)+" s";
+  const before=left+" · "+seconds(edge-first),after=left+" · "+seconds(end-first);
+  const pair=before+" ＋ "+right+" · "+seconds(end-edge);
+  p.append(el("h3","",end<edge?before+" → "+after+" ＋ "+right+" · "+seconds(edge-end):pair+" → "+after));
+  let copy,policy,restore;
+  if(undo){
+    p.append(el("p","",tr("カット表と元の採用を復元します。後から生成した候補と自由配置は残ります。企画確定は戻りません。",
+      "Restore the cut sheet and original picks. Later takes and free placements stay. The plan remains finalized.")));
+    if(summary.undo_kind==="split")p.append(el("p","warn",right+tr(" は非表示になり、その素材は保管されます。"," will be hidden with its media retained.")));
+    if(summary.edited){
+      restore=field(p,tr("カット変更後に同期配置が変更されています","Synced placement was edited later"),"","select");
+      restore.append(option("keep",tr("新しいトリム・固定・ロックを維持","Keep newer trims, pin and lock")),
+        option("restore",tr("カット変更前の状態を復元","Restore earlier trim, pin and lock")));
+    }
+  }else if(split){
+    p.append(el("p","",tr("前半は現在の文と素材を使います。後半には生成設定を引き継ぎ、開始画像・動画の採用は空にします。",
+      "Keep the original prompts and footage on the first half. Copy settings to the second half without a chosen start or video.")));
+    const label=el("label","checkline");copy=el("input");copy.type="checkbox";
+    label.append(copy,document.createTextNode(tr("後半にも画像・動画の文をコピー","Copy still and video prompts to the second half")));p.append(label);
+    if(summary.flf)p.append(el("p","info",tr("FLF2Vの開始は前半、終了は後半に残ります。分割点の両側の画像を新しく用意してください。",
+      "Keep the outer first and last frames. Prepare both new frames at the split.")));
+  }else if(merge){
+    p.append(el("p","",left+tr(" の入力方式・設定・文を使い、歌詞をつなぎます。演出を再確認してください。"," keeps its input mode, settings and prompts. Check direction for both lyrics.")),
+      el("p","info",right+tr(" の素材・採用・同期配置は退避します。自由配置は変わりません。"," and its picks, media and synced edits are retained off the board. Free clips stay in place.")));
+    if(summary.flf)p.append(el("p","info",summary.last_image?tr("後ろの採用終了画像を引き継ぎます。","Inherit the second cut’s chosen last frame."):tr("結合後の終了画像を用意してください。","Choose a new last frame.")));
+    if(summary.missing.length){
+      const names={rough_pick:tr("ラフ","Rough"),draft_pick:tr("1パス","Pass 1"),final_pick:tr("完成","Final"),upscale_pick:tr("超解像","Upscale")};
+      p.append(el("p","warn",summary.missing.map(k=>names[k]).join(" · ")+tr(" は新区間を覆えないため採用を解除します。必要に応じて再生成してください。",
+        " cannot cover the new interval. These picks will be cleared. Regenerate as needed.")));
+    }
+  }
+  for(const row of summary.sync){
+    const edits=[row.pinned&&tr("固定","Pinned"),row.locked&&tr("ロック","Locked"),row.trimmed&&tr("トリム","Trim"),row.priority&&tr("優先区間","Priority")].filter(Boolean);
+    if(edits.length)p.append(el("p","info",row.scene+" · "+edits.join(" · ")));
+  }
+  if(!undo&&summary.conflict){
+    if(summary.long)p.append(el("p","warn",tr("新しい終点より長い生成テイクがあります。","A generated take extends beyond the new end.")));
+    policy=field(p,tr("前側の同期配置","First synced placement"),"","select");
+    policy.append(option("keep",tr("長尺・編集済み範囲を維持（必要時はテイクを固定）","Keep extensions and edited range, pinning the take if needed")),
+      option("adjust",tr("新しい枠に合わせる（トリム・固定・ロックを解除）","Follow new bounds and clear trims, pin and lock")));
+    p.append(el("p","info",tr("優先区間と効果の指定は残し、表示可能な区間だけに適用します。","Priority and transition settings remain and apply where visible.")));
+  }
+  const accept=btn(undo?tr("変更を戻す","Restore cuts"):split?tr("分割する","Split cut"):tr("結合する","Merge cuts"),async()=>{
+    if(owner!==pid)throw Error(tr("作品を開き直してください","Reopen project"));
+    const data={...move,cut_token:summary.token,copy_text:!!copy?.checked,policy:policy?.value||"keep",
+      restore_sync:restore?.value==="restore"};
+    if(!video.plan.confirmed)return confirmPlan(p,video,data);
+    await V("cut-change",data);closeDlg();await refresh(true);
+  },"primary");
+  actions(p,btn(t("cancel"),back||closeDlg),accept);
+}
+function cutRequest(video,kind){
+  return {kind,revision:video.revision,audio:video.audioKey,fps:video.cfg.fps};
+}
+function boundaryTimingDialog(left,mode="",initial=null) {
+  const right=state.cuts.find(s=>s.id===left.frame_window.next);
+  const video=state.video,{revision,audioKey,cfg,vocals,undoBoundary}=video,owner=pid,fps=cfg.fps;
+  const first=left.frame_window.start,limit=left.frame_window.end;
+  const adjacent=right&&limit===right.frame_window.start&&Number(left.f.end_ms)===Number(right.f.start_ms);
+  const split=mode==="split"||!adjacent,last=split?limit:right.frame_window.end,edge=split?Math.floor((first+last)/2):limit;
+  const p=openDlg(left.id+" · "+tr("カット編集","Edit cut"));
+  const bar=el("div","cut-edit-tools");p.append(bar);
+  const tab=(label,fn,active=false)=>bar.append(btn(label,fn,active?"on":""));
+  if(adjacent)tab(tr("境界移動","Move boundary")+" → "+right.id,()=>boundaryTimingDialog(left),!split);
+  if(limit-first>=2)tab(tr("このシーンを分割","Split this scene"),()=>boundaryTimingDialog(left,"split"),split);
+  if(adjacent&&!state.project?.readonly)tab(tr("結合","Merge")+" → "+right.id,
+    ()=>reviewCut(p,video,{...cutRequest(video,"merge"),cut:left.id,next:right.id},()=>boundaryTimingDialog(left)));
+  if(video.undoCut&&!state.project?.readonly)tab(undoCutLabel(video),()=>reviewCut(p,video,cutRequest(video,"undo")));
+  if(last-first<2){
+    p.append(el("p","info",tr("分割には2フレーム以上が必要です。","Splitting requires at least two frames.")));return;
+  }
   const source=field(p,tr("試聴音源","Audition source"),"","select");
   source.append(option("mix",guideLabel(false)));
   if(vocals?.stem)source.append(option("vocals",guideLabel(true)));
@@ -44,7 +123,7 @@ function boundaryTimingDialog(left) {
     g.fillStyle="#16191b";g.fillRect(0,0,w,h);
     g.fillStyle="#75b8ac";
     if(peaks)peaks.forEach((v,x)=>g.fillRect(x,(1-v)*h/2,1,Math.max(1,v*h)));
-    for(const [n,color] of [[edge,"#c4c7ca"],[frame,"#ffbc72"]]){
+    for(const [n,color] of [[split?-1:edge,"#c4c7ca"],[frame,"#ffbc72"]]){
       if(n>=from&&n<=to){g.fillStyle=color;g.fillRect(Math.min(w-2,(n-from)*w/(to-from)),0,2,h);}
     }
   }
@@ -72,7 +151,7 @@ function boundaryTimingDialog(left) {
       }
       const peak=Math.max(.01,...peaks);
       peaks=peaks.map(value=>.9*value/peak);
-      listenable(true);draw();info.textContent=tr("灰色は保存済みの境界、橙色は試聴する境界です。","Gray marks the saved boundary. Orange marks the audition boundary.");
+      listenable(true);draw();info.textContent=split?tr("橙色が分割点です。波形をクリックして移動できます。","Click the waveform to move the orange split point."):tr("灰色は保存済みの境界、橙色は試聴する境界です。","Gray marks the saved boundary. Orange marks the audition boundary.");
     }catch(err){if(!closed&&task===request)info.textContent=tr("波形を読み込めません。","Waveform unavailable. ")+err.message;}
   }
   async function play(before,after){
@@ -95,13 +174,16 @@ function boundaryTimingDialog(left) {
     if(clip.stale)return s.id+" · "+tr("旧条件のクリップを確認してください","Review the existing stale clip");
     return s.id+" · "+timingFitText({origin:clip.timing_fit?.origin||[s.frame_window.start,s.frame_window.end],target,fps},clip);
   }
-  const save=btn(t("save"),async()=>{
+  const save=btn(split?tr("分割内容を確認","Review split"):t("save"),async()=>{
     if(owner!==pid)throw Error(tr("プロジェクトが変わりました","Project changed"));
-    await V("boundary-shift",{cut:left.id,next:right.id,frame,fps,audio:audioKey,revision});
+    if(split)return reviewCut(p,video,{...cutRequest(video,"split"),cut:left.id,frame},()=>boundaryTimingDialog(left,"split",frame));
+    const move={cut:left.id,next:right.id,frame,fps,audio:audioKey,revision};
+    if(!video.plan.confirmed){stop();return confirmPlan(p,video,move);}
+    await V("boundary-shift",move);
     closeDlg();await refresh(true);
   },"primary");
   const buttons=[btn(tr("閉じる","Close"),closeDlg),save];
-  if(!state.project?.readonly&&undoBoundary?.[0]===left.id&&undoBoundary[1]===right.id){
+  if(!state.project?.readonly&&undoBoundary?.[0]===left.id&&undoBoundary[1]===right?.id){
     buttons.unshift(btn(tr("直前の境界移動を戻す","Undo last boundary move"),async()=>{
       if(owner!==pid)throw Error(tr("プロジェクトが変わりました","Project changed"));
       await V("undo",{revision});closeDlg();await refresh(true);
@@ -112,11 +194,12 @@ function boundaryTimingDialog(left) {
     stop();frame=Math.max(first+1,Math.min(last-1,n));slider.value=frame;
     const delta=frame-edge;
     label.textContent=(frame/fps).toFixed(3)+" s · "+frame+"f ("+(delta>0?"+":"")+delta+"f)";
-    leftNote.textContent=impact(left,[first,frame]);rightNote.textContent=impact(right,[frame,last]);
-    save.disabled=frame===edge||!!state.project?.readonly;
+    leftNote.textContent=impact(left,[first,frame]);rightNote.textContent=split?"":impact(right,[frame,last]);
+    label.textContent+=" · "+((frame-first)/fps).toFixed(3)+" s ＋ "+((last-frame)/fps).toFixed(3)+" s";
+    save.disabled=(!split&&frame===edge)||!!state.project?.readonly;
     if(to<=from||frame-fps<from&&from>first||frame+fps>to&&to<last)loadWave();else draw();
   }
   slider.oninput=()=>change(Number(slider.value));
   canvas.onclick=e=>{const rect=canvas.getBoundingClientRect();change(Math.round(from+(to-from)*(e.clientX-rect.left)/rect.width));};
-  source.onchange=()=>{stop();loadWave();};change(edge);
+  source.onchange=()=>{stop();loadWave();};change(initial??edge);
 }

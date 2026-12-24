@@ -41,7 +41,7 @@ function previewSource(scene) {
   const still=!scene.t2v&&orderedStills(scene).find(x=>x.image&&(x.job===scene.chosen||(x.still_role!=="end"&&x.job!==scene.end_chosen)));
   const image=still?"/img/"+still.image:"";
   for(const mode of ["upscale","final","draft","rough"]) {
-    const items=(mode==="upscale"?scene.upscales||[]:(scene.clips||[]).filter(x=>x.mode===mode)).filter(x=>x.status==="done"&&!x.missing_file&&!(x.stale&&(x.external||x.imported_source)));
+    const items=(mode==="upscale"?scene.upscales||[]:(scene.clips||[]).filter(x=>x.mode===mode)).filter(x=>x.status==="done"&&!x.short&&!x.missing_file&&!(x.stale&&(x.external||x.imported_source)));
     const chosen=scene[mode==="upscale"?"upscaled":mode];
     const video=items.find(x=>x.job===chosen)||items[0];
     if(video)return {kind:"video",url:(mode==="upscale"?"/upscaled/":"/videos/")+video.job+".mp4",
@@ -68,11 +68,46 @@ function previewPlan(cuts,fps=24) {
       thumbnail="/thumb/"+folder+"/"+source.job+".jpg";
     }
     scenes.push({id:s.id,...(s.placement?{scene:s.scene}:{}),num:s.num||Number(s.f.order)||scenes.length+1,start,end,label:s.f.lyric||s.f.section||s.f.shot_ja||s.id,
-      thumbnail,source,color:s.color||{},boundary:s.boundary||null});
+      thumbnail,source,color:s.color||{},boundary:s.boundary||null,
+      effects:s.effects,window:s.effect_window,skipGlobal:s.skip_global});
   }
   scenes.sort((a,b)=>a.start-b.start);
   for(let i=1;i<scenes.length;i++) if(scenes[i].start<scenes[i-1].end) invalid.push(scenes[i].id);
   return {scenes,invalid};
+}
+function activeGlobalColor(edit){
+  return edit?.global_enabled!==false&&Object.keys(edit?.global_color||{}).length?edit.global_color:null;
+}
+function effectLengths(e,span){
+  const head=e.mode==="out"?0:e.inFrames,tail=e.mode==="in"?0:e.outFrames;
+  const scale=Math.min(1,span/(head+tail));
+  return {head:head*scale,tail:tail*scale};
+}
+// Evaluate against the placement's trimmed frames, including when a cut-in
+// hides some of them. Boundary handles clamp to the nearest effect endpoint.
+function clipGrade(color,effects,frame,span,master){
+  const out={...color},f=Math.max(0,Math.min(span,frame)),t=span?f/span:0;
+  for(const [key,e] of Object.entries(effects||{})){
+    if(key==="camera"){
+      const p=e.ease==="smooth"?t*t*(3-2*t):t;
+      const axis=k=>e[k+"Start"]+(e[k+"End"]-e[k+"Start"])*p;
+      out.camera={zoom:axis("zoom"),x:color.flip_horizontal?100-axis("x"):axis("x"),y:axis("y")};
+      continue;
+    }
+    const normal=key==="brightness"?0:color[key]||0;
+    let value=normal;
+    if(e.mode==="full")value=e.start+(e.end-e.start)*t;
+    else if(!span)value=e.mode==="out"?e.end:e.start;
+    else{
+      const {head,tail}=effectLengths(e,span);
+      if(head&&f<head)value=normal+(e.start-normal)*(1-f/head);
+      else if(tail&&span-f<tail)value=normal+(e.end-normal)*(1-(span-f)/tail);
+    }
+    if(key==="saturation"&&out.sepia&&value<normal)out.sepia*=(100+value)/(100+normal);
+    out[key==="brightness"?"fade":key]=value;
+  }
+  if(master)out.master=master;
+  return out;
 }
 function previewSceneAt(scenes,time) {return scenes.find(s=>s.start<=time&&time<s.end)||null;}
 function previewClipTime(source,local,duration){
@@ -96,4 +131,4 @@ function previewClipTime(source,local,duration){
 function previewSample(scene,songTime){
   return previewClipTime(scene.source,songTime-scene.start,scene.end-scene.start);
 }
-if(typeof module!=="undefined") module.exports={orderedStills,orderedVideos,visibleCandidates,previewSource,previewPlan,previewSceneAt};
+if(typeof module!=="undefined") module.exports={orderedStills,orderedVideos,visibleCandidates,previewSource,previewPlan,previewSceneAt,clipGrade};

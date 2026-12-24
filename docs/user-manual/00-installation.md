@@ -14,7 +14,9 @@
 
 ### 1. ダウンロード先と空き容量を決める
 
-GitHubの同じReleaseの **Assets** から、**Studio本体のsource.zip** と、用途に合わせて **plan-music-video.zip**（企画のみ）か **mv-still-studio-workflow.zip**（企画・参照画像・シーン画像）を取得します。本体ZIPをすべて展開し、`Setup.cmd` と `Start.cmd` が並ぶ場所を確認します。サンプルZIPは別配布です。[Studioのリリース](https://github.com/cityedge/mv-still-studio/releases)
+[3.2.0のRelease](https://github.com/cityedge/mv-still-studio/releases/tag/v3.2.0) から [Studio本体（MV-Still-Studio-3.2.0-source.zip）](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/MV-Still-Studio-3.2.0-source.zip) をダウンロードします。すべて展開し、`Setup.cmd` と `Start.cmd` が並ぶ場所を確認します。GitHubが自動生成する「Source code (zip)」とは別のファイルです。
+
+企画・参照画像・シーン画像をまとめて扱う場合は [制作プラグイン](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/mv-still-studio-workflow.zip)、企画だけなら [企画スキル単体](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/plan-music-video.zip) を追加します。両方を入れる必要はありません。[サンプル作品](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) は本体と別のフォルダーに展開します。
 
 初回は次の場所を区別すると、インストーラーの質問に迷いません。
 

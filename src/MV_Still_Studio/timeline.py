@@ -1,4 +1,4 @@
-"""Versioned SRT-to-scene mapping. Scene IDs outlive subtitle renumbering."""
+"""Live Studio cut sheet. Immutable subtitle inputs live in cut_plan."""
 import hashlib
 import json
 import re
@@ -51,7 +51,7 @@ def load(c,pid):
 
 
 def read(c,pid,body):
-    old,path,rev,_ = load(c,pid)
+    path = load(c,pid)[1]
     raw = body.get("raw")
     path = body.get("path",path)
     if raw is None:
@@ -60,10 +60,11 @@ def read(c,pid,body):
         if ctx and ctx.id and not file.is_absolute(): file=ctx.paths.resolve(path)
         if not file.is_absolute() or file.suffix.lower()!=".srt" or not file.is_file():
             raise ValueError("SRTの絶対パスを再指定 / Select the original SRT path or upload a copy")
-        raw = file.read_text("utf-8-sig")
+        raw = file.read_bytes().decode("utf-8")
+    cues = parse(raw)
     if not body.get("apply") and project_store.MANAGER:
         path=project_store.preserve_input(Path(path).name or "mv.srt",raw.encode("utf-8"),"inputs/subtitles")
-    return parse(raw),path,rev
+    return cues,path,raw
 
 
 def examine(c,pid,cues):
@@ -245,7 +246,8 @@ def save_cutin(s, pid, body, *, on_create=None):
     if not isinstance(name, str) or len(name.strip()) > 100:
         raise ValueError("素材名は100文字まで / Use up to 100 characters")
     with ctx.mutex:
-        with s.db() as c:
+        created = []
+        with s.db(created_files=created) as c:
             new = cid is None
             if new:
                 mode = body.get("mode", "i2v")
@@ -267,7 +269,7 @@ def save_cutin(s, pid, body, *, on_create=None):
                 if "original" in body and body["original"] != [fields["cutin_ms"], fields["shot_ja"]]:
                     raise ValueError("素材名または生成尺が変更されました / Reopen cut-in settings")
             fields.update(cutin_ms=duration, shot_ja=name.strip())
-            backup = edit_store.prepare_v3(c, ctx, body)
+            backup = edit_store.prepare_v3(c, ctx, body, minimum=project_store.CUTIN_VERSION)
             if new:
                 defaults = {"image_prompt":"", "image_edit_prompt":""}
                 c.execute("INSERT INTO cuts(pid,id,ord,fields,bindings,prompt_defaults,t2v,flf2v,input_mode_set) "
@@ -277,5 +279,8 @@ def save_cutin(s, pid, body, *, on_create=None):
                     on_create(c, cid)
             else:
                 c.execute("UPDATE cuts SET fields=? WHERE pid=? AND id=?", (s.dump(fields),pid,cid))
+            if "video_prompt" in body:
+                import cutins
+                cutins.inputs(s,c,pid,cid,fields,body,created)
         edit_store.finish_v3(ctx, backup)
     return {"id":cid, "backup":backup}

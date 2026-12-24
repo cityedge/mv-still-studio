@@ -4,11 +4,20 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import threading
+import time
 import wave
 
 import install_demucs as runtime
 import media
 import project_store
+
+
+# Only the start and outcome belong in the project DB. Progress ticks must not
+# increment project revisions or run edit tracking on every Demucs segment.
+_live = {}
+_lock = threading.Lock()
+_percent = re.compile(rb"(\d{1,3})%\|[^\r\n|]*\|[^\r\n]*?seconds")
 
 
 def init(c):
@@ -40,8 +49,12 @@ def status(c, pid, audio, root):
     state, stem, detail = tuple(row) if row else ("none","","")
     if state == "done" and not stem_path(root,stem).is_file():
         state, detail = "missing", "分離WAVがありません。再作成してください / Vocal WAV is missing; separate again"
-    return {"status":state, "stem":stem if state=="done" else "", "detail":detail,
-            "installed":runtime.installed(), "audio":audio}
+    result = {"status":state, "stem":stem if state=="done" else "", "detail":detail,
+              "installed":runtime.installed(), "audio":audio}
+    if state=="running":
+        with _lock:
+            result["progress"] = _live.get((Path(root),pid,audio))
+    return result
 
 
 def require_stem(state, cid):
@@ -50,22 +63,38 @@ def require_stem(state, cid):
     return state["stem"]
 
 
-def separate(master, root):
+def _run_demucs(args, report):
+    # tqdm rewrites one line with CR. Consume each update as it arrives, even
+    # when the next newline is minutes away. Ignore unrelated byte progress.
+    tail = b""
+    last = -1
+    with subprocess.Popen(args,env=runtime.environment(),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                          creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as process:
+        while chunk := process.stdout.read1(4096):
+            tail = (tail+chunk)[-8192:]
+            for value in _percent.findall(tail):
+                if last < int(value) <= 100:
+                    last = int(value)
+                    report("separate",last)
+    if process.returncode:
+        lines = [line for line in tail.splitlines() if not _percent.search(line)]
+        detail = b"\n".join(lines).decode("utf-8",errors="replace").strip()[-1500:]
+        raise ValueError(f"Demucs ({process.returncode}) · {detail}")
+
+
+def separate(master, root, report):
     target = root/"generated/stems"
     target.mkdir(parents=True,exist_ok=True)
     # Work outside the visible assets tree. Only a validated, full-length WAV is published.
     with tempfile.TemporaryDirectory(dir=root/"jobs",prefix="demucs-") as tmp:
         work = Path(tmp)
-        args = [str(runtime.PYTHON), "-m", "demucs.separate", "-n", "htdemucs", "--two-stems", "vocals",
+        args = [str(runtime.PYTHON), "-u", "-m", "demucs.separate", "-n", "htdemucs", "--two-stems", "vocals",
                 "--float32", "-d", "cpu", "-o", str(work), str(master)]
-        log = work/"separation.log"
-        with log.open("wb") as output:
-            result = subprocess.run(args,env=runtime.environment(),stdout=output,stderr=subprocess.STDOUT,
-                                    creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-        if result.returncode:
-            raise ValueError("Demucs · "+log.read_text("utf-8",errors="replace").strip()[-1500:])
+        _run_demucs(args,report)
+        report("normalize")
         normalized = work/"normalized.wav"
         media.normalize(work/"htdemucs"/master.stem/"vocals.wav",normalized)
+        report("verify")
         with wave.open(str(master),"rb") as original, wave.open(str(normalized),"rb") as vocals:
             samples = original.getnframes()
             if original.getframerate()!=vocals.getframerate() or abs(samples-vocals.getnframes())>96:
@@ -94,19 +123,33 @@ def start(s, pid, expected_audio):
             raise ValueError("原曲が見つかりません / Project song is missing")
         c.execute("INSERT OR REPLACE INTO vocal_stems VALUES(?,?,'running','','')",(pid,audio))
 
+    key = (Path(s.DATA),pid,audio)
+    started = time.time()
+
+    def report(phase,percent=None):
+        with _lock:
+            _live[key] = {"phase":phase,"percent":percent,"started_at":started}
+
     def run():
         try:
-            name = separate(master,s.DATA)
+            name = separate(master,s.DATA,report)
             result = ("done",name,"")
         except Exception as exc:
             result = ("failed","",str(exc))
+        finally:
+            with _lock:
+                _live.pop(key,None)
         with s.db() as c:
             c.execute("UPDATE vocal_stems SET status=?,stem=?,detail=? WHERE pid=? AND audio=?",(*result,pid,audio))
 
     try:
+        report("prepare")
         s.background(run)
     except Exception as exc:
+        with _lock:
+            _live.pop(key,None)
         with s.db() as c:
             c.execute("UPDATE vocal_stems SET status='failed',detail=? WHERE pid=? AND audio=?",(str(exc),pid,audio))
         raise
-    return {**state,"status":"running","detail":""}
+    with s.db(read_only=True) as c:
+        return status(c,pid,audio,s.DATA)

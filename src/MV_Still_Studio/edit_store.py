@@ -13,10 +13,15 @@ from typing import NamedTuple
 
 import edit_timeline as et
 import edit_ops
+import edit_auto
 import postprocess
 import project_store
 import scene_color
 import media
+
+
+DOCUMENT_VERSION = 2
+FLAGS = ("locked","pinned","hidden","dormant","pending","provisional","track","skip_global","final_only")
 
 
 class Snapshot(NamedTuple):
@@ -29,9 +34,30 @@ class Snapshot(NamedTuple):
 
 
 def encode(edit, policy, labels):
-    data = asdict(edit)
-    data["duration"] = str(edit.duration)
-    return json.dumps(dict(version=1, policy=policy, labels=labels, edit=data),
+    """Keep take timing separate from the back-to-front list of user edits."""
+    data = asdict(replace(edit, placements=()))
+    if not edit.global_color:
+        data.pop("global_color")
+    if edit.global_enabled:
+        data.pop("global_enabled")
+    timing, placements = {}, []
+    for p in edit.placements:
+        if p.fill or not p.id or p.id in timing or "~" in p.id or p.id.startswith("gap-"):
+            raise ValueError("編集用の配置IDを確認 / Invalid persistent placement ID")
+        timing[p.id] = dict(source=asdict(p.source), sync=asdict(p.sync) if p.sync else None)
+        item = dict(id=p.id, scene=p.scene, color=p.color)
+        if p.effects:
+            item["effects"] = {k:dict(v) for k,v in p.effects}
+        item.update({key:getattr(p,key) for key in FLAGS if getattr(p,key)})
+        if p.sync:
+            if p.source_in != p.source_at(et.frames(p, edit.fps)[0], edit.fps):
+                raise ValueError("同期点と素材INが一致しません / Inconsistent sync point")
+            item.update(mode="sync", trim_ms=p.trim_ms())
+        else:
+            item.update(mode="free", start_ms=p.start_ms, end_ms=p.end_ms, source_in=p.source_in)
+        placements.append(item)
+    data.update(duration=str(edit.duration), timing=timing, placements=placements)
+    return json.dumps(dict(version=DOCUMENT_VERSION, policy=policy, labels=labels, edit=data),
                       ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
@@ -51,39 +77,139 @@ def load(c):
     return _decode(row[0], row[1], counts)
 
 
+def _source(src):
+    return et.Source(**{**src, "handles": _pairs(src["handles"]), "reference": tuple(src["reference"]),
+                        "upscale_size":tuple(src["upscale_size"]) if src.get("upscale_size") else None})
+
+
+def _placements(data, version):
+    # Old snapshots may contain intentional slips, holes and repeated takes.
+    # Preserve them literally, including when restored from the undo stack.
+    if version == 1:
+        for item in data["placements"]:
+            yield et.Placement(**{**item, "source": _source(item["source"]), "color": _pairs(item["color"])})
+        return
+    if version != DOCUMENT_VERSION:
+        raise ValueError("未対応の編集形式です / Unsupported edit format")
+    timing = data.pop("timing")
+    for item in data["placements"]:
+        key = item["id"]
+        record = timing.pop(key, None)
+        if not record or not key or "~" in key or key.startswith("gap-"):
+            raise ValueError("配置と素材の対応を確認 / Missing or duplicate placement")
+        source, sync = _source(record["source"]), record["sync"]
+        color = _pairs(item["color"])
+        flags = {field:item[field] for field in FLAGS if field in item}
+        flags["effects"] = scene_color.effects(item.get("effects",{}))
+        if item["mode"] == "free" and sync is None:
+            yield et.Placement(key, item["scene"], source, item["start_ms"], item["end_ms"], item["source_in"], color, **flags)
+        elif item["mode"] == "sync" and sync:
+            point = et.SyncPoint(sync["song_frame"], sync["source_frame"], tuple(sync["body_ms"]))
+            trims = item["trim_ms"]
+            if (len(trims) != 2 or len(point.body_ms) != 2
+                    or any(type(v) is not int for v in (point.song_frame, point.source_frame, *point.body_ms))
+                    or any(v is not None and type(v) is not int for v in trims)):
+                raise ValueError("同期位置を確認 / Invalid sync point")
+            yield replace(et.synchronized(key, item["scene"], source, point, trims, data["fps"], color), **flags)
+        else:
+            raise ValueError("配置方式を確認 / Invalid placement mode")
+    if timing:
+        raise ValueError("対応する配置がありません / Orphaned material reference")
+
+
 def _decode(revision, document, counts=None):
     counts = counts or {}
     doc = json.loads(document)
-    if doc["version"] != 1:
-        raise ValueError("未対応の編集形式です / Unsupported edit format")
     data = doc["edit"]
-    placements = []
-    for item in data["placements"]:
-        src = item.pop("source")
-        src["handles"] = _pairs(src["handles"])
-        src["reference"] = tuple(src["reference"])
-        item["color"] = _pairs(item["color"])
-        placements.append(et.Placement(source=et.Source(**src), **item))
+    placements = tuple(_placements(data, doc["version"]))
     data.update(unapplied=_pairs(data.get("unapplied", [])), duration=Fraction(data["duration"]), size=tuple(data["size"]),
-                quality=_pairs(data["quality"]), placements=tuple(placements),
+                quality=_pairs(data["quality"]), placements=placements,
                 transitions=tuple(et.Transition(**edge) for edge in data["transitions"]))
     data["fills"] = _pairs(data.get("fills", []))
+    data["global_color"] = _pairs(data.get("global_color", []))
+    data["preferences"] = tuple(et.Priority(**item) for item in data.get("preferences",()))
     data["guides"] = (_pairs(data["guides"]) if "guides" in data else
                       tuple((p.scene,p.start_ms,p.end_ms) for p in placements))
-    return Snapshot(revision, et.Edit(**data), doc["policy"], doc["labels"], counts.get("undo",0), counts.get("redo",0))
+    return Snapshot(revision, et.bind_transitions(et.Edit(**data)), doc["policy"], doc["labels"], counts.get("undo",0), counts.get("redo",0))
 
 
-def protected_jobs(c):
+def effective(c, pid, paths, saved):
+    if not saved or not saved.edit.automatic:
+        return saved
+    edit = edit_auto.refresh(c,pid,paths,saved.edit)
+    # One revision for the resolved choice and the user's saved instructions.
+    # A change between review and save/export must invalidate an old command.
+    labels = saved.labels
+    if edit.guides!=saved.edit.guides:
+        labels = {**labels, **_labels(c,pid,edit)}
+    payload = saved.revision + encode(edit,saved.policy,labels)
+    return saved._replace(edit=edit,labels=labels,revision=hashlib.sha256(payload.encode()).hexdigest())
+
+
+def watch_choices(c, pid):
+    """Detect changes from single/bulk picks, imports and completed provisional jobs."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mv_edit'").fetchone():
+        return None
+    auto = c.execute("SELECT revision,json_extract(document,'$.edit.latest') FROM mv_edit "
+                     "WHERE id=1 AND json_extract(document,'$.edit.automatic')=1").fetchone()
+    if not auto:
+        return None
+    picks = list(map(tuple,c.execute("SELECT id,chosen,t2v,rough_pick,draft_pick,final_pick,upscale_pick "
+                                     "FROM cuts WHERE pid=? ORDER BY id",(pid,))))
+    if auto[1]:
+        for table in ("clips","takes","post_jobs"):
+            picks.append(tuple(c.execute(f"SELECT count(*),max(n) FROM {table} WHERE pid=? AND "
+                                         "status IN ('done','imported')",(pid,)).fetchone()))
+    rev = c.execute("SELECT revision FROM timelines WHERE pid=?",(pid,)).fetchone()
+    return auto[0],picks,rev[0] if rev else None
+
+
+def remember_choices(c, ctx, before):
+    # Store the last usable take in the same transaction as the selection.
+    # Do not add an undo step, clear redo, or write during GET /api/state.
+    after = watch_choices(c,ctx.id)
+    if not after or before[0]!=after[0] or before==after:
+        return
+    saved = load(c)
+    current = effective(c,ctx.id,ctx.paths,saved)
+    if current.edit!=saved.edit:
+        c.execute("UPDATE mv_edit SET document=? WHERE id=1",(encode(current.edit,current.policy,current.labels),))
+
+
+def scene_usage(c, scene):
+    """A dormant placement still owns its scene even when it has no current take."""
+    saved = load(c)
+    if not saved:
+        return ""
+    if any(p.scene==scene for p in saved.edit.placements):
+        return "placed"
+    if saved.undo or saved.redo:
+        for (document,) in c.execute("SELECT document FROM mv_edit_history"):
+            if any(p.scene==scene for p in _decode("",document).edit.placements):
+                return "history"
+    return ""
+
+
+def protected_jobs(c, *, replacing=False):
     saved = load(c)
     if not saved:
         return {}
-    placed = {p.source.job: p.id for p in saved.edit.placements if p.source.job}
+    ctx = project_store.current()
+    if ctx and ctx.id and saved.edit.automatic:
+        if saved.edit.latest and not replacing:
+            # A preview may cover the adopted final with a newer unpicked upscale.
+            saved = saved._replace(edit=replace(saved.edit,latest=False))
+        saved = effective(c,ctx.id,ctx.paths,saved)
+    # Automatic snapshots remember edits, not ownership of the last resolved
+    # file. Undo and redo resolve those edits against today's picks too.
+    placed = {p.source.job: p.id for p in saved.edit.placements if p.source.job and (
+              replacing or not saved.edit.automatic or p.pinned or not (p.provisional or p.dormant))}
     if saved.undo or saved.redo:
         for (document,) in c.execute("SELECT document FROM mv_edit_history"):
-            for item in json.loads(document)["edit"]["placements"]:
-                job = item["source"]["job"]
-                if job:
-                    placed.setdefault(job, "Undo/Redo")
+            past = _decode("", document).edit
+            for p in past.placements:
+                if p.source.job and (replacing or not past.automatic or p.pinned):
+                    placed.setdefault(p.source.job, "Undo/Redo")
     return placed
 
 
@@ -106,39 +232,42 @@ def _history(c, old, action):
         side = "redo" if action == "undo" else "undo"
     else:
         c.execute("DELETE FROM mv_edit_history WHERE side='redo'")
-    c.execute("INSERT INTO mv_edit_history(side, document) SELECT ?,document FROM mv_edit WHERE id=1", (side,))
+    if old.edit.automatic:
+        c.execute("INSERT INTO mv_edit_history(side, document) VALUES(?,?)", (side,encode(old.edit,old.policy,old.labels)))
+    else:
+        c.execute("INSERT INTO mv_edit_history(side, document) SELECT ?,document FROM mv_edit WHERE id=1", (side,))
     c.execute("DELETE FROM mv_edit_history WHERE n NOT IN (SELECT n FROM mv_edit_history ORDER BY n DESC LIMIT 30)")
     return restored
 
 
-def _boundaries(linear):
+def _boundaries(switches):
     """One menu per visible switch. Only playback addresses the numbered fragments."""
-    edges = {(e.left, e.right): e for e in linear.transitions}
-    switches, playback, by_owner = [], {}, {}
-    for left, right, limit in et.joins(linear.placements, linear.fps):
-        edge = edges.get((left.id, right.id))
-        a,b = et.owner(left), et.owner(right)
-        setting = dict(to=b, max_frames=limit, effect=edge.effect if edge else "cut",
-                       frames=edge.frames if edge else min(limit, 8))
-        switches.append(dict(setting, cut=a, left=left.id, right=right.id, at=et.frames(right, linear.fps)[0]))
-        playback[left.id] = dict(setting, to=right.id)
+    playback, by_owner = {}, {}
+    for s in switches:
+        a = s["cut"]
+        setting = {key:s[key] for key in ("to","max_frames","effect","frames")}
+        playback[s["left"]] = dict(setting, to=s["right"])
         by_owner[a] = None if a in by_owner else setting
-    return switches, playback, by_owner
+    return playback, by_owner
 
 
 def view(paths, saved):
     if not saved:
         return None
     revision, edit, policy, labels = saved[:4]
-    parts = et.visible_parts(edit)
-    linear = et.compose(edit, parts)
-    ranks = {p.id:i for i,p in enumerate(edit.placements)}
+    overlaps = []
+    parts = et.visible_parts(edit,overlaps)
+    linear,switches,notes = et.resolve(edit,parts)
+    lanes = et.lanes(edit)
+    priorities = et.priorities(edit)
+    front = {key:i for i,key in enumerate(sorted(priorities,key=priorities.get,reverse=True))}
+    tracks = et.free_track_order(edit.placements)
     numbers = {p.id:i for i,p in enumerate(sorted(edit.placements, key=lambda p:p.start_ms), 1)}
     missing_files = {p.source.job:bool(p.source.path and not paths.resolve(p.source.path).is_file())
                      for p in edit.placements}
 
     def item(p, boundaries):
-        src = p.source
+        src = et.Source("", "empty", "", None, (), p.source.reference) if p.dormant else p.source
         missing = missing_files.get(src.job, False)
         folder = "upscaled" if src.stage == "upscale" else "videos"
         kind = "image" if src.stage == "image" else "empty" if src.stage == "empty" else "video"
@@ -156,12 +285,15 @@ def view(paths, saved):
         start, end = et.frames(p, edit.fps)
         lo, hi = et.bounds(p, edit.fps)
         return dict(id=p.id, placement=et.owner(p), scene=p.scene, num=numbers.get(et.owner(p)),
-                    start=start, end=end, fill=p.fill, offset=p.source_in, low=lo, high=hi, rank=ranks.get(et.owner(p)),
-                    color=dict(p.color), boundary=boundaries.get(p.id), preview_source=preview,
-                    missing=missing, temporary=src.stage in ("image", "rough", "draft"),
+                    start=start, end=end, fill=p.fill, offset=p.source_in, low=lo, high=hi, rank=front.get(et.owner(p)),
+                    lane=lanes.get(et.owner(p)), sync=bool(p.sync), **{k:getattr(p,k) for k in FLAGS},
+                    track_number=tracks.index(p.track)+1 if p.track else None,
+                    color=dict(p.color), effects=info.get("effects",{}), effect_window=info.get("effect_window"),
+                    boundary=boundaries.get(p.id), preview_source=preview,
+                    missing=missing, temporary=p.provisional or src.stage in ("image", "rough", "draft"),
                     f=dict(start_ms=p.start_ms, end_ms=p.end_ms, lyric=labels.get(p.scene, "")))
 
-    switches, visible, boundaries = _boundaries(linear)
+    visible, boundaries = _boundaries(switches)
     fills = dict(edit.fills)
     gaps = [dict(id=key, start=et.frames(parts[i],edit.fps)[0], end=et.frames(parts[j-1],edit.fps)[1],
                  left=et.owner(left) if left else "", right=et.owner(right) if right else "",
@@ -172,26 +304,48 @@ def view(paths, saved):
     guides = [dict(scene=cid, lyric=labels.get(cid, ""), start_ms=a, end_ms=b,
                    start=et._window(a,b,edit.fps)[0], end=et._window(a,b,edit.fps)[1]) for cid,a,b in edit.guides]
     return dict(revision=revision, policy=policy, cuts=cuts, playback=playback, guides=guides, switches=switches, gaps=gaps,
+                overlaps=overlaps, edge_notes=notes, global_color=dict(edit.global_color), global_enabled=edit.global_enabled,
+                inactive_edges=sum(n["reason"]!="shortened" for n in notes),
+                automatic=edit.automatic, latest=edit.latest, lanes=max(lanes.values(),default=-1)+1,
                 undo=saved.undo, redo=saved.redo, total=round(edit.duration * edit.fps),
                 unapplied=edit.unapplied, audioKey=Path(edit.master).name,
                 audioMissing=not paths.resolve(edit.master).is_file(), duration=float(edit.duration),
-                cfg=dict(canvas_size=edit.size, width=edit.size[0], height=edit.size[1], fps=edit.fps))
+                cfg=dict(canvas_size=linear.size, width=linear.size[0], height=linear.size[1], fps=edit.fps))
+
+
+def _labels(c, pid, edit):
+    fields = {r[0]: json.loads(r[1]) for r in c.execute("SELECT id,fields FROM cuts WHERE pid=?", (pid,))}
+    return {cid: fields[cid].get("lyric") or fields[cid].get("section") or "" for cid,_,_ in edit.guides}
 
 
 def _proposal(s, c, pid, policy):
     edit = et.capture(s, c, pid, dict(source=policy, allow_gaps=True, audio_mode="aac"))
     # Import the old scene effects only for the first layout. Rebuilding
     # explicitly clears placement effects, even if the old columns still exist.
-    if load(c):
-        edit = replace(edit, placements=tuple(replace(p, color=()) for p in edit.placements), transitions=(), unapplied=())
-    fields = {r[0]: json.loads(r[1]) for r in c.execute("SELECT id,fields FROM cuts WHERE pid=?", (pid,))}
-    labels = {cid: fields[cid].get("lyric") or fields[cid].get("section") or "" for cid,_,_ in edit.guides}
+    saved = load(c)
+    if saved:
+        edit = replace(edit, placements=tuple(replace(p, color=()) for p in edit.placements), transitions=(), unapplied=(),
+                       global_color=saved.edit.global_color,global_enabled=saved.edit.global_enabled)
+    labels = _labels(c,pid,edit)
     token = hashlib.sha256(encode(edit, policy, labels).encode()).hexdigest()
-    return Snapshot(token, edit, policy, labels)
+    return Snapshot(token, et.bind_transitions(edit), policy, labels)
+
+
+def initial(s, c, pid):
+    """A proposal is read-only, even on a project that needs an upgrade."""
+    import wave
+    try:
+        return _proposal(s,c,pid,"auto")
+    except (FileNotFoundError, OSError, EOFError, wave.Error, ValueError):
+        # A project can be opened before it has a song and valid cues.
+        return None
 
 
 def _backup(ctx):
     """Called under the project's mutex and BEGIN IMMEDIATE, before any edits."""
+    marker = project_store.read_marker(ctx.marker)
+    if (marker["project_id"], marker["version"]) != (ctx.id, ctx.info["version"]):
+        raise ValueError("作品を開き直してください / Project marker changed")
     folder = ctx.paths.resolve("_studio", "before-v3", uuid.uuid4().hex)
     folder.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder.parent) as temp:
@@ -200,15 +354,17 @@ def _backup(ctx):
         shutil.copyfile(ctx.marker, staging/"project.mvproj.bak")
         with ctx.connection() as src, closing(sqlite3.connect(staging/"state.sqlite")) as dst:
             src.backup(dst)
-            if dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            meta = dst.execute("SELECT project_id,version FROM project_meta WHERE id=1").fetchone()
+            if meta != (ctx.id, marker["version"]) or dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise ValueError("バックアップの確認に失敗しました / Backup check failed")
         staging.rename(folder)
     return ctx.paths.relative(folder)
 
 
-def prepare_v3(c, ctx, body):
-    # Both independent edits and untimed footage require the v3 project format.
-    if ctx.info["version"] == 1:
+def prepare_v3(c, ctx, body, *, minimum=project_store.VERSION):
+    # Existing v3.0/3.1 projects can still create cut-ins without upgrading.
+    # If an upgrade is necessary, go directly to the current format once.
+    if ctx.info["version"] < minimum:
         if body.get("upgrade") is not True:
             raise ValueError("形式の更新を確認してください / Confirm project upgrade")
         backup = _backup(ctx)
@@ -224,11 +380,22 @@ def finish_v3(ctx, backup):
 
 
 def _color(edit, body):
-    target = next((p for p in edit.placements if p.id == body["cut"]), None)
-    if not target or not target.source.job:
-        raise ValueError("配置を選択してください / Select a placement")
     color = tuple(scene_color.normalize(body["color"]).items())
-    return replace(edit, placements=tuple(replace(p, color=color) if p is target else p for p in edit.placements))
+    if body["action"]=="global-color":
+        enabled = body.get("enabled",True)
+        if type(enabled) is not bool or "flip_horizontal" in dict(color):
+            raise ValueError("全体カラーを確認してください / Invalid global color")
+        return replace(edit,global_color=color,global_enabled=enabled if color else True)
+    target = next((p for p in edit.placements if p.id == body["cut"]), None)
+    if (not target or not target.source.job or target.locked or target.dormant or
+            edit.automatic and target.provisional and not target.pinned):
+        raise ValueError("配置を選択してください / Select a placement")
+    skip = body.get("skip_global",target.skip_global)
+    if type(skip) is not bool:
+        raise ValueError("全体カラーの適用設定を確認 / Invalid global color override")
+    fx = scene_color.effects(body["effects"]) if "effects" in body else target.effects
+    updated = replace(target,color=color,effects=fx,skip_global=skip)
+    return replace(edit, placements=tuple(updated if p is target else p for p in edit.placements))
 
 
 def check_revision(saved, body):
@@ -246,19 +413,21 @@ def operation(s, pid, body, preview=False):
         with s.db(read_only=True) as c:
             if action == "arrange":
                 return view(ctx.paths, _proposal(s, c, pid, policy))
-            old = load(c)
+            old = effective(c,pid,ctx.paths,load(c)) or initial(s,c,pid)
             check_revision(old, body)
             if not old:
                 raise ValueError("No edit")
+            if action == "output-formats":
+                return output_formats(ctx.paths, old.edit)
             if action == "preflight":
                 return preflight(s, c, pid, body, old)
             if action == "material":
                 return edit_ops.describe(s, c, pid, old.edit, body.get("job"))
             draft, selected, warnings = edit_ops.change(s, c, pid, old.edit, old.policy, body)
-            if body.get("audition") and selected:
+            if body.get("audition") and selected and not draft.automatic:
                 draft = replace(draft, placements=tuple(sorted(draft.placements, key=lambda p:p.id == selected)))
-            previous = {(e.left,e.right):e.frames for e in old.edit.transitions}
-            shortened = action != "transition" and any(e.frames < previous.get((e.left,e.right),0) for e in draft.transitions)
+            previous = {e.id:e.fit for e in old.edit.transitions}
+            shortened = any(e.fit and e.fit!=previous.get(e.id) for e in draft.transitions)
             result = dict(view(ctx.paths, old._replace(edit=draft)), selected=selected, warnings=warnings, shortened=shortened)
             if action == "swap-stage":
                 result["token"] = hashlib.sha256(encode(draft, old.policy, old.labels).encode()).hexdigest()
@@ -267,7 +436,9 @@ def operation(s, pid, body, preview=False):
     selected = ""
     with ctx.mutex:
         with s.db() as c:
-            old = load(c)
+            old = effective(c,pid,ctx.paths,load(c))
+            if not old and action!="arrange":
+                old = initial(s,c,pid)
             check_revision(old, body)
             if action == "arrange":
                 if old and body.get("replace") is not True:
@@ -277,7 +448,7 @@ def operation(s, pid, body, preview=False):
                     raise ValueError("配置案が変わりました。再確認してください / Review the updated proposal")
             elif old:
                 _, edit, policy, labels = old[:4]
-                if action == "color":
+                if action in ("color","global-color"):
                     edit = _color(edit, body)
                 elif action == "clear-history" and body.get("confirm") is not True:
                     raise ValueError("Confirm history removal")
@@ -291,15 +462,17 @@ def operation(s, pid, body, preview=False):
                 raise ValueError("先に初期配置を保存してください / Save an initial edit first")
             if old and action not in ("undo", "redo", "clear-history", "arrange") and edit == old.edit:
                 return {"revision": old.revision, "backup": None, "selected": selected}
+            backup = prepare_v3(c, ctx, body)
             if old:
                 restored = _history(c, old, action)
                 if restored:
                     _, edit, policy, labels = restored[:4]
-            backup = prepare_v3(c, ctx, body)
             revision = uuid.uuid4().hex
             c.execute("CREATE TABLE IF NOT EXISTS mv_edit(id INTEGER PRIMARY KEY CHECK(id=1), "
                       "revision TEXT NOT NULL, document TEXT NOT NULL)")
             c.execute("INSERT OR REPLACE INTO mv_edit VALUES(1,?,?)", (revision, encode(edit, policy, labels)))
+            if edit.automatic:
+                revision = effective(c,pid,ctx.paths,load(c)).revision
         finish_v3(ctx, backup)
     return {"revision": revision, "backup": backup, "selected": selected}
 
@@ -319,19 +492,93 @@ def mark_exports(c, video, revision):
         item["other_edit"] = item["job"] not in current
 
 
+def _stream(paths, relative):
+    path = paths.resolve(relative)
+    stat = path.stat()
+    return edit_auto.video_info(path, stat.st_size, stat.st_mtime_ns)
+
+
+def output_formats(paths, original):
+    """Probe only visible media on opening the export dialog, never on board refresh."""
+    from collections import Counter
+    from concurrent.futures import ThreadPoolExecutor
+
+    edit = et.compose(original)
+    videos = [p for p in edit.placements if p.source.stage not in ("black","empty","image")]
+    files = list(dict.fromkeys(p.source.path for p in videos))
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        streams = dict(zip(files, pool.map(lambda path: _stream(paths,path), files)))
+    duration, formats = Counter(), {}
+    refs, sizes = {}, {}
+    stills = any(p.source.stage == "image" for p in edit.placements)
+    can_copy = not stills
+    touched = {key for edge in edit.transitions for key in (edge.left,edge.right)}
+    headers = set()
+    for p in videos:
+        info = streams[p.source.path]
+        size = media.display_size(info)
+        start,end = et.frames(p,edit.fps)
+        if all(n>0 and n%2==0 for n in size):
+            duration[size] += end-start
+            sizes.setdefault(size,p.id)
+        opts = et._segment_options(p,edit.fps,edit.global_color if edit.global_enabled else ())
+        fitted = p.id in touched or "timing_fit" in opts
+        if media.copy_issues(info,edit.size,edit.fps,info["frames"] if fitted else end-start):
+            can_copy = False
+        if not fitted and not scene_color.has_grade(opts):
+            headers.add(media.signature(info,media.COPY_FIELDS))
+        try:
+            media.check_join_reference(info,p.id)
+        except ValueError:
+            continue
+        refs[p.id] = dict(size=size,fps=info["fps"])
+        if Fraction(info["fps"]) == edit.fps:
+            key = media.signature(info,media.COPY_FIELDS)
+            group = formats.setdefault(size, {})
+            first,count = group.get(key,(p.id,0))
+            group[key] = first,count+end-start
+    # A split placement counts for its visible frames, not the number of fragments.
+    # Within the main size prefer the stream format used for the longest time.
+    main = max(duration,key=duration.get,default=edit.size)
+    ref,_ = max(formats.get(main,{}).values(),key=lambda pair: pair[1],default=("",0))
+    can_copy = can_copy and len(headers)<=1
+    mode = "copy" if can_copy else "match" if ref and not stills else "convert"
+    return dict(encoding=mode, reference=ref, references=refs,
+                sizes=[dict(size=size,from_id=sizes[size]) for size in sorted(duration,key=duration.get,reverse=True)],
+                canvas=original.size)
+
+
 def export_plan(s, c, pid, options):
-    import motion
-    saved = load(c)
+    ctx = project_store.current()
+    saved = effective(c,pid,ctx.paths,load(c)) or initial(s,c,pid)
     check_revision(saved, options)
     if not saved:
         raise ValueError("編集を保存してください / Save the edit first")
-    edit = et.compose(saved.edit)
-    if len(edit.transitions) != len(saved.edit.transitions):
-        raise ValueError("切替位置と長さを確認 / Review transitions")
-    if any(p.source.stage in ("rough", "draft", "image") for p in edit.placements) and options.get("temporary") is not True:
+    return _delivery(s,c,pid,options,saved,et.compose(saved.edit))
+
+
+def _delivery(s,c,pid,options,saved,edit):
+    import motion
+    if any(p.provisional or p.source.stage in ("rough", "draft", "image") for p in edit.placements) and options.get("temporary") is not True:
         raise ValueError("仮素材の使用を確認してください / Confirm temporary footage")
     prefs = postprocess.delivery_settings(c, pid, options)
     paths = project_store.Paths(s.DATA)
+    # A conversion can use the edit canvas or the dimensions of a visible
+    # placement. Resolve the ID here instead of accepting arbitrary dimensions.
+    if "size_from" in options:
+        key = options["size_from"]
+        if options.get("encoding")!="convert":
+            raise ValueError("出力サイズは全編変換時に選択できます / Choose size for full conversion only")
+        if key=="canvas":
+            size = saved.edit.size
+        else:
+            p = next((p for p in edit.placements if p.id==key and p.source.stage not in ("black","empty","image")),None)
+            if not p:
+                raise ValueError("出力サイズの基準を選び直してください / Select a visible video")
+            size = media.display_size(_stream(paths,p.source.path))
+            if any(n<=0 or n%2 for n in size):
+                raise ValueError("出力には偶数の寸法が必要です / Choose even dimensions")
+        edit = replace(edit,size=size)
     song = (paths.relative(motion.original_song(paths, paths.resolve(edit.master)))
             if prefs["audio_mode"] == "copy" else None)
     edit = replace(edit, quality=tuple(prefs["quality"].items()), original_song=song,
@@ -345,8 +592,12 @@ def export_plan(s, c, pid, options):
 def preflight(s, c, pid, options, saved):
     """Probe actual streams on request, without encoding or reserving a job."""
     from functools import lru_cache
-    linear = et.compose(saved.edit)
+    linear,_,notes = et.resolve(saved.edit)
     paths = project_store.Paths(s.DATA)
+    visible = {et.owner(p) for p in linear.placements}
+    hidden_missing = [p.scene+" · "+p.id for p in saved.edit.placements
+                      if p.id not in visible and p.source.path and not paths.resolve(p.source.path).is_file()]
+    diagnostics = dict(edge_notes=notes,hidden_missing=hidden_missing)
     problems = []
     for p in linear.placements:
         if p.source.stage == "empty":
@@ -356,13 +607,15 @@ def preflight(s, c, pid, options, saved):
             problems.append(p.scene+" · "+p.id+" · 不足素材 / Missing footage")
     if not paths.resolve(linear.master).is_file():
         problems.append("原曲がありません / Missing song")
-    if len(linear.transitions) != len(saved.edit.transitions):
-        problems.append("切替位置と長さを確認 / Review transitions")
     if problems:
-        return dict(problems=problems, items=[])
-    plan = export_plan(s, c, pid, dict(options, temporary=True))
+        return dict(problems=problems, items=[], **diagnostics)
+    plan = _delivery(s,c,pid,dict(options,temporary=True),saved,linear)
     mode, fps = plan["encoding"], Fraction(plan["fps"])
-    inspect = lru_cache(maxsize=None)(media.video_info)
+    # Reuse the dialog probes while the file size and timestamp still match.
+    # Actual encoding and final muxing still verify their own input and output.
+    @lru_cache(maxsize=None)
+    def inspect(path):
+        return _stream(paths,path)
     reference = None
     spans = {p.id:p for p in linear.placements}
     if mode == "match":
@@ -380,13 +633,21 @@ def preflight(s, c, pid, options, saved):
             reasons.append(kind)
         if opt.get("color"):
             reasons.append("color")
+        if opt.get("global_color"):
+            reasons.append("global_color")
+        if opt.get("effects"):
+            reasons.append("effects")
         if effects:
             reasons.append("effect")
         if opt.get("timing_fit"):
             reasons.append("freeze" if opt.get("freeze") else "timing")
+        resize = None
         if kind == "video" and mode != "convert":
             info = inspect(path)
-            count_to_check = info["frames"] if mode == "copy" and ("timing_fit" in opt or effects) else count
+            if list(media.display_size(info)) != plan["size"]:
+                resize = media.display_size(info)
+            # An intentional trim is already listed as timing, not a format fault.
+            count_to_check = info["frames"] if "timing_fit" in opt or effects else count
             issues = media.copy_issues(info, plan["size"], fps, count_to_check)
             if mode == "copy" and issues:
                 problems.append(label+" · "+", ".join(issues))
@@ -400,6 +661,6 @@ def preflight(s, c, pid, options, saved):
                 reasons.append("format")
             if mode == "match" and info.get("color_transfer") in ("smpte2084","arib-std-b67"):
                 problems.append(label+" · SDR素材が必要 / SDR version required")
-        rows.append(dict(id=label, scene=p.scene if p else "", frames=count, reasons=reasons,
-                         temporary=bool(p and p.source.stage in ("image", "rough", "draft"))))
-    return dict(size=plan["size"], fps=plan["fps"], problems=problems, items=rows)
+        rows.append(dict(id=label, scene=p.scene if p else "", frames=count, reasons=reasons, resize=resize,
+                         temporary=bool(p and (p.provisional or p.source.stage in ("image", "rough", "draft")))))
+    return dict(size=plan["size"], fps=plan["fps"], problems=problems, items=rows, **diagnostics)

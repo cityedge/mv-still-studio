@@ -4,6 +4,17 @@
 import external_media
 
 
+STAGES = ("upscale", "final", "draft", "rough")
+
+
+def ordered(items, pick, latest):
+    """Prefer the chosen job within a stage. Input order is newest first."""
+    if pick:
+        yield from (item for item in items if item["job"] == pick)
+    if latest:
+        yield from (item for item in items if item["job"] != pick)
+
+
 def source(scene):
     stills=[] if scene.get("t2v") else list(reversed(scene.get("takes",[])))
     stills.sort(key=lambda item:item["job"]!=scene.get("chosen"))
@@ -12,14 +23,13 @@ def source(scene):
     image="/img/"+still["image"] if still else ""
     # Candidate arrays are newest first. Finish stage outranks creation time;
     # within each stage an adopted completed candidate outranks newer alternatives.
-    for mode in ("upscale","final","draft","rough"):
+    for mode in STAGES:
         pick="upscaled" if mode=="upscale" else mode
         prefix="/upscaled/" if mode=="upscale" else "/videos/"
         group=scene.get("upscales",[]) if mode=="upscale" else [v for v in scene.get("clips",[]) if v.get("mode")==mode]
-        completed=[item for item in group if item["status"]=="done" and not item.get("missing_file")
+        completed=[item for item in group if item["status"]=="done" and not item.get("missing_file") and not item.get("short")
                    and not (item.get("stale") and (item.get("external") or item.get("imported_source")))]
-        video=next((item for item in completed if item["job"]==scene.get(pick)),None)
-        if video is None:video=next(iter(completed),None)
+        video=next(ordered(completed,scene.get(pick),True),None)
         if video:
             return {"kind":"video","url":prefix+video["job"]+".mp4","job":video["job"],
                     "mode":mode, **({"external":video["external"]} if video.get("external") else {}),

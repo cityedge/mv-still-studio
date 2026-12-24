@@ -61,14 +61,15 @@ function updateExportViews() {
 }
 function confirmPreviewVideo() {
   const owner=pid, p=openDlg(tr("プレビュー動画を生成","Generate preview video"));
-  const scenes=timelinePreview.scenes, count=kind=>scenes.filter(s=>s.source.kind===kind).length;
+  const {scenes}=previewPlan(state.cuts,state.video.cfg.fps), count=kind=>scenes.filter(s=>s.source.kind===kind).length;
+  p.append(el("strong","",tr("出力対象は生成素材です","Source: generated footage")));
   const videos=count("video"), images=count("image");
   p.append(el("p","",tr("動画 ","Videos ")+videos+tr(" · 静止画 "," · Stills ")+images+
     tr(" · 黒画面 "," · Black ")+(scenes.length-videos-images)),
     el("p","info",tr("本編全体を原曲に合わせて確認用MP4にします。超解像・完成・1パス・ラフの順で、各段階の採用または最新の候補を使います。MV編集の配置・カラー・切替は入りません。",
     "Render the entire song using adopted or latest upscales, finals, pass 1 clips, then roughs. MV edit placements, colors and transitions are excluded.")));
   const start=btn(tr("生成する","Generate"),async()=>{
-    if(owner!==pid||$("generatePreviewVideo").disabled||editMode)return;
+    if(owner!==pid||$("generatePreviewVideo").disabled||!editMode)return;
     closeDlg();await generatePreviewVideo();
   },"primary");
   start.id="confirmPreviewVideo";

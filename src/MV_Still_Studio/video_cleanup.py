@@ -11,7 +11,8 @@ PICKS = {"rough": "rough_pick", "draft": "draft_pick", "final": "final_pick"}
 ALL_PICKS = {**PICKS, "image": "chosen", "upscale": "upscale_pick"}
 TABLES = {**dict.fromkeys(PICKS, "clips"), "image": "takes", "upscale": "post_jobs"}
 CANCELLED_MODES = {"cancelled-video": set(PICKS) | {"upscale"}, "cancelled-stills": {"image"}}
-KINDS = ("unadopted", "finished-bases", "unadopted-stills", "single", *CANCELLED_MODES)
+DISCARDED_STATUSES = ("cancelled", "failed")
+KINDS = ("unadopted", "finished-bases", "unadopted-stills", "single", "cutin", *CANCELLED_MODES)
 
 
 def owned_paths(root, job, mode):
@@ -89,7 +90,12 @@ def plan(c, pid, root, kind, target=None, *, include_unpicked=False):
 
     selected = set()
     children = {}
-    if kind in ("unadopted", "unadopted-stills"):
+    if kind=="cutin":
+        cut = cuts.get(target) if isinstance(target,str) else None
+        if not cut or cut["archived"] or "cutin_ms" not in json.loads(cut["fields"]):
+            raise ValueError("削除するカットインを確認 / Select an active cut-in")
+        selected.update(job for job,row in candidates.items() if row["cut"]==target and row["status"]!="deleted")
+    elif kind in ("unadopted", "unadopted-stills"):
         pool = images if kind == "unadopted-stills" else clips
         stages = {"image": "chosen"} if kind == "unadopted-stills" else PICKS
         eligible_stages = set()
@@ -107,14 +113,14 @@ def plan(c, pid, root, kind, target=None, *, include_unpicked=False):
             if mode not in stages or (cut and (row["job"] == cut[stages[mode]] or
                     (mode=="image" and row["job"]==cut["end_chosen"]))):
                 continue
-            if row["status"] in ("failed", "cancelled") or (
+            if row["status"] in DISCARDED_STATUSES or (
                 (cut_id, mode) in eligible_stages and row["status"] in ("done", "imported")
             ):
                 selected.add(row["job"])
     elif kind in CANCELLED_MODES:
         adopted = {cut[key] for cut in cuts.values() for key in (*ALL_PICKS.values(), "end_chosen")}
         selected.update(job for job, row in candidates.items()
-                        if row["mode"] in CANCELLED_MODES[kind] and row["status"] == "cancelled" and job not in adopted)
+                        if row["mode"] in CANCELLED_MODES[kind] and row["status"] in DISCARDED_STATUSES and job not in adopted)
     elif kind == "finished-bases":
         for row in clips.values():
             parent = clips.get(row["parent"])
@@ -127,6 +133,8 @@ def plan(c, pid, root, kind, target=None, *, include_unpicked=False):
     # Continuing a rough/draft retains its original frame guides after re-adoption.
     dependencies = {}
     for row in clips.values():
+        if kind=="cutin" and row["cut"]==target:
+            continue  # Its dependent passes are deleted in the same transaction.
         if row['status'] in ('done','queued','running') and row['mode'] in ('rough','draft'):
             snap = json.loads(row['snap'])
             for image in images.values():
@@ -135,14 +143,17 @@ def plan(c, pid, root, kind, target=None, *, include_unpicked=False):
 
     import edit_store
     placed = edit_store.protected_jobs(c)
+    import cut_edit
+    placed.update(cut_edit.protected(c,pid))
     entries, protected_images = [], []
     # Bulk cleanup also retries failed file removal after an individual dialog was closed.
     eligible = {'unadopted': set(PICKS)|{'upscale'}, 'finished-bases': {'draft'}, 'unadopted-stills': {'image'}, **CANCELLED_MODES}
     for job, row in candidates.items():
         prior = receipt(row) if row["status"] == "deleted" else None
-        retry_scope = job == target['job'] if kind == 'single' else row['mode'] in eligible[kind]
+        retry_scope = (row["cut"]==target if kind=="cutin" else
+                       job == target['job'] if kind == 'single' else row['mode'] in eligible[kind])
         retry = bool(prior and retry_scope and prior.get("pending") and
-                     (kind not in CANCELLED_MODES or prior.get("previous_status") == "cancelled"))
+                     (kind not in CANCELLED_MODES or prior.get("previous_status") in DISCARDED_STATUSES))
         if job not in selected and not retry:
             continue
         if job in placed:
@@ -173,6 +184,9 @@ def plan(c, pid, root, kind, target=None, *, include_unpicked=False):
     result = {"kind": kind, "include_unpicked": include_unpicked, "entries": entries, "blocked": kind not in CANCELLED_MODES and busy(c,pid), "protected":protected_images,
               "count": len(entries), "bytes": sum(f["size"] for e in entries for f in e["files"])}
     fingerprint = {"project": pid, "plan": result, "target":target}
+    if kind=="cutin":
+        result["usage"] = edit_store.scene_usage(c,target)
+        fingerprint["cutin"] = cuts[target]
     if kind not in CANCELLED_MODES:
         fingerprint["picks"] = [[cut["id"],cut["end_chosen"],*[cut[k] for k in ALL_PICKS.values()]] for cut in cuts.values()]
     result["token"] = hashlib.sha256(json.dumps(fingerprint,sort_keys=True).encode()).hexdigest()
@@ -196,6 +210,13 @@ def execute(s, pid, body):
             raise ValueError("生成・予約・書き出しの終了後に削除してください / Wait for queued renders and exports to finish")
         if not body.get("token") or prepared["token"] != body["token"]:
             raise ValueError("採用または動画が変更されました。対象を確認し直してください / Candidates changed; review cleanup again")
+        if prepared["kind"]=="cutin":
+            if prepared["usage"] or prepared["protected"]:
+                raise ValueError("配置・履歴または他の素材で使用中です / Cut-in is still in use")
+            # Keep the scene ID reserved for generation records. Never recycle it.
+            c.execute("""UPDATE cuts SET archived=1,chosen=NULL,end_chosen=NULL,rough_pick=NULL,
+                         draft_pick=NULL,final_pick=NULL,upscale_pick=NULL WHERE pid=? AND id=?""",
+                      (pid,body["target"]))
         if prepared['kind'] == 'single' and prepared['protected']:
             if prepared["protected"][0].get("placement"):
                 raise ValueError("MV編集中の素材です / This material is used in the MV edit")

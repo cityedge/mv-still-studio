@@ -1,10 +1,12 @@
-# MV Still Studio 3.1.0
+# MV Still Studio 3.2.0
 
 曲・歌詞・字幕からシーンごとに素材を作り、1本のMVに仕上げるWindows用ローカルアプリです。**静止画 → 動画 → MV編集** の順に進めます。歌に合わせて作ったクリップを自動で並べ、歌声が続く間に風景を数秒挟んで、歌い手の映像に戻すことができます。
 
-[Studio本体をダウンロード](https://github.com/cityedge/mv-still-studio/releases/download/v3.1.0/MV-Still-Studio-3.1.0-source.zip) · [制作プラグインと企画スキル](#自分の曲でmvを作る) · [更新履歴](CHANGELOG.md)
+[Studio本体](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/MV-Still-Studio-3.2.0-source.zip) · [制作プラグイン 0.1.5](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/mv-still-studio-workflow.zip) · [企画スキル単体](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/plan-music-video.zip)
 
-> **v2系の作品を使う方へ**　初回の配置保存またはカットイン作成で形式を更新すると、その作品はv2系で開けなくなります。旧版でも制作を続ける場合は、Studioを閉じて先に作品フォルダー全体をコピーしてください。[旧作品の扱いと退避先](#旧作品を開くときの注意)
+[ZIPから起動する](#zipから起動する) · [ユーザーマニュアル](docs/user-manual/README.md) · [更新履歴](CHANGELOG.md)
+
+> **旧作品を更新する前に**　開いて試写するだけなら作品形式は変わりません。形式3に更新するとStudio 3.1以前では開けなくなります。旧版でも使う作品は先に「名前を付けて保存」で複製してください。[更新のタイミングと退避先](#旧作品を開くときの注意)
 
 静止画の生成先には、任意で [GPT Image 2.6](docs/user-manual/03-stills-and-preview.md#gpt-image-26で生成する) も選べます。利用者自身のOpenAI APIキーが必要です。生成時にプロンプトと必要な画像をOpenAIへ送信し、API利用料がかかります。
 
@@ -14,20 +16,21 @@
 
 https://github.com/user-attachments/assets/20ffd2d1-3634-433b-b8f7-c92e9c2195b9
 
-1. [「星屑のダイアリー」サンプルZIP（55.4 MB）](https://github.com/cityedge/mv-still-studio/releases/download/v3.1.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) をダウンロードし、好きな場所にフォルダーごと展開します。
-2. Studioを起動します。初めての方は[Studio本体ZIP](https://github.com/cityedge/mv-still-studio/releases/download/v3.1.0/MV-Still-Studio-3.1.0-source.zip)も展開し、`Setup.cmd`、`Start.cmd` の順に開きます。再生だけなら、セットアップ中のLTXノード導入は `N` でスキップできます。
+1. [「星屑のダイアリー」サンプルZIP（55.4 MB）](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) をダウンロードし、好きな場所にフォルダーごと展開します。
+2. Studioを起動します。初めての方は本体ZIPも展開し、`Setup.cmd`、`Start.cmd` の順に開きます。再生だけなら、セットアップ中のLTXノード導入は `N` でスキップできます。
 3. Studioのホームで **「プロジェクトを開く」** を選び、展開先の `hoshikuzu-diary-sample/星屑のダイアリー.mvproj` を開きます。
-4. タイムラインの **▶ 再生** を押すと、曲に合わせて全編を試写できます。シーンごとの「静止画」「動画」を切り替えると、開始画像と完成クリップも見比べられます。
+4. **MV編集** を開き、タイムラインの **▶ 再生** を押すと、曲に合わせて全編を試写できます。シーンごとの「静止画」「動画」を切り替えると、開始画像と完成クリップも見比べられます。
 
 [サンプルでカットインを試す](docs/user-manual/mv-edit.md#サンプルでカットインを試す) では、C001の途中にC003を1.5秒だけ挟みます。新しい動画を生成せずに試せます。
 
-## 3.1.0の主な変更
+## 3.2.0の主な変更
 
-- **気になる箇所を直して見比べる**　静止画の候補から「この画像を修正…」を開き、GPT Image 2.6かQwen Image 2.1に変更内容を伝えます。修正版は同じシーンの別候補に残ります。[画像を修正する](docs/user-manual/03-stills-and-preview.md#候補の画像を見ながら一部を直す)
-- **生成の残りを見つける**　「シーン → 採用1パス以下」で、完成動画や超解像が未採用の行だけを表示できます。「生成順…」で同じLTXモデルを続けて使い、読み替えを減らせます。[絞り込みと生成順](docs/user-manual/04-video.md#未完成シーンの絞り込みと生成順)
-- **動きを半分の速さで見せる**　完成動画や超解像動画の好きな区間を選び、中間のコマを補ってスローのカットインを作れます。4秒のシーンなら、前半2秒を4秒に伸ばして使えます。[スロー動画を作る](docs/user-manual/mv-edit.md#スローのカットインを作る)
-- **編集を保って超解像に差し替える**　トリムやカラー、切り替えを保ったまま、同じテイクの超解像にまとめて差し替えられます。Kandinskyは長いクリップの処理量を自動で調整します。[仕上げを一括変更する](docs/user-manual/mv-edit.md#編集を保ったまま完成動画を超解像に入れ替える)
-- **曲に合わせてカットの長さを相談する**　企画スキルが長い歌詞の分割、短い歌詞の統合を提案します。変更は選んだ箇所だけです。JIZURA用字幕には元の歌詞と時刻が残ります。[企画の進め方](docs/user-manual/01-getting-started.md)
+- **素材を作りながら全曲を確認**　静止画・動画ボードから「MV編集」へ移ると、採用した素材が自動で並びます。「編集結果」と「生成素材」を同じ曲位置で比較できます。
+- **歌に合わせたまま映像を重ねる**　上の同期トラックは採用変更に追従し、下の自由配置トラックには[カットイン](docs/user-manual/mv-edit.md#カットインを新しく作る)を直接ドロップできます。重なる区間の表示優先や、入りと戻りの効果を個別に選べます。
+- **次の歌詞まで一続きで撮る**　[この生成だけ尺を延長](docs/user-manual/04-video.md#後の歌詞まで続けて撮る)すれば、後のカットも残したまま映像を選べます。
+- **切り方を変える**　スキルに採用画像を確認してもらったら、必要に応じて[企画を確定](docs/user-manual/06-handoff-and-recovery.md#企画を確定する前に)します。「動画 → カット編集」で境界を移動、分割、結合できます。確定後はZIP・CSV・JSON・SRTでの一括連携に戻れません。
+- **候補をまとめて比較**　個別の1パス生成で1〜4本を予約できます。待機中の予約は1本ずつ取り消せます。ボーカル分離の進捗と結果も画面を閉じた後に確認できます。
+- **全編の色と動きを仕上げる**　[全体カラー](docs/user-manual/05-upscale-and-export.md#mv全体の色を揃える)を全曲で試写し、個々のクリップは適用を解除できます。色やズームの時間変化、2種類のソフトフォーカスも調整できます。
 
 ![MV編集でC001の上にC003を重ねた状態](docs/user-manual/images/mv-editor.png)
 
@@ -35,8 +38,8 @@ https://github.com/user-attachments/assets/20ffd2d1-3634-433b-b8f7-c92e9c2195b9
 
 ## 旧作品を開くときの注意
 
-1. v2.6.0までの `.mvproj` 作品（形式1）は、開いて再生するだけなら形式は変わりません。
-2. 初めて **MV編集の配置を保存** するか **カットインを作成** するときに確認が出ます。承認すると同じフォルダーで形式2に更新します。**更新した作品とv3の新規作品は、v2系では開けません。**
+1. 既存の `.mvproj` は開いて試写するだけでは形式が変わりません。3.0／3.1の保存済み配置は固定のまま開きます。
+2. 企画確定またはMV編集の初回保存・変更時に形式更新を確認します。形式1ではカットイン作成時も対象です。**形式3の作品はStudio 3.1以前では開けません。**
 3. 更新前のDBと作品マーカーを `_studio/before-v3/退避ID/` に退避します。**動画・画像・音源のコピーは含みません。** 旧版用に残す場合は、更新前に作品を閉じ、フォルダー全体を複製してからコピー側でお試しください。[更新と復旧の詳細](docs/user-manual/06-handoff-and-recovery.md#v3への更新と復旧)
 
 [Studio 2.6.0](https://github.com/cityedge/mv-still-studio/releases/tag/v2.6.0) はv2系の最終版として今後も配布を継続します。
@@ -47,13 +50,13 @@ https://github.com/user-attachments/assets/20ffd2d1-3634-433b-b8f7-c92e9c2195b9
 
 LTX 2.3／2.5では、開始画像を動かすI2V、開始・終了画像をつなぐFLF2V、文章から場面を生成するT2Vをシーンごとに選べます。人物参照はLTX 2.3ではBest Face ID、2.5ではMSRを使います。2.3で使う場合は **Install_Best_Face_ID.cmd** と[専用LoRA](docs/user-manual/MODEL_INVENTORY.md)を追加してください。導入するモデルを決めるときは、ホームの「導入環境」からモデル配置一覧を保存し、生成AIに渡して相談できます。
 
-MV Still Studio 3.1.0はWindows 64ビット向けの正式リリースです。開発基準はWindows 11 Home、RTX 5060 Ti 16 GBです。VRAM 8〜12 GBでのローカル生成は未検証です。外部で用意した動画を取り込んで結合する場合は、StudioとFFmpeg／ffprobeで制作できます。[開発機の詳細と用途別の必要環境](docs/user-manual/02-environment.md)
+MV Still Studio 3.2.0はWindows 64ビット版です。開発基準はWindows 11 Home、RTX 5060 Ti 16 GBです。VRAM 8〜12 GBでのローカル生成は未検証です。外部で用意した動画を取り込んで結合する場合は、StudioとFFmpeg／ffprobeで制作できます。[開発機の詳細と用途別の必要環境](docs/user-manual/02-environment.md)
 
-**自分の曲で始める方へ**　歌詞・歌詞SRT・曲尺を企画担当に渡します。参照画像やシーン画像も相談しながら作るなら[3スキルのプラグインZIP](https://github.com/cityedge/mv-still-studio/releases/download/v3.1.0/mv-still-studio-workflow.zip)、企画だけを追加するなら[企画スキル単体ZIP](https://github.com/cityedge/mv-still-studio/releases/download/v3.1.0/plan-music-video.zip)を選んでください。[導入と最初の依頼例](docs/user-manual/quick-guide.md)
+**自分の曲で始める方へ**　歌詞・歌詞SRT・曲尺を企画担当に渡します。参照画像やシーン画像も相談しながら作るなら別添の `mv-still-studio-workflow.zip`、企画だけなら `plan-music-video.zip` を選んでください。企画の初期値は静止画が「このチャットで作る」、動画がLTX 2.3です。Studioで新規作成した作品の既定はLTX 2.5なので、企画に合わせて「動画生成設定」の「プロジェクトの既定モデル」を確認してください。[導入と最初の依頼例](docs/user-manual/quick-guide.md)
 
 ## ZIPから起動する
 
-本体はリリースの **Assets → MV-Still-Studio-3.1.0-source.zip** です。Windows用の64ビット版Python 3.10以上を用意し、ZIPをすべて展開します。最初に **Setup.cmd**、続いて **Start.cmd** を開いてください。Studioがブラウザの `http://127.0.0.1:8196` に開きます。2回目からはStart.cmdだけで起動できます。
+本体は **MV-Still-Studio-3.2.0-source.zip** です。Windows用の64ビット版Python 3.10以上を用意し、ZIPをすべて展開します。最初に **Setup.cmd**、続いて **Start.cmd** を開いてください。Studioがブラウザの `http://127.0.0.1:8196` に開きます。2回目からはStart.cmdだけで起動できます。
 
 旧版から更新する場合は、Studioを終了し、新しいZIPを別フォルダーに展開してセットアップします。[旧作品を開くときの注意](#旧作品を開くときの注意)を確認後、「プロジェクトを開く」から作品の `.mvproj` を選びます。LTX 2.3を使う場合は「導入環境」で新しい標準構成を確認してください。
 
@@ -90,14 +93,14 @@ LTX動画テンプレートにはVRGameDevGirl AI Video Builderのノード接�
 
 **English.** Extract the ZIP on Windows, run **Setup.cmd** once, then **Start.cmd**. Press **Enter** at the LTX prompt, specify your ComfyUI folder, then restart ComfyUI. To skip, type **n** or **N** and press Enter. You can install later with **Install_LTX_Nodes.cmd**. The minimum setup includes the planner skill and both LTX passes. Standard adds MSR, face repair, Demucs, Real-ESRGAN and Kandinsky fast. Follow the English instructions to render a four-second shot. The planner skill and sample project are separate downloads. Studio and its standard integration nodes use the MIT License. The standalone face repair nodes use Apache License 2.0. The optional Best Face ID add-on for LTX 2.3 is GPL-3.0. Run Install_Best_Face_ID.cmd and download the LoRA separately. [Getting started](GETTING_STARTED.md#english-quick-start) · [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-**Try a finished music video first.** [Watch *Hoshikuzu Diary* with sound (32 seconds)](#まず完成したmvを試す). To explore its five scenes in Studio, extract the [sample ZIP (55.4 MB)](https://github.com/cityedge/mv-still-studio/releases/download/v3.1.0/Hoshikuzu_Diary_MV_Studio_Sample.zip), choose **Open project**, and select `hoshikuzu-diary-sample/星屑のダイアリー.mvproj`. Playback works without ComfyUI or any generation models.
+**Try a finished music video first.** [Watch *Hoshikuzu Diary* with sound (32 seconds)](#まず完成したmvを試す). To explore its five scenes in Studio, extract the [sample ZIP (55.4 MB)](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/Hoshikuzu_Diary_MV_Studio_Sample.zip), choose **Open project**, and select `hoshikuzu-diary-sample/星屑のダイアリー.mvproj`. Playback works without ComfyUI or any generation models.
 
-**Version 3.1.0** lets you revise a still as a new candidate, filter unfinished scenes and group queued jobs by LTX model. Create a frame-interpolated half-speed cut-in from any section of a finished or upscaled clip. In the MV editor, replace matching takes with upscaled versions while keeping trims, color and transitions.
+**New in 3.2.0.** Open **MV edit** for full-song playback, including partially completed projects. Synced clips follow adopted takes. Use free tracks for cut-ins or select a priority range where takes overlap. To shoot across lyrics without changing the cut sheet, choose **Extend this render only**.
 
-**Opening a v2 project** preserves its format until you confirm the first arrangement save or create a cut-in. Once upgraded, the project cannot be opened in v2. Studio backs up only the database and project marker. Close Studio and copy the entire project folder before upgrading if you still need it in [2.6.0, the final v2 release](https://github.com/cityedge/mv-still-studio/releases/tag/v2.6.0).
+**Use Save As before upgrading.** Confirming a format 3 upgrade prevents opening that copy in Studio 3.1 or earlier. Backups include the database and marker only. Saved 3.0/3.1 layouts stay fixed. Finish all planner ZIP and JSON exchanges before finalizing the plan or saving your first cut sheet change. Finalization is permanent. The last v2 release remains available at [2.6.0, the final v2 release](https://github.com/cityedge/mv-still-studio/releases/tag/v2.6.0).
 
 Optional GPT Image generation sends prompts and required input images to OpenAI. Bring your own project API key and check [API pricing](https://developers.openai.com/api/docs/pricing) before generating. [Studio 2.3.0](https://github.com/cityedge/mv-still-studio/releases/tag/v2.3.0) remains available for projects using the original LTX 2.3 GGUF setup. [Release notes](CHANGELOG.md)
 
-For your own song, download **plan-music-video.zip** from **Assets** on the same GitHub release. In ChatGPT, upload the ZIP via **Plugins → Skills → Create → Upload from your computer**, then select the planner with **@**. In Codex, extract the included folder into your workspace’s `.agents/skills/` and start your request with `$plan-music-video`. The planner ships with its own copy of the MIT License. [First project and handoff](GETTING_STARTED.md#english-quick-start)
+For your own song, use [plan-music-video.zip](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/plan-music-video.zip) for planning alone or [mv-still-studio-workflow.zip](https://github.com/cityedge/mv-still-studio/releases/download/v3.2.0/mv-still-studio-workflow.zip) to create images in chat as well. In ChatGPT, upload the standalone planner ZIP via **Plugins → Skills → Create → Upload from your computer**, then select the planner with **@**. In Codex, extract the included folder into your workspace’s `.agents/skills/` and start your request with `$plan-music-video`. The planner ships with its own copy of the MIT License. [First project and handoff](GETTING_STARTED.md#english-quick-start)
 
 For node and step timings, run **Install_Diagnostics.cmd** after setup, restart Studio, and check **Tools → Generation diagnostics** before your next generation.

@@ -202,8 +202,9 @@ function upscaleCard(s,x,strip,simple=false) {
   if(x.model) box.append(el("small","",x.model));
   if(x.elapsed_ms!=null) box.append(el("small","",(x.elapsed_ms/1000).toFixed(1)+tr("秒"," s")));
   if(x.missing_file) box.append(el("small","warn",tr("超解像MP4が見つかりません","Upscaled MP4 missing")));
+  else if(x.short)box.append(el("small","warn",tr("尺不足・要再生成","Too short · regenerate")));
   else if(x.stale) box.append(el("small","warn",tr("元動画・ファイル・タイミングを確認","Check source, file and timing")));
-  if(x.timing_fit) box.append(el("small","",timingFitText(x.timing_fit)));
+  if(x.timing_fit&&!x.short) box.append(el("small","",x.timing_fit.keep_end?tr("同期配置で長尺を維持","Extension kept in sync track"):timingFitText(x.timing_fit)));
   strip.append(compactCandidate(box,x.job,simple?inspect:null));
 }
 

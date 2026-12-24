@@ -50,6 +50,6 @@ class ExpandedPreview {
     const running=p.running&&this.resumeOnClose!==false;p.pause();const position=p.position;
     p.expanded=false;p.stage.classList.remove('native-size');this.scale.value='fit';
     p.root.append(p.body,p.audio);p.labels();p.seek(position);
-    if(running&&!p.collapsed)p.play();this.resumeOnClose=true;p.expand.focus();
+    if(running)p.play();this.resumeOnClose=true;p.expand.focus();
   }
 }

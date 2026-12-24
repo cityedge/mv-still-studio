@@ -1,6 +1,6 @@
 "use strict";
 
-// Read-only progress derived from the open project. Never advances or locks a stage.
+// Progress never advances or closes a handoff implicitly.
 function workflowSummary(data) {
   const cuts=data.cuts||[],total=cuts.length,done=x=>x.status==="done"&&!x.stale;
   const still=s=>(s.takes||[]).filter(x=>["done","imported"].includes(x.status)&&x.image);
@@ -19,6 +19,68 @@ function workflowSummary(data) {
 }
 
 let workflowGuide=null;
+function planStatus(panel,video){
+  const plan=video.plan;
+  panel.append(el("h3","",tr("企画確定済み · Studio用カット表","Plan finalized · Studio cut sheet")),
+    el("p","info",tr("一括連携は終了しました。画像や動画の取り込み、シーンごとのプロンプト編集は引き続き使えます。",
+      "Bulk handoff has ended. You can still import media and edit prompts scene by scene.")));
+  const origin=plan.origin==="srt"?tr("MV用SRT原本","Original MV SRT"):tr("初期記録（原本を特定できず）","Initial snapshot (original unavailable)");
+  const details=el("details","plan-sheet");
+  details.append(el("summary","",origin+" · "+tr("字幕との対応を見る","Show cue mapping")));
+  const byNum=new Map(plan.source.map(c=>[c.num,c]));
+  const range=(a,b)=>[a,b].map(n=>(n/1000).toFixed(3)).join(" – ")+" s";
+  details.append(el("p","info",tr("現在のカット → 時間が重なる底本の字幕","Current cuts → overlapping source cues")));
+  for(const s of state.cuts){
+    const row=el("div","plan-cut");
+    row.append(el("strong","",s.id+" · "+range(s.f.start_ms,s.f.end_ms)));
+    const nums=plan.links[s.id]||[];
+    if(!nums.length)row.append(el("div","info",tr("該当なし","No matching cue")));
+    for(const num of nums){
+      const cue=byNum.get(num);
+      row.append(el("div","info","#"+num+" · "+range(cue.start,cue.end)+"　"+cue.text));
+    }
+    details.append(row);
+  }
+  panel.append(details);
+}
+
+// Reuse the open dialog so cancelling leaves audition, slider and scroll intact.
+function confirmPlan(panel,video,move=null){
+  const owner=pid,notice=editUpgradeNotice(),box=el("section"),previous=[...panel.childNodes];
+  const top=$("dialog").scrollTop;
+  panel.replaceChildren(box);
+  box.append(el("h3","",tr("企画を確定しますか？","Finalize the plan?")),
+    el("p","",tr("これ以降はStudioでカット割りを変更できます。採用画像をスキルに戻す一括確認はここで終了します。",
+      "Start editing cuts in Studio. This ends bulk review of adopted stills with the skill.")),
+    el("p","warn",tr("確定は取り消せません。企画・完成画像セットZIP、CSV、JSON、SRTの再読み込みと以前の区切りへの復旧はできなくなります。",
+      "This is permanent. You cannot reimport planning or image ZIPs, CSV, JSON or SRT, or restore earlier mappings.")),
+    el("p","info",tr("元の字幕・制作済みの素材・MV編集は残ります。連携を続ける版も必要なら、先に「名前を付けて保存」でコピーしてください。",
+      "Original subtitles, media and MV edits are kept. Use Save As first to keep a linked copy.")));
+  if(move)box.append(el("p","",move.kind==="split"?move.cut+" · "+tr("分割","Split")+" · "+move.frame+" f":
+    move.kind==="merge"?move.cut+" ＋ "+move.next+" · "+tr("結合","Merge"):move.cut+" → "+move.next+" · "+tr("境界を移動","Move boundary")+" · "+move.frame+" f"));
+  if(!video.revision)box.append(el("p","info",tr("MV用SRTがないため、現在のカット表の時刻を初期記録にします。",
+    "No MV SRT. Current cut times will become the initial snapshot.")));
+  if(notice)box.append(el("p","warn",notice));
+  const cancel=btn(tr("キャンセル","Cancel"),()=>{
+    panel.replaceChildren(...previous);$("dialog").scrollTop=top;
+  });
+  const accept=btn(move?.kind?tr("企画を確定して変更を保存","Finalize and save changes"):move?tr("企画を確定して境界を保存","Finalize and save boundary"):tr("企画を確定して編集を開始","Finalize and start editing"),async()=>{
+    if(owner!==pid)throw Error(tr("作品を開き直してください","Reopen your project"));
+    accept.disabled=cancel.disabled=true;
+    try{
+      const result=await V(move?.kind?"cut-change":move?"boundary-shift":"plan-confirm",{...move,revision:video.revision,
+        confirm_plan:true,plan_token:video.plan.token,upgrade:!!notice});
+      if(owner!==pid)return;
+      if(box.isConnected)closeDlg();
+      await refresh(true);
+      toast(tr("企画を確定しました","Plan finalized")+(result.backup?" · "+result.backup:""));
+    }finally{accept.disabled=cancel.disabled=false;}
+  },"primary");
+  accept.id="confirmPlan";
+  actions(box,cancel,accept);
+  cancel.focus();
+}
+
 function updateWorkflowGuide() {
   if(!workflowGuide)workflowGuide=new WorkflowGuide($("workflowGuide"));
   workflowGuide.update(state);
@@ -52,16 +114,15 @@ class WorkflowGuide {
   metrics(p) {
     const ratio=n=>n+" / "+p.total;
     return [p.total?tr("カット表 ","Cut sheet: ")+p.total+tr(" シーン"," scenes"):tr("スキルから始める","Start with the skill"),
-      tr("音源・SRT ","Audio / SRT: ")+(Number(p.audio)+Number(p.srt))+" / 2",
+      (this.data.video?.plan?.confirmed?tr("音源・カット表 ","Audio / cuts: "):tr("音源・SRT ","Audio / SRT: "))+(Number(p.audio)+Number(p.srt))+" / 2",
       (p.textScenes?tr("画像採用・T2V ","Still or T2V: "):tr("採用 ","Adopted: "))+ratio(p.chosenImages+p.textScenes),
-      (p.total&&p.prompts===p.total?tr("準備OK ","Ready: "):tr("準備 ","Ready: "))+ratio(p.prompts),
+      this.data.video?.plan?.confirmed?tr("企画確定済み","Plan finalized"):
+        (p.total&&p.prompts===p.total?tr("準備OK ","Ready: "):tr("準備 ","Ready: "))+ratio(p.prompts),
       tr("完成動画の採用 ","Final clips adopted: ")+ratio(p.chosenFinal),this.outputStatus(p)];
   }
   update(data) {
     this.data=data;this.progress=workflowSummary(data);
-    const sidebar=typeof timelinePreview!=="undefined"?timelinePreview?.sidebar:null;
-    const target=this.progress.total&&sidebar?sidebar:$("preview").parentElement;
-    if(this.root.parentElement!==target)target.insertBefore(this.root,this.progress.total&&sidebar?sidebar.firstChild:$("preview"));
+    this.root.hidden=typeof editMode!=="undefined"&&editMode;
     this.root.classList.toggle("workflow-standalone",!this.progress.total);
     this.heading.textContent=tr("制作フロー","Production flow");this.hint.textContent=tr("どの工程からでも · クリックで案内","Any stage · click for guidance");
     this.flow.setAttribute("aria-label",tr("MV制作の6ステップ","Six steps to make an MV"));
@@ -71,18 +132,24 @@ class WorkflowGuide {
     const shortMetrics=[String(p.total), (Number(p.audio)+Number(p.srt))+"/2",
       (p.chosenImages+p.textScenes)+"/"+p.total, p.prompts+"/"+p.total, p.chosenFinal+"/"+p.total,
       this.outputStatus(p,true)];
+    if(data.video?.plan?.confirmed){
+      notes[0]=tr("Studioでカット割りを管理","Cuts managed in Studio");
+      shortMetrics[3]=tr("確定済み","Finalized");
+      notes[3]=tr("動画指示 ","Prompts ")+p.prompts+" / "+p.total;
+    }
     this.cards.forEach((c,i)=>{
       c.title.dataset.short=shortTitles[i];c.metric.dataset.short=shortMetrics[i];
       c.title.textContent=titles[i];c.metric.textContent=metrics[i];c.note.textContent=notes[i];c.fill.style.width=(ratios[i]*100)+"%";
       c.button.classList.toggle("ready",ratios[i]===1);c.button.title=(i+1)+". "+titles[i]+" · "+metrics[i]+" · "+notes[i];
       c.button.setAttribute("aria-label",c.button.title);});
     if(this.detail?.node.isConnected&&$("dialog").open) {
-      if(this.detail.pid!==(data.pid||"")){this.detail=null;closeDlg();}
+      if(this.detail.pid!==(data.pid||"")||this.detail.locked!==!!data.video?.plan?.confirmed){this.detail=null;closeDlg();}
       else this.paintDetail();
     }
   }
   open(index) {
     const p=openDlg((index+1)+". "+this.titles()[index]);
+    const video=this.data.video,locked=video?.plan?.confirmed;
     const descriptions=[
       ["plan-music-videoスキルに歌詞・原歌詞SRT・曲尺を渡して企画とカット割りを作り、初回制作ZIPを受け取ります。",
        "Give the plan-music-video skill your lyrics, original lyric SRT and song duration. Agree on a plan and receive the planning ZIP."],
@@ -94,15 +161,22 @@ class WorkflowGuide {
        "This stage is ready when every scene has an executable video prompt, including provisional prompts from skill step 6. Export adopted stills for the skill to check framing, mouths and motion. Import only its updates.json to preserve your still-prompt edits."],
       ["ラフ → 1パス → 2パスを試し、好きな描写を段階ごとに採用します。採用ラフは画像・Seedを、採用1パスは潜在データを次へ引き継ぎます。シーンのLTXボタンでモデルと生成倍率を、追加フレームで前後の余白を変更できます。新しい文や倍率を反映するには1パスから生成し直します。",
        "Try rough → pass 1 → pass 2 and adopt the depiction you prefer at each stage. Adopted roughs carry their still and seed. Pass 1 carries its latent checkpoint. Use the scene’s LTX button for the model and generation scale, and Frame padding for the lead and tail. Generate a new pass 1 to apply a new prompt or scale."],
-      ["必要なら完成動画（取り込みを含む）を超解像します。採用した候補を優先し、未採用なら最新の完成候補を使います。MV編集で初期配置を保存したら、カラーと切替を調整して本番MP4を書き出します。生成プレビューでは編集中も元の素材を確認できます。",
-       "Optionally upscale final clips, including imports. Studio uses the adopted candidate, or the latest completed candidate if none is adopted. Save a layout in MV edit, adjust colors and transitions, then export the final MP4. The generation preview shows the original footage."]
+      ["必要なら完成動画（取り込みを含む）を超解像します。採用した候補を優先し、未採用なら最新の完成候補を使います。MV編集では制作途中から自動配置を試写できます。「生成素材」で元の映像と見比べながら、カラーと切替を調整し、本番MP4を書き出します。",
+       "Optionally upscale final clips, including imports. Studio uses the adopted candidate, or the latest completed candidate if none is adopted. Preview the automatic layout in MV edit at any stage. Compare it with Generated footage, adjust colors and transitions, then export the final MP4."]
     ];
-    p.append(el("p","workflow-description",tr(...descriptions[index])));
+    if(locked&&index<4){
+      if(index===3)planStatus(p,video);
+      else p.append(el("p","info",tr("企画は確定済みです。カット割りはStudioで管理します。元の字幕との対応は工程④で確認できます。",
+        "Plan finalized. Studio manages the cut sheet. Review the source cues in step 4.")));
+    }else p.append(el("p","workflow-description",tr(...descriptions[index])));
+    if(index===4)p.append(el("p","info",tr("後続の歌詞まで一続きで撮る場合は、生成確認の「この生成だけ尺を延長」を使います。基準を変える場合は「カット編集」で境界移動・分割・結合を選びます。最初の変更を保存すると企画が確定します。",
+      "To continue a shot into later lyrics, choose Extend this render only during review. Use Edit cut to move a boundary, split or merge. Saving the first change finalizes the plan.")));
     const node=el("div","workflow-detail-progress");node.setAttribute("role","status");p.append(node);
     const help=el("p","info",tr("進捗はこのプロジェクトの記録から表示しています。どの工程の操作も、ほかの工程の完了を待つ必要はありません。","Progress reflects this project's records. You can work in any stage without completing the others first."));p.append(help);
     const actionsBox=el("div","actions workflow-actions");p.append(actionsBox);
     const add=(ja,eng,fn,needsProject=false)=>{const b=btn(tr(ja,eng),fn);b.disabled=needsProject&&!pid;actionsBox.append(b);return b;};
     const planningZip=()=>{
+      if(locked)return;
       const b=add("初回制作ZIPを読み込む","Import planning ZIP",chooseInitialBundle,true);
       b.disabled=!!this.data.project?.readonly;
       if(!this.data.cuts.length)add("完成画像セットZIPを開く","Open image set ZIP",()=>startFromBundle(false)).disabled=b.disabled;
@@ -110,12 +184,22 @@ class WorkflowGuide {
     const control=(ja,eng,id)=>add(ja,eng,()=>{closeDlg();$(id).click();},true);
     const board=mode=>{closeDlg();changeView(mode);$("rows").focus();};
     if(index===0){add("新規プロジェクト","New project",newProject);planningZip();}
-    if(index===1){planningZip();if(!pid)add("新規プロジェクト","New project",newProject);add("音源・MV用SRT","Audio & MV SRT",()=>videoSettings("assets"),true);control("参照画像","References","refs");control("画像生成設定","Image settings","settings");add("動画生成設定","Video settings",()=>videoSettings("model"),true);add("CSV・JSONを個別に読み込む","Import individual CSV / JSON",importer,true);}
-    if(index===2){add("静止画ボードへ","Go to stills",()=>board("image"),true);add("差分を読み込む","Import updates",importer,true);}
-    if(index===3){const b=btn(tr("スキル用セットを書き出す","Export handoff for the skill"),()=>{closeDlg();$("export").click();});b.disabled=!(this.progress.chosenImages||this.progress.textScenes);actionsBox.append(b);add("updates.jsonを読み込む","Import updates.json",importer,true);add("動画ボードへ","Go to video",()=>board("video"),true);}
+    if(index===1){planningZip();if(!pid)add("新規プロジェクト","New project",newProject);add(locked?"原曲・カット表":"音源・MV用SRT",locked?"Song & cut sheet":"Audio & MV SRT",()=>videoSettings("assets"),true);control("参照画像","References","refs");control("画像生成設定","Image settings","settings");add("動画生成設定","Video settings",()=>videoSettings("model"),true);if(!locked)add("CSV・JSONを個別に読み込む","Import individual CSV / JSON",importer,true);}
+    if(index===2){add("静止画ボードへ","Go to stills",()=>board("image"),true);if(!locked)add("差分を読み込む","Import updates",importer,true);}
+    if(index===3){
+      if(!locked){
+        const b=add("スキル用セットを書き出す","Export handoff for the skill",()=>{closeDlg();$("export").click();});
+        b.disabled=!(this.progress.chosenImages||this.progress.textScenes)||!!this.data.project?.readonly;
+        add("updates.jsonを読み込む","Import updates.json",importer,true);
+        const finish=add("企画を確定してカット編集を開始…","Finalize plan to edit cuts…",()=>confirmPlan(p,video));
+        finish.id="finalizePlan";finish.disabled=!video?.plan?.ready||!!this.data.project?.readonly;
+        if(!video?.plan?.ready)p.append(el("p","info",tr("企画の確定にはMV用SRTか、全カットに時刻のあるカット表が必要です。","Add an MV SRT or a complete timed cut sheet to finalize.")));
+      }
+      add("動画ボードへ","Go to video",()=>board("video"),true);
+    }
     if(index===4){add("動画ボードへ","Go to video",()=>board("video"),true);add("動画生成設定","Video settings",()=>videoSettings("model"),true);}
-    if(index===5){add("超解像の対象を選ぶ","Choose clips to upscale",()=>upscaleDialog(),true);add("MV編集へ","Go to MV edit",()=>board("edit"),true);add("本番MP4を書き出す","Export final MP4",exportsDialog,true);}
-    this.detail={node,index,pid:pid||""};this.paintDetail();
+    if(index===5){add("超解像の対象を選ぶ","Choose clips to upscale",()=>upscaleDialog(),true);add("MV編集へ","Go to MV edit",()=>board("edit"),true);}
+    this.detail={node,index,pid:pid||"",locked:!!locked};this.paintDetail();
   }
   paintDetail() {
     const p=this.progress,{node,index}=this.detail,ratio=n=>n+" / "+p.total;
@@ -127,6 +211,11 @@ class WorkflowGuide {
       [tr("ラフ完成：", "Roughs done: ")+ratio(p.rough),tr("1パス完成：", "Pass 1 done: ")+ratio(p.draft),tr("完成動画／採用：", "Final clips / adopted: ")+p.final+" / "+p.chosenFinal+tr("（全", " (of ")+p.total+tr("シーン）", " scenes)")],
       [tr("超解像完成／採用：", "Upscales done / adopted: ")+p.upscales+" / "+p.chosenUpscales+tr("（全", " (of ")+p.total+tr("シーン）", " scenes)"),this.outputStatus(p),tr("書き出し後に素材を変更した場合は、完成MP4も確認してください。", "If you changed material after exporting, review the saved MP4 as well.")]
     ][index];
+    if(index===1&&this.data.video?.plan?.confirmed)lines[1]=tr("Studio用カット表：確定済み","Studio cut sheet: finalized");
+    if(index===3){
+      if(this.data.video?.plan?.confirmed)lines.pop();
+      else lines.unshift(tr("企画連携中 · スキルとの一括確認が終わったら企画を確定できます。","Linked plan · Finalize when bulk review is complete."));
+    }
     if((this.data.missing||[]).length)lines.push(tr("見つからない素材：", "Missing project assets: ")+this.data.missing.length);
     const signature=JSON.stringify([lines,index===3?p.pending.map(s=>[s.id,s.f.video_prompt,s.f.video_profile,s.f.video_controls]):[]]);
     if(node.dataset.signature===signature)return;node.dataset.signature=signature;node.replaceChildren(...lines.map(line=>el("p","",line)));

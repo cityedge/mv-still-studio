@@ -119,8 +119,10 @@ def entries(c, pid, kind):
 
 
 def add_imported_still(s,c,pid,cid,job,meta):
+    import cutins
     c.execute("INSERT INTO takes(pid,cut,job,status,snapshot,image) VALUES(?,?,?,'imported',?,?)",
               (pid,cid,job,s.dump({"external":meta}),job+".png"))
+    cutins.choose_first(c,job)
 
 
 def register(s, ctx, body):

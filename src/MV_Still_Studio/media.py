@@ -84,6 +84,26 @@ def duration(path):
         return f.getnframes()/f.getframerate()
 
 
+def preview_waveform(master):
+    """Peak envelope of the normalized PCM master, without decoding a song in the browser."""
+    try:
+        stream = wave.open(str(master), "rb")
+    except (EOFError, wave.Error) as error:
+        raise ValueError("原曲の波形を取得できません / Invalid audio master") from error
+    with stream as src:
+        rate, frames = src.getframerate(), src.getnframes()
+        if src.getsampwidth() != 2 or not frames:
+            raise ValueError("原曲の波形を取得できません / Expected a PCM16 master")
+        step = max(1, rate // 100, (frames + 59999) // 60000)
+        peaks = []
+        for _ in range(0, frames, step):
+            samples = memoryview(src.readframes(step)).cast("h")
+            if not samples:
+                raise ValueError("原曲の波形を取得できません / Truncated audio master")
+            peaks.append(max(max(samples), -min(samples)))
+    return dict(duration=frames / rate, peaks=peaks, interval=step / rate)
+
+
 def write_scene_wavs(master, fps, intervals, output):
     """Copy PCM from absolute frame boundaries, preserving adjacent samples."""
     with wave.open(str(master), "rb") as src, zipfile.ZipFile(output, "w") as archive:
@@ -278,7 +298,7 @@ def fit_video(path, info, frames, fps, fit, work, label, timing=None, *, offset=
 def color_encoding(plan, fps, transitioning=()):
     """Use an untouched clip as the target for graded segments, regardless of scene order."""
     for i,(path,kind,frames) in enumerate(plan["segments"]):
-        if kind!="video" or frames<=0 or i in transitioning or plan.get("segment_options",{}).get(str(i),{}).get("color"):
+        if kind!="video" or frames<=0 or i in transitioning or scene_color.has_grade(plan.get("segment_options",{}).get(str(i),{})):
             continue
         info=video_info(path)
         return encoding_like(path,info,fps)
@@ -517,7 +537,7 @@ def assemble(plan,output,report=None):
     edges={int(i):edge for i,edge in plan.get("transitions",{}).items()}
     transitioning=set(edges) | {i+1 for i in edges}
     shifted={int(i) for i,opt in plan.get("segment_options",{}).items() if opt.get("timing_fit")}
-    has_color=any(opt.get("color") for opt in plan.get("segment_options",{}).values())
+    has_color=any(scene_color.has_grade(opt) for opt in plan.get("segment_options",{}).values())
     if match:
         reference_label=plan["reference_scene"]
         ref_path=next((path for i,(path,kind,_) in enumerate(plan["segments"]) if kind=="video"
@@ -561,7 +581,7 @@ def assemble(plan,output,report=None):
             lead,tail=transition_margins(edges,i)
             freeze=options.get("freeze")
             window_args=dict(offset=0 if freeze else -lead,handles=options.get("handles"))
-            color=scene_color.normalize(options.get("color",{}))
+            color=scene_color.has_grade(options)
             label=options.get("scene",f"区間 / Segment {i+1}")
             copy_segment=copy_video
             temporal=f"fps={fps}"
@@ -628,8 +648,9 @@ def assemble(plan,output,report=None):
                         iw,ih=display_size(info)
                     ratio=min(w/iw,h/ih)
                     width,height=max(2,2*round(iw*ratio/2)),max(2,2*round(ih*ratio/2))
-                    extra,graph=scene_color.graph(color,width,height,temporal,(w,h),fps,sar,matrix,color_range,
-                                                  frame_tags,tags.get("pix_fmt","yuv420p"))
+                    extra,graph=scene_color.graph(scene_color.normalize(options.get("color",{})),width,height,
+                                                  temporal,(w,h),fps,sar,matrix,color_range,
+                                                  frame_tags,tags.get("pix_fmt","yuv420p"),options,lead)
                     source=[*source,*extra]
                     filters=["-filter_complex",graph,"-map","[v]"]
                     colored+=1

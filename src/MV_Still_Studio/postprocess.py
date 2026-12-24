@@ -143,6 +143,7 @@ def source_candidate(c,pid,cut,root,source=None):
                    "ORDER BY CASE WHEN job=? THEN 0 ELSE 1 END,n DESC",(pid,cut['id'],cut['final_pick'])).fetchall()
     for row in rows:
         if source and row['job']!=source:continue
+        if boundary_timing.insufficient(row):continue
         fields=json.loads(cut["fields"])
         if motion.stale(json.loads(row['snap']),fields,cfg,audio) and not boundary_timing.fit(row,fields,cfg,audio):continue
         if not external_media.candidate_path(root,"videos",row["job"]+".mp4",row["snap"]).is_file():continue
@@ -190,7 +191,7 @@ def valid_result(c,pid,row,root=None):
     """A completed result stays usable when the source choice changes."""
     cut=c.execute('SELECT * FROM cuts WHERE pid=? AND id=? AND archived=0',(pid,row['cut'])).fetchone()
     parent=source_snapshot(c,pid,row)
-    if not cut or not parent or row['status']!='done':return False
+    if not cut or not parent or row['status']!='done' or boundary_timing.insufficient(row):return False
     cfg,audio,_=video_format.read_project(c,pid)
     fields=json.loads(cut["fields"])
     original=boundary_timing.origin_fields(fields,boundary_timing.fit(row,fields,cfg,audio))
@@ -373,7 +374,8 @@ def decorate(c,pid,cuts,root):
                                     and external_media.candidate_path(root,"videos",row['source']+".mp4",parent).is_file()),
             "detail":row["detail"],"elapsed_ms":row["elapsed_ms"],"size":snap["size"],"model":snap.get("model",upscale.MODEL),
             "quality":snap.get("quality",DEFAULT_QUALITY),
-            "missing_file":missing_file,"stale":missing_file or not parent or timing_changed(parent,snap,original,cfg,audio)})
+            "missing_file":missing_file,"short":boundary_timing.insufficient(row),
+            "stale":missing_file or boundary_timing.insufficient(row) or not parent or timing_changed(parent,snap,original,cfg,audio)})
     for cut in cuts:
         record=c.execute('SELECT * FROM cuts WHERE pid=? AND id=?',(pid,cut['id'])).fetchone()
         source=source_candidate(c,pid,record,root)

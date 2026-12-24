@@ -35,9 +35,15 @@ def fit(row,fields,cfg,audio):
     return None
 
 
-def remap_candidates(c,pid,cid,fields,target,cfg,audio):
+def insufficient(row):
+    return bool("timing_fit" in row.keys() and row["timing_fit"] and json.loads(row["timing_fit"]).get("short"))
+
+
+def remaps(c,pid,cid,fields,target,cfg,audio,*,merge=False,keep=None):
+    """Describe each new viewing window without editing the original take."""
     import motion
     import postprocess
+    import project_store
     fps=cfg["fps"]
     current=window(fields,fps)
     for table in ("clips","post_jobs"):
@@ -47,7 +53,10 @@ def remap_candidates(c,pid,cid,fields,target,cfg,audio):
             parent=snap if table=="clips" else postprocess.source_snapshot(c,pid,row)
             if not parent:continue
             previous=fit(row,fields,cfg,audio)
+            full=not parent.get("external") and not snap.get("source_window")
             origin=previous["origin"] if previous else current
+            if not previous and full and "a" in parent and "b" in parent:
+                origin=[parent["a"],parent["b"]]
             check_fields=origin_fields(fields,previous)
             if table=="post_jobs":
                 usable=not postprocess.timing_changed(parent,snap,check_fields,cfg,audio)
@@ -56,8 +65,30 @@ def remap_candidates(c,pid,cid,fields,target,cfg,audio):
             if not usable:continue
             saved={"origin":origin,"target":target,"fps":fps}
             if not parent.get("external"):saved["audio"]=audio
-            c.execute("UPDATE "+table+" SET timing_fit=? WHERE job=?",
-                      (json.dumps(saved) if origin!=target else None,row["job"]))
+            if full and parent.get("guide_window"):
+                # A later fine shift must not silently reverse a split's explicit trim.
+                retain=keep if keep is not None else (previous or {}).get("retain_extension",True)
+                saved["retain_extension"]=retain
+                if retain and origin[1]>target[1]:saved["keep_end"]=True
+            if merge or previous and previous.get("strict"):
+                # No edge holds or loops can make a short clip a completed merge.
+                saved["strict"]=True
+                first,last=origin
+                if table=="clips" and parent.get("external"):
+                    last=first+round(parent["external"]["duration"]*fps)
+                elif snap.get("handles") and project_store.current():
+                    path=project_store.current().paths/("videos" if table=="clips" else "upscaled")/(row["job"]+".mp4")
+                    h=media.available_handles(path,snap["handles"])
+                    first-=h.get("before",0)
+                    last+=h.get("after",0)
+                saved["short"]=target[0]<first or target[1]>last
+            yield table,row,saved if origin!=target or saved.get("short") or (full and parent.get("guide_window")) else None
+
+
+def remap_candidates(c,pid,cid,fields,target,cfg,audio,**options):
+    for table,row,saved in remaps(c,pid,cid,fields,target,cfg,audio,**options):
+        c.execute("UPDATE "+table+" SET timing_fit=? WHERE job=?",
+                  (json.dumps(saved) if saved else None,row["job"]))
 
 
 def origin_fields(fields,saved):
@@ -87,7 +118,7 @@ def shift(c,pid,body,cfg,audio):
     i,left,right=pair
     a,edge,start,b=(time_to_frame(n,fps) for n in (left["start"],left["end"],right["start"],right["end"]))
     frame=body.get("frame")
-    if type(frame) is not int or edge!=start or not a<frame<b:
+    if type(frame) is not int or edge!=start or left["end"]!=right["start"] or not a<frame<b:
         raise ValueError("両側に1フレーム以上残してください / Keep at least one frame on each side of a shared boundary")
     if frame==edge:return
     timeline.require_idle(c,pid)
@@ -109,6 +140,8 @@ def shift(c,pid,body,cfg,audio):
 
 def undo(c,pid,history):
     import motion
+    if isinstance(history["moves"][-1],dict):
+        raise ValueError("カット編集から取り消しを確認してください / Review undo in Edit cut")
     left,right,end,start=history["moves"].pop()
     cues=timeline.load(c,pid)[0]
     for cue in cues:
@@ -137,8 +170,17 @@ def audio_excerpt(c,pid,root,query):
     if query.get("cut"):
         row=c.execute("SELECT fields FROM cuts WHERE pid=? AND id=? AND archived=0",(pid,query["cut"])).fetchone()
         fields=json.loads(row[0]) if row else {}
-        if ("cutin_ms" in fields or not {"start_ms","end_ms"}<=fields.keys()
-                or window(fields,fps)!=[a,b]):
+        if "cutin_ms" in fields or not {"start_ms","end_ms"}<=fields.keys():
+            raise ValueError("本編シーンを選択 / Select a timed scene")
+        start,end=window(fields,fps)
+        if query.get("draft"):
+            draft=c.execute("SELECT snap FROM clips WHERE pid=? AND cut=? AND job=? AND mode='draft' AND status='done'",
+                            (pid,query["cut"],query["draft"])).fetchone()
+            saved=json.loads(draft[0]) if draft else {}
+            valid=saved.get("audio")==audio and (saved.get("a"),saved.get("b"))==(a,b)
+        else:
+            valid=a==start and (b==end or query.get("extend")=="1" and b>=end)
+        if not valid:
             raise ValueError("区間が変わりました / Scene timing changed")
     with wave.open(str(path),"rb") as src:
         rate=src.getframerate()

@@ -3,7 +3,8 @@ const sceneColorControls=[
   ["temperature","色温度","Temperature",-150,150],["saturation","彩度","Saturation",-100,100],
   ["hue","色合い","Hue",-180,180],["brightness","明るさ","Brightness",-100,100],
   ["gamma","ガンマ","Gamma",-100,100],["contrast","コントラスト","Contrast",-100,100],
-  ["sepia","セピア","Sepia",0,100],["soft","ソフトフォーカス","Soft focus",0,100],
+  ["sepia","セピア","Sepia",0,100],
+  ["soft_fine","前段ソフト","Fine soft focus",0,100],["soft","ソフトフォーカス","Soft focus",0,100],
   ["vignette","ビネット","Vignette",0,100]
 ];
 const gammaCurves=new Map();
@@ -41,6 +42,15 @@ class SceneColorView {
     this.resize=new ResizeObserver(this.changed);
     this.events=["load","loadeddata","play","pause","seeked","error"];
   }
+  setFrame(source,scene,frame,master){
+    if(scene?.skipGlobal)master=null;
+    const window=scene?.window;
+    if(!window)frame=0;
+    if(this.lastScene===scene&&this.lastFrame===frame&&this.lastMaster===master&&this.lastSource===source)return;
+    this.lastScene=scene;this.lastFrame=frame;this.lastMaster=master;this.lastSource=source;
+    this.set(source,scene?clipGrade(scene.color,scene.effects,frame-(window?.start||0),
+      window?window.end-window.start-1:0,master):{});
+  }
   set(source,color={}){
     if(!this.meter&&!Object.keys(color).length)source=null;
     if(this.source===source&&this.color===color)return;
@@ -72,7 +82,10 @@ class SceneColorView {
     if(!src)return;
     const iw=src.videoWidth||src.naturalWidth, ih=src.videoHeight||src.naturalHeight;
     if(!iw||!ih||src.error||src.readyState<2||!this.stage.clientWidth){this.canvas.hidden=true;return;}
-    this.meter?.measure(src,iw,ih);
+    if(this.meter){
+      this.meter.camera=c.camera;
+      this.meter.measure(src,iw,ih);
+    }
     if(!Object.keys(c).length){this.canvas.hidden=true;return;}
     const native=this.stage.classList.contains("native-size");
     const ratio=native?1:Math.min(1,devicePixelRatio*this.stage.clientWidth/iw,devicePixelRatio*this.stage.clientHeight/ih);
@@ -86,6 +99,28 @@ class SceneColorView {
     canvas.hidden=false;this.revision++;
   }
   paint(canvas,src,c,iw,ih){
+    const {width:w,height:h}=canvas;
+    if(c.camera){
+      this.crop??=document.createElement("canvas");
+      if(this.crop.width!==w||this.crop.height!==h){this.crop.width=w;this.crop.height=h;}
+      const ctx=this.crop.getContext("2d"),{zoom,x,y}=c.camera,sw=iw*100/zoom,sh=ih*100/zoom;
+      ctx.fillStyle="black";ctx.fillRect(0,0,w,h);
+      ctx.drawImage(src,(iw-sw)*x/100,(ih-sh)*y/100,sw,sh,0,0,w,h);
+      src=this.crop;iw=w;ih=h;
+    }
+    if(c.master){
+      this.local??=document.createElement("canvas");
+      if(this.local.width!==w||this.local.height!==h){this.local.width=w;this.local.height=h;}
+      this.grade(this.local,src,c,iw,ih);
+      this.grade(canvas,this.local,c.master,w,h);
+    }else this.grade(canvas,src,c,iw,ih);
+    if(c.fade){
+      const ctx=canvas.getContext("2d");
+      ctx.save();ctx.globalAlpha=Math.abs(c.fade)/100;
+      ctx.fillStyle=c.fade<0?"black":"white";ctx.fillRect(0,0,w,h);ctx.restore();
+    }
+  }
+  grade(canvas,src,c,iw,ih){
     const {width:w,height:h}=canvas,ctx=canvas.getContext("2d");
     const filters=[];
     if(c.saturation<0)filters.push("grayscale("+(-c.saturation)+"%)");
@@ -101,6 +136,10 @@ class SceneColorView {
       const matte=this.matte.getContext("2d");
       matte.fillStyle="black";matte.fillRect(0,0,w,h);matte.drawImage(src,0,0,w,h);
       picture=this.matte;
+    }
+    if(c.soft_fine){
+      this.fineBlur??=new SoftFocus();
+      picture=this.fineBlur.render(picture,picture===src?iw:w,picture===src?ih:h,w,h,c.soft_fine/100,.003*Math.min(w,h));
     }
     if(c.soft){
       this.blur??=new SoftFocus();
@@ -134,6 +173,7 @@ class SceneColorView {
     }
   }
   close(){
+    this.monitor?.close();
     this.meter?.close();
     this.set(null);this.resize.disconnect();vignetteMask?.removeEventListener("load",this.changed);
   }
@@ -158,18 +198,54 @@ class SoftFocus {
   }
 }
 
+function colorSliders(sliders,values,sync,display,readonly,meterRow){
+  for(const [key,ja,enLabel,min,max] of sceneColorControls){
+    const row=el("div","color-control"),name=tr(ja,enLabel),label=el("label","",name);
+    const slider=el("input"),number=el("input");
+    slider.id="grade-"+key;label.htmlFor=slider.id;
+    slider.type="range";number.type="number";number.setAttribute("aria-label",name);
+    if(key==="temperature")label.title=tr("左は寒色、右は暖色。±100を超えると少し暗くなります","Cool to warm. Above ±100 the picture gets slightly darker.");
+    if(key==="saturation")label.title=tr("−100でモノクロ、＋100で彩度2倍","−100 monochrome, +100 double saturation");
+    if(key==="soft_fine")label.title=tr("細かな輪郭を先にぼかします。単独でも、下のソフトフォーカスと重ねても使えます。","Softens fine detail first. Use alone or together with Soft focus.");
+    if(key==="soft")label.title=tr("広い範囲をぼかします。エフェクトの「ソフト」で変化するのはこちらです。","Wider blur. The Soft focus effect animates this control.");
+    for(const input of [slider,number]){
+      input.min=min;input.max=max;input.step=1;input.disabled=readonly;input.dataset.color=key;
+    }
+    function show(){slider.value=number.value=values[key]||0;}
+    function change(n){
+      if(n)values[key]=n;else delete values[key];
+      slider.value=n;display();
+    }
+    slider.oninput=()=>{change(slider.valueAsNumber);show();};
+    number.oninput=()=>{if(number.validity.valid&&Number.isInteger(number.valueAsNumber))change(number.valueAsNumber);};
+    number.onblur=()=>{
+      if(Number.isFinite(number.valueAsNumber)&&!number.validity.valid)
+        change(Math.max(min,Math.min(max,Math.round(number.valueAsNumber))));
+      show();
+    };
+    row.append(label,slider,number);sliders.append(row);show();sync.push(show);
+    if(key==="temperature"&&meterRow)sliders.append(meterRow);
+  }
+}
+
 function sceneColorDialog(s,edit=null){
   const owner=pid,original=s.color||{},readonly=!!state.project?.readonly;
   const cuts=edit?edit.cuts.filter(c=>c.preview_source.kind!=="empty"):state.cuts;
   const index=cuts.findIndex(c=>c.id===s.id),prev=cuts[index-1],next=cuts[index+1];
-  const panel=openDlg(s.id+" · "+tr("カラー","Color"));
+  const panel=openDlg((edit?s.scene+" · ":"")+s.id+" · "+(edit?tr("カラーとエフェクト","Color and effects"):tr("カラー","Color")));
   const layout=el("div","color-editor"),visual=el("div","color-visual"),stage=el("div","preview-stage color-stage");
   const sliders=el("div","color-sliders"),transport=el("div","color-transport"),tools=el("div","color-tools");
   visual.append(stage,transport,tools);layout.append(visual,sliders);panel.append(layout);
   const view=new SceneColorView(stage);dialogColorView=view;
   const src=previewSource(s),meterRow=el("div","color-meter"),sync=[];
-  let values={...original},asset,before=false,saving=false;
-  function pause(){if(asset?.tagName==="VIDEO")asset.pause();}
+  const values={...original},fx=structuredClone(s.effects||{}),include=el("input");
+  include.type="checkbox";include.checked=!s.skip_global;include.disabled=readonly;
+  include.id="applyGlobalColor";include.onchange=()=>display();
+  let asset,before=false,saving=false,frame=0;
+  function pause(){if(view.monitor)view.monitor.pause();else if(asset?.tagName==="VIDEO")asset.pause();}
+  function grade(){
+    return before?{}:edit?clipGrade(values,fx,frame,s.end-s.start-1,include.checked?activeGlobalColor(edit):null):{...values};
+  }
   const meter=view.meter=new SceneTemperatureMeter(stage,meterRow,pause);
   const compare=btn("",()=>display(!before));
   function display(raw=false){
@@ -179,20 +255,21 @@ function sceneColorDialog(s,edit=null){
     meter.setting=before?0:values.temperature;
     meter.flip=!before&&values.flip_horizontal;
     meter.next=0;
-    view.set(asset,before?{}:{...values});
+    view.set(asset,grade());
   }
   function replace(settings){
-    values={...settings};for(const update of sync)update();display();
+    for(const key of Object.keys(values))delete values[key];
+    Object.assign(values,settings);for(const update of sync)update();display();
   }
   const png=btn(tr("PNG保存","Save PNG"),async()=>{
     pause();
     const w=asset.videoWidth||asset.naturalWidth,h=asset.videoHeight||asset.naturalHeight;
     if(!w||!h||asset.seeking||asset.readyState<2)throw Error(tr("映像の読み込み中です","Waiting for media"));
     const c=el("canvas");c.width=w;c.height=h;
-    const time=Math.round((asset.currentTime||0)*1000),grade=before?{}:{...values};
-    if(grade.vignette)await loadVignette().decode();
+    const time=Math.round((asset.currentTime||0)*1000),current=grade();
+    if(current.vignette||current.master?.vignette)await loadVignette().decode();
     if(dialogColorView!==view)return;
-    view.paint(c,asset,grade,w,h);
+    view.paint(c,asset,current,w,h);
     const blob=await new Promise(resolve=>c.toBlob(resolve,"image/png"));
     if(!blob)throw Error(tr("PNGの作成に失敗しました","Could not create PNG"));
     const a=el("a");a.href=URL.createObjectURL(blob);a.download=s.id+"-"+time+"ms.png";
@@ -255,32 +332,12 @@ function sceneColorDialog(s,edit=null){
     if(kind==="video")videoControls(item);
     item.src=mediaURL(url);
   }
-  load(src.kind,src.url);
-  for(const [key,ja,enLabel,min,max] of sceneColorControls){
-    const row=el("div","color-control"),name=tr(ja,enLabel),label=el("label","",name);
-    const slider=el("input"),number=el("input");
-    slider.id="grade-"+key;label.htmlFor=slider.id;
-    slider.type="range";number.type="number";number.setAttribute("aria-label",name);
-    if(key==="temperature")label.title=tr("左は寒色、右は暖色。±100を超えると少し暗くなります","Cool to warm. Above ±100 the picture gets slightly darker.");
-    if(key==="saturation")label.title=tr("−100でモノクロ、＋100で彩度2倍","−100 monochrome, +100 double saturation");
-    for(const input of [slider,number]){
-      input.min=min;input.max=max;input.step=1;input.disabled=readonly;input.dataset.color=key;
-    }
-    function show(){slider.value=number.value=values[key]||0;}
-    function change(n){
-      if(n)values[key]=n;else delete values[key];
-      slider.value=n;display();
-    }
-    slider.oninput=()=>{change(slider.valueAsNumber);show();};
-    number.oninput=()=>{if(number.validity.valid&&Number.isInteger(number.valueAsNumber))change(number.valueAsNumber);};
-    number.onblur=()=>{
-      if(Number.isFinite(number.valueAsNumber)&&!number.validity.valid)
-        change(Math.max(min,Math.min(max,Math.round(number.valueAsNumber))));
-      show();
-    };
-    row.append(label,slider,number);sliders.append(row);show();sync.push(show);
-    if(key==="temperature")sliders.append(meterRow);
-  }
+  if(edit){
+    view.monitor=clipMonitor(s,edit.cfg.fps,stage,transport,(source,index)=>{
+      asset=source;frame=index;view.set(source,grade());
+    },()=>meter.mode(false));
+  }else load(src.kind,src.url);
+  colorSliders(sliders,values,sync,display,readonly,meterRow);
   const mirrorLabel=el("label","color-flip"),mirror=el("input");
   mirror.type="checkbox";mirror.disabled=readonly;
   mirror.onchange=()=>{
@@ -298,14 +355,20 @@ function sceneColorDialog(s,edit=null){
     "Load all previous scene settings including mirroring. Save to apply.");
   const reset=btn(tr("リセット","Reset"),()=>replace({}));
   const bottom=el("div","color-tools");bottom.append(mirrorLabel,reset,copy);sliders.append(bottom);
+  if(edit){
+    const use=el("label","color-flip");use.append(include,tr("全体カラーを適用する","Apply global color"));
+    clipEffectTabs(layout,sliders,use,fx,s.end-s.start-1,display,view.monitor.seek,readonly,meter,edit.cfg.fps);
+  }
   replace(original);
   async function commit(target){
     if(saving||readonly)return;
     if(owner!==pid)throw Error(tr("プロジェクトが変わりました","Project changed"));
     saving=true;layout.inert=true;footer.inert=true;pause();
     try{
-      if(edit)await V("edit-save",{pid:owner,action:"color",cut:s.id,color:values,edit_revision:edit.revision});
-      else await V("scene-color",{pid:owner,cut:s.id,color:values,original});
+      if(edit){
+        if(!await saveEditChange({pid:owner,action:"color",cut:s.id,color:values,effects:fx,
+          skip_global:!include.checked,edit_revision:edit.revision}))return;
+      }else await V("scene-color",{pid:owner,cut:s.id,color:values,original});
       await refresh(true);
       if(owner!==pid||dialogColorView!==view)return;
       const scene=target&&(edit?state.edit.cuts:state.cuts).find(c=>c.id===target.id);

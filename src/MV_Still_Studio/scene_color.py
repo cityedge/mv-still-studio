@@ -6,8 +6,9 @@ from pathlib import Path
 LIMITS = {"mono": (0, 100), "sepia": (0, 100), "hue": (-180, 180), "temperature": (-150, 150),
           "saturation": (-100, 100), "gamma": (-100, 100),
           "brightness": (-100, 100), "contrast": (-100, 100),
-          "soft": (0, 100), "vignette": (0, 100), "flip_horizontal": (0, 1)}
+          "soft_fine": (0, 100), "soft": (0, 100), "vignette": (0, 100), "flip_horizontal": (0, 1)}
 MASK = Path(__file__).parent / "static" / "scene-vignette.png"
+SEPIA = ((.393,.769,.189), (.349,.686,.168), (.272,.534,.131))
 
 
 def normalize(values):
@@ -23,6 +24,36 @@ def normalize(values):
             raise ValueError("モノクロと彩度は同時に指定できません / Conflicting saturation settings")
         result["saturation"] = -result.pop("mono")
     return result
+
+
+def effects(values):
+    """Validate before saving or compiling. Only bounded integers reach FFmpeg."""
+    def invalid():
+        raise ValueError("エフェクトの設定値を確認してください / Invalid clip effects")
+    if not isinstance(values,dict):
+        invalid()
+    result = []
+    for key,settings in sorted(values.items()):
+        if not isinstance(settings,dict):
+            invalid()
+        if key=="camera":
+            if settings.get("ease") not in ("linear","smooth"):
+                invalid()
+            fields = {axis+side:limits for axis,limits in (("zoom",(100,400)),("x",(0,100)),("y",(0,100)))
+                      for side in ("Start","End")}
+        elif key in ("soft","brightness","saturation") and settings.get("mode") in ("in","out","both","full"):
+            fields = dict(start=LIMITS[key],end=LIMITS[key],inFrames=(1,9999),outFrames=(1,9999))
+        else:
+            invalid()
+        if len(settings)!=len(fields)+1 or any(type(settings.get(k)) is not int or not lo<=settings[k]<=hi
+                                               for k,(lo,hi) in fields.items()):
+            invalid()
+        result.append((key,tuple(sorted(settings.items()))))
+    return tuple(result)
+
+
+def has_grade(options):
+    return bool(options.get("color") or options.get("global_color") or options.get("effects"))
 
 
 def ensure_schema(c):
@@ -56,22 +87,7 @@ def mix_matrix(matrix, amount=1):
     return "colorchannelmixer=" + ":".join(terms)
 
 
-def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, frame_tags, pix_fmt):
-    """Grade fitted picture pixels, then pad the delivery frame. Operate in nonlinear RGB."""
-    delivery=f"pad={size[0]}:{size[1]}:(ow-iw)/2:(oh-ih)/2,setsar={sar},{frame_tags}[v]"
-    if values == {"flip_horizontal": 1}:
-        # Mirroring by itself needs no RGB grading round trip.
-        return [], (f"[0:v]{temporal},scale={width}:{height}:flags=lanczos:out_color_matrix={matrix}:out_range={color_range},"
-                    f"format={pix_fmt},hflip,{delivery}")
-    parts = [f"[0:v]{temporal},scale={width}:{height}:flags=lanczos:out_range=pc,format=gbrp16le[base]"]
-    current = "base"
-    soft = values.get("soft", 0) / 100
-    if soft:
-        sigma = min(width, height)*.012
-        parts.extend(["[base]split[sharp][copy]", f"[copy]gblur=sigma={sigma}:steps=4[blurred]",
-                      f"[blurred][sharp]blend=all_mode=normal:all_opacity={soft}[soft]"])
-        current = "soft"
-
+def _filters(values):
     grading = []
     if "temperature" in values:
         shift = .003 * values["temperature"]
@@ -80,7 +96,7 @@ def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, 
     if "saturation" in values:
         grading.append(mix_matrix([[.2126,.7152,.0722]]*3, -values["saturation"]/100))
     if "sepia" in values:
-        grading.append(mix_matrix([[.393,.769,.189],[.349,.686,.168],[.272,.534,.131]], values["sepia"]/100))
+        grading.append(mix_matrix(SEPIA, values["sepia"]/100))
     if "hue" in values:
         angle = math.radians(values["hue"])
         a, b = math.cos(angle), math.sin(angle)
@@ -98,16 +114,125 @@ def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, 
         grading.append("lutrgb="+":".join(f"{c}=maxval*(val/maxval)^{exponent}" for c in "rgb"))
     if values.get("flip_horizontal"):
         grading.append("hflip")
-    if grading:
-        parts.append(f"[{current}]"+",".join(grading)+"[graded]")
-        current = "graded"
+    return grading
+
+
+def _animation(options, fps, lead):
+    # Measure from the trimmed placement, never from a fragment exposed by a cut-in.
+    fx = {k:dict(v) for k,v in effects(options.get("effects",{}))}
+    if not fx:
+        return "", {}
+    window = options["effect_window"]
+    start,end,at,rate = (int(window[k]) for k in ("start","end","at","fps"))
+    span = end-start-1
+    first = round(start*fps/rate)
+    length = round(end*fps/rate)-first-1
+    offset = round(at*fps/rate)-first-lead
+    def progress(clock):
+        if span<=0 or length<=0:
+            return "0"
+        return f"clip(({clock}+({offset}))/{length},0,1)"
+    camera = ""
+    if "camera" in fx:
+        c = fx.pop("camera")
+        # perspective counts the current output frame starting at one.
+        t = progress("on-1")
+        if c["ease"]=="smooth":
+            t = f"({t}*{t}*(3-2*{t}))"
+        def axis(k):
+            a,b = c[k+"Start"],c[k+"End"]
+            return f"({a}+({b-a})*{t})" if a!=b else str(a)
+        zoom,x,y = axis("zoom"),axis("x"),axis("y")
+        if options.get("color",{}).get("flip_horizontal"):
+            x = f"(100-{x})"
+        corners = []
+        for i in range(4):
+            for key,size,pos,edge in (("x","W",x,i%2),("y","H",y,i//2)):
+                corners.append(f"{key}{i}='{size}*((1-100/{zoom})*{pos}/100+{edge}*100/{zoom})'")
+        camera = ",perspective=eval=frame:interpolation=cubic:"+":".join(corners)
+    progress_expr = progress(f"round(T*{fps})")
+    curves = {}
+    for key,e in fx.items():
+        normal = 0 if key=="brightness" else options.get("color",{}).get(key,0)
+        a,b,mode = e["start"],e["end"],e["mode"]
+        if mode=="full":
+            value = f"{a}+({b-a})*{progress_expr}"
+        elif span<=0:
+            value = str(b if mode=="out" else a)
+        else:
+            head = 0 if mode=="out" else e["inFrames"]
+            tail = 0 if mode=="in" else e["outFrames"]
+            duration = max(span,head+tail)
+            value = str(normal)
+            if head:
+                value += f"+({a-normal})*max(0,1-{progress_expr}*{duration}/{head})"
+            if tail:
+                value += f"+({b-normal})*max(0,1-(1-{progress_expr})*{duration}/{tail})"
+        curves[key] = f"(({value})/100)"
+    return camera,curves
+
+
+def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, frame_tags, pix_fmt,
+          options=None, lead=0):
+    """Frame -> placement grade -> MV grade -> black/white fade -> letterbox."""
+    options = options or {}
+    master = normalize(options.get("global_color",{}))
+    camera,curves = _animation(options,fps,lead)
+    delivery=f"pad={size[0]}:{size[1]}:(ow-iw)/2:(oh-ih)/2,setsar={sar},{frame_tags}[v]"
+    if values=={"flip_horizontal":1} and not (master or camera or curves):
+        return [], (f"[0:v]{temporal},scale={width}:{height}:flags=lanczos:out_color_matrix={matrix}:out_range={color_range},"
+                    f"format={pix_fmt},hflip,{delivery}")
+    parts = [f"[0:v]{temporal},scale={width}:{height}:flags=lanczos:out_range=pc{camera},format=gbrp16le[base]"]
     inputs = []
-    if "vignette" in values:
-        amount = values["vignette"]/100
-        # framesync repeats the single mask frame; the picture drives timestamps.
-        inputs = ["-framerate", fps, "-i", MASK]
-        parts.extend([f"[1:v]scale={width}:{height}:flags=bilinear,format=gbrp16le[mask]",
-                      f"[{current}][mask]blend=all_expr='A*(1-{amount}+{amount}*B/65535)'[shaded]"])
-        current = "shaded"
+    current = "base"
+    def apply(filters):
+        nonlocal current
+        if filters:
+            nxt = f"grade{len(parts)}"
+            parts.append(f"[{current}]"+",".join(filters)+f"[{nxt}]")
+            current = nxt
+    def mix(filter_b,expression):
+        nonlocal current
+        n = len(parts)
+        parts.extend([f"[{current}]split[keep{n}][copy{n}]",f"[copy{n}]{filter_b}[mix{n}]",
+                      f"[keep{n}][mix{n}]blend={expression}[grade{n}]"])
+        current = f"grade{n}"
+    for grade,animated in ((values,curves),(master,{})):
+        if not (grade or animated):
+            continue
+        # As in SceneColorView, blend the small-radius pass first. Existing
+        # soft animations continue to control only the original wider pass.
+        for key,scale in (("soft_fine",.003), ("soft",.012)):
+            if not grade.get(key) and key not in animated:
+                continue
+            # FFmpeg's normal opacity is the weight of A (the sharp picture).
+            expr = ("all_expr='A+(B-A)*"+animated[key]+"'" if key in animated else
+                    f"all_mode=normal:all_opacity={(100-grade[key])/100}")
+            mix(f"gblur=sigma={min(width,height)*scale}:steps=4",expr)
+        if "saturation" in animated:
+            # Interpolate against the individual grade. A monochrome endpoint
+            # also suppresses that grade's sepia tint, as in Clip Studio Web.
+            grade = dict(grade)
+            apply(_filters({"temperature":grade.pop("temperature")} if "temperature" in grade else {}))
+            sat = animated["saturation"]
+            normal = grade.pop("saturation",0)/100
+            mix(mix_matrix([[.2126,.7152,.0722]]*3),f"all_expr='clip(A+(A-B)*{sat},0,65535)'")
+            if grade.get("sepia") and normal>-1:
+                amount = grade.pop("sepia")/100
+                # Full sepia can exceed white. Keep headroom in the 16-bit
+                # intermediate and clamp only after blending, as in CSS sepia().
+                half_sepia = [[v/2 for v in row] for row in SEPIA]
+                mix(mix_matrix(half_sepia),
+                    f"all_expr='clip(A+(2*B-A)*{amount}*min(1,(1+{sat})/{1+normal}),0,65535)'")
+        apply(_filters(grade))
+        if grade.get("vignette"):
+            amount = grade["vignette"]/100
+            slot = inputs.count("-i")+1
+            inputs.extend(["-framerate",fps,"-i",MASK])
+            parts.extend([f"[{slot}:v]scale={width}:{height}:flags=bilinear,format=gbrp16le[mask{slot}]",
+                          f"[{current}][mask{slot}]blend=all_expr='A*(1-{amount}+{amount}*B/65535)'[shaded{slot}]"])
+            current = f"shaded{slot}"
+    if "brightness" in curves:
+        mix("null",f"all_expr='st(0,{curves['brightness']});A*(1-abs(ld(0)))+65535*max(ld(0),0)'")
     parts.append(f"[{current}]scale=out_color_matrix={matrix}:in_range=pc:out_range={color_range},format={pix_fmt},{delivery}")
     return inputs, ";".join(parts)

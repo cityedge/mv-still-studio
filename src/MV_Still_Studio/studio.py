@@ -32,6 +32,7 @@ import motion
 import video_reference
 import video_format
 import timeline
+import cut_plan
 import video_api
 import workflow_api
 import project_store
@@ -75,8 +76,14 @@ def db(*, read_only=False, timeout=25, created_files=None):
     try:
         # Serialize reads that may be followed by writes, avoiding lost partial imports.
         c.execute("BEGIN" if readonly else "BEGIN IMMEDIATE")
+        choices = None
+        if not readonly and ctx and ctx.id and ctx.info.get("version",0)>=3:
+            import edit_store
+            choices = edit_store.watch_choices(c,ctx.id)
         yield c
         if ctx and ctx.id and c.total_changes and c.execute("SELECT 1 FROM sqlite_master WHERE name='project_meta'").fetchone():
+            if choices:
+                edit_store.remember_choices(c,ctx,choices)
             c.execute("UPDATE project_meta SET revision=revision+1,updated_at=? WHERE id=1",(project_store.now(),))
         c.commit()
     except BaseException:
@@ -105,6 +112,9 @@ def flush_job_updates():
             for (table, job), fields in pending.items():
                 assignments = ", ".join(column + "=?" for column in fields)
                 c.execute(f"UPDATE {table} SET {assignments} WHERE job=?", (*fields.values(), job))
+                if table=="takes" and fields.get("status")=="done":
+                    import cutins
+                    cutins.choose_first(c,job)
     except sqlite3.OperationalError as exc:
         if project_store.database_busy(exc):
             return False
@@ -283,6 +293,8 @@ def parse_input(raw, *, completed=False):
 
 
 def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,completed=False):
+    if from_import:
+        cut_plan.require_linked(c,pid)
     if from_import and initialize_canvas:
         motion.import_canvas(c, pid, rows)
     nextord=c.execute("SELECT coalesce(max(ord),0)+1 FROM cuts WHERE pid=? AND json_extract(fields,'$.cutin_ms') IS NULL",(pid,)).fetchone()[0]
@@ -352,6 +364,8 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,com
             reference["enabled"] = bool(name)
             # The reference filename is portable across LTX models. Keep the scene's model.
             c.execute("UPDATE cuts SET video_reference=? WHERE pid=? AND id=?", (dump(reference),pid,cid))
+    if from_import and not preview:
+        cut_plan.capture(c,pid,sheet=rows)
 
 
 def asset(c,pid,name,data,*,preview=False,created=None,keep_existing=False):
@@ -433,6 +447,8 @@ def state(c,pid):
     for r in c.execute(f"""SELECT n,cut,job,status,seed,editseed,image,detail,started_at,{elapsed} AS elapsed_ms,
             json_extract(snapshot,'$.external.path') AS external_path, json_extract(snapshot,'$.source') AS bundle_path,
             json_extract(snapshot,'$.still_role') AS still_role,
+            json_extract(snapshot,'$.start_source') AS start_source,
+            json_extract(snapshot,'$.cutin_input') AS cutin_input,
             json_extract(snapshot,'$.edit_source') AS edit_source,
             CASE WHEN json_type(snapshot,'$.config')='object'
                  THEN COALESCE(json_extract(snapshot,'$.config.profile'), ?)
@@ -464,8 +480,14 @@ def state(c,pid):
         import project_home
         if ctx.id:
             import edit_store
-            saved_edit = edit_store.load(c)
+            saved_edit = edit_store.effective(c,pid,ctx.paths,edit_store.load(c))
             result["edit"] = edit_store.view(ctx.paths, saved_edit)
+            if not saved_edit:
+                proposal = edit_store.initial(sys.modules[__name__],c,pid)
+                if proposal:
+                    result["auto_edit"] = dict(edit_store.view(ctx.paths,proposal),virtual=True)
+                    if c.execute("SELECT 1 FROM sqlite_master WHERE name='mv_edit_exports'").fetchone():
+                        edit_store.mark_exports(c, video, proposal.revision)
             if saved_edit:
                 edit_store.mark_exports(c, video, saved_edit.revision)
         with manager.guard:
@@ -485,6 +507,8 @@ def image_requests(c, pid, ids, body, update=None):
         raise ValueError("Invalid still role")
     for cid in ids:
         row = record(c,pid,cid)
+        if row["archived"]:
+            raise ValueError("シーンが削除されています / Scene removed")
         if role == "batch" and motion.text_input(row):
             continue
         fields = json.loads(row["fields"])
@@ -963,7 +987,8 @@ def choose_latest(c,pid,cutins=False):
             JOIN cuts s ON s.pid=t.pid AND s.id=t.cut
             WHERE t.pid=? AND s.archived=0 AND s.t2v=0
               AND (json_extract(s.fields,'$.cutin_ms') IS NOT NULL)=? AND t.image IS NOT NULL
-              AND (t.status='done' OR (t.status='imported' AND json_extract(t.snapshot,'$.external.path') IS NOT NULL))
+              AND (t.status='done' OR (t.status='imported' AND (json_extract(t.snapshot,'$.external.path') IS NOT NULL
+                   OR json_extract(t.snapshot,'$.cutin_input')=1)))
               AND ((role='start' AND s.chosen IS NULL AND t.job IS NOT s.end_chosen)
                 OR (role='end' AND s.flf2v=1 AND s.end_chosen IS NULL AND t.job IS NOT s.chosen))
             GROUP BY t.cut,role
@@ -977,6 +1002,7 @@ def choose_latest(c,pid,cutins=False):
 
 def export_project(c,pid):
     project(c,pid)
+    cut_plan.require_linked(c,pid)
     cfg = motion.project(c,pid)[0]
     rows=[]; files=[]; log=[]
     for cut in c.execute("SELECT * FROM cuts WHERE pid=? AND archived=0 AND json_extract(fields,'$.cutin_ms') IS NULL ORDER BY ord,id",(pid,)):
@@ -1133,7 +1159,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_bytes((APP/"static"/path.lstrip("/")).read_bytes(),"application/javascript; charset=utf-8")
             if path=="/scene-vignette.png":
                 return self.send_bytes((APP/"static/scene-vignette.png").read_bytes(),"image/png")
-            if path in ("/edit-boundary.js", "/edit-manual.js", "/edit.js", "/gpt-image.js", "/boundary-timing.js", "/motion.js", "/workflows.js", "/postprocess.js", "/preview-model.js", "/preview.js", "/workflow-guide.js", "/workspace.js", "/projects.js", "/exports.js", "/preview-expanded.js", "/diagnostics.js", "/environment.js", "/scene-temperature.js", "/scene-color.js"):
+            if path in ("/edit-boundary.js", "/edit-manual.js", "/edit.js", "/gpt-image.js", "/boundary-timing.js", "/motion.js", "/workflows.js", "/postprocess.js", "/preview-model.js", "/preview.js", "/workflow-guide.js", "/workspace.js", "/projects.js", "/exports.js", "/preview-expanded.js", "/diagnostics.js", "/environment.js", "/scene-temperature.js", "/scene-color.js", "/clip-effects.js"):
                 return self.send_bytes((APP/"static"/path.lstrip("/")).read_bytes(),"application/javascript; charset=utf-8")
             if path=="/api/diagnostics":
                 job=q.get("job",[""])[0]
@@ -1158,9 +1184,11 @@ class Handler(BaseHTTPRequestHandler):
                     if "edit" in q:
                         import edit_store
                         saved=edit_store.load(c)
-                        audio=Path(saved.edit.master).name if saved else ""
+                        audio=Path(saved.edit.master).name if saved else audio
                 if not audio or q.get("key",[""])[0]!=audio or Path(audio).name!=audio:
                     raise ValueError("原曲を再読み込みしてください / Refresh the audio master")
+                if "wave" in q:
+                    return self.answer(media.preview_waveform(DATA/"audio"/audio))
                 return video_api.file_response(self,DATA/"audio"/audio,content_type="audio/wav")
             if path=="/api/reference-image":
                 with db() as c:

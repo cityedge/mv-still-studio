@@ -15,7 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 FORMAT = "mv-studio-project"
-VERSION = 2  # First format that protects material referenced by an MV edit.
+CUTIN_VERSION = 2  # Also the first format with fixed v3.0/3.1 placement documents.
+VERSION = 3  # Earlier editors cannot protect assets in the new timing records.
 BOUND = contextvars.ContextVar("mv_project", default=None)
 MANAGER = None
 LAYOUT = {"studio.sqlite": "_studio/state.sqlite", "images": "generated/images", "videos": "generated/clips",
@@ -255,12 +256,15 @@ def matches_marker(c, info, meta):
     if meta[1] == info["version"]:
         return True
     # Old Studio also checks project_meta, so even this crash window is write-protected.
-    if info["version"] != 1 or meta[1] != VERSION:
+    previous, target = info["version"], meta[1]
+    if not previous < target <= VERSION or c.execute("PRAGMA user_version").fetchone()[0] != target:
         return False
     tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if "mv_edit" in tables and c.execute("SELECT 1 FROM mv_edit WHERE id=1").fetchone():
-        return True
-    return "cuts" in tables and bool(c.execute(
+    if "mv_edit" in tables:
+        row = c.execute("SELECT json_extract(document,'$.version') FROM mv_edit WHERE id=1").fetchone()
+        if row:
+            return (target, row[0]) in ((CUTIN_VERSION, 1), (VERSION, 2))
+    return previous == 1 and "cuts" in tables and bool(c.execute(
         "SELECT 1 FROM cuts WHERE pid=? AND json_type(fields,'$.cutin_ms')='integer' LIMIT 1",
         (info["project_id"],)).fetchone())
 
@@ -269,7 +273,9 @@ def read_marker(marker):
     if marker.suffix.lower() != ".mvproj" or not marker.is_file():
         raise ValueError(".mvproj を選んでください / Choose a .mvproj file")
     info = json.loads(marker.read_text("utf-8"))
-    if not isinstance(info,dict) or info.get("format")!=FORMAT or info.get("version") not in (1, VERSION) or not re.fullmatch("[a-f0-9]{32}",str(info.get("project_id",""))):
+    if (not isinstance(info,dict) or info.get("format")!=FORMAT or type(info.get("version")) is not int
+            or info["version"] not in (1, CUTIN_VERSION, VERSION)
+            or not re.fullmatch("[a-f0-9]{32}",str(info.get("project_id","")))):
         raise ValueError("対応していないプロジェクト形式です / Unsupported project format")
     if not isinstance(info.get("name"),str) or not info["name"].strip(): raise ValueError("Invalid project name")
     return info
@@ -492,7 +498,9 @@ class Manager:
         with source.connection() as c, closing(sqlite3.connect(dbpath)) as copy: c.backup(copy)
         new_id=uuid.uuid4().hex
         with closing(sqlite3.connect(dbpath)) as c:
-            for table in ("projects","cuts","refs","takes","motion_projects","timelines","clips","exports","post_jobs","post_config","vocal_stems"):
+            for table in ("projects","cuts","refs","takes","motion_projects","timelines","cut_plans","clips","exports","post_jobs","post_config","vocal_stems"):
+                if table=="cut_plans" and not c.execute("SELECT 1 FROM sqlite_master WHERE name='cut_plans'").fetchone():
+                    continue  # Copying a read-only older project without schema setup.
                 column="id" if table=="projects" else "pid"
                 c.execute("UPDATE "+table+" SET "+column+"=? WHERE "+column+"=?",(new_id,source.id))
             c.execute("UPDATE projects SET name=?",(name,))

@@ -131,6 +131,8 @@ def recipe(s, c, pid, body):
     model = video_models.config_version(cfg)
     fields=json.loads(cut["fields"])
     fit=motion.boundary_timing.fit(row,fields,cfg,audio)
+    if motion.boundary_timing.insufficient(row):
+        raise ValueError("結合後の尺で再生成してください / Render the merged interval before repair")
     if parent.get("external"):
         if "cutin_ms" in fields:
             a,b,audio = 0,max(1,round(parent["external"]["duration"]*cfg["fps"])),""
@@ -157,6 +159,8 @@ def recipe(s, c, pid, body):
         repair["source_window"]=fit
         if parent.get("handles"):repair["source_handles"]=parent["handles"]
     result = {"face_repair":repair,"a":a,"b":b,"audio":audio,"config":cfg}
+    if not fit and parent.get("guide_window"):
+        result["guide_window"]=parent["guide_window"]
     if "cutin_ms" in fields:
         result["cutin_ms"]=round((b-a)*1000/cfg["fps"])
     return result

@@ -275,9 +275,21 @@ async function refresh(force = false) {
     pid = "";
     return refresh(true);
   }
-  const snapshot = JSON.stringify(s);
-  if (snapshot === lastState && !force) return;
+  // A Demucs tick must not redraw the boards or interrupt timeline editing.
+  const {progress,...vocals}=s.video?.vocals||{};
+  const snapshot=JSON.stringify(progress?{...s,video:{...s.video,vocals}}:s);
+  if (snapshot === lastState && !force) {
+    if(progress&&JSON.stringify(progress)!==JSON.stringify(state.video.vocals.progress)){
+      state.video.vocals.progress=progress;
+      updateVocalViews();
+    }
+    return;
+  }
+  const previous=state.video?.vocals;
+  if(s.pid===state.pid&&previous?.status==="running"&&previous.audio===vocals.audio&&["done","failed"].includes(vocals.status))
+    toast(vocalLabel(vocals));
   if(state?.pid!==s.pid){cutinBoard=!s.cuts.length&&!!s.cutins?.length;boardDisplay.scene="all";}
+  if(!s.edit&&s.auto_edit)s.edit=s.auto_edit;
   state = s;
   const activeIds=new Set(boardScenes().map(c=>c.id));
   marked=new Set([...marked].filter(id=>activeIds.has(id)));
@@ -300,7 +312,7 @@ const allScenes=()=>state.cuts.concat(state.cutins||[]);
 function showBoard(cutins){
   if(cutinBoard===cutins)return;
   timelinePreview?.pause();
-  cutinBoard=cutins;marked.clear();
+  cutinBoard=cutins;marked.clear();boardFocus="";
   draw();
   $("rows").scrollTop=0;
 }
@@ -326,23 +338,79 @@ function boardTabs(){
 }
 function cutinUpgrade(panel){
   if(state.project?.format_version!==1)return null;
-  panel.append(el("p","warn",tr("作成すると、この作品はv2.6で開けなくなります。更新前のDBと作品マーカーを _studio/before-v3 に退避します。",
-    "Creation upgrades this project in place. v2.6 cannot reopen it. The previous database and marker are backed up under _studio/before-v3.")));
+  panel.append(el("p","warn",editUpgradeNotice()));
   const label=el("label","checkline"),agree=el("input");agree.type="checkbox";
   label.append(agree,document.createTextNode(tr("作品形式を更新する","Upgrade this project")));panel.append(label);
   return agree;
 }
+function cutinImage(parent,scene,role){
+  const first=role==="start",key=first?"chosen":"end_chosen",id=first?"cutinStart":"cutinEnd";
+  const box=el("div","cutin-frame"),img=el("img"),label=first?tr("開始画像","First frame"):tr("終了画像","Last frame");
+  img.alt=label;
+  const select=field(box,label,"","select"),file=el("input");
+  select.id=id;select.append(option("",tr("未設定","None")));
+  const candidates=new Map();
+  for(const s of allScenes()){
+    const group=el("optgroup");group.label=s.id+" "+(s.f.shot_ja||s.f.lyric||"").slice(0,32);
+    for(const take of orderedStills(s)){
+      if(!take.image||!["done","imported"].includes(take.status))continue;
+      const mark=take.job===s.chosen?tr("開始","First"):take.job===s.end_chosen?tr("終了","Last"):"";
+      group.append(option(take.job,s.id+" "+mark+" · …"+take.job.slice(-6)));
+      candidates.set(take.job,take.image);
+    }
+    if(group.childElementCount)select.append(group);
+  }
+  select.value=scene?.[key]||"";
+  const uploaded=option("_upload",tr("選択ファイルを使用","Use selected file"));
+  uploaded.disabled=true;
+  file.type="file";file.id=id+"File";file.accept="image/png,image/jpeg,image/webp";file.setAttribute("aria-label",label);
+  const clear=btn(tr("選択解除","Clear"),()=>{select.value="";select.onchange();});
+  const row=el("div","cutin-file");row.append(file,clear);
+  box.append(img,row);parent.append(box);
+  let read=null;
+  function show(src){
+    img.hidden=!src;
+    if(src)img.src=src;else img.removeAttribute("src");
+  }
+  select.onchange=()=>{
+    read=null;file.value="";uploaded.remove();
+    show(select.value?mediaURL("/thumb/"+candidates.get(select.value)):"");
+  };
+  select.onchange();
+  file.onchange=()=>{
+    const source=file.files[0];
+    if(!source){select.onchange();return;}
+    if(source.size>30*1024*1024){
+      file.value="";select.value=scene?.[key]||"";
+      select.onchange();toast(tr("画像は1枚30 MiBまでです","Choose an image up to 30 MiB"));return;
+    }
+    select.prepend(uploaded);select.value=uploaded.value;show("");
+    const reader=new FileReader();
+    read=new Promise(resolve=>{
+      reader.onloadend=()=>{
+        if(file.files[0]===source)show(reader.result);
+        resolve(reader.result);
+      };
+    });
+    reader.readAsDataURL(source);
+  };
+  return {box,async value(){
+    if(!read)return select.value?{job:select.value}:null;
+    const data=await read;
+    if(!data)throw Error(tr("画像を読み込めません","Could not read image"));
+    return {data:data.split(",")[1]};
+  }};
+}
 function cutinDialog(scene=null){
   if(editMode&&manualEdit.draft)return manualEdit.guard(()=>cutinDialog(scene));
-  const upgrade=state.project?.format_version===1;
-  const panel=openDlg(scene?scene.id+" · "+tr("素材名と生成尺","Name and duration"):tr("カットインを作成","Create cut-in"));
-  panel.append(el("p","info",tr("曲の時刻に紐づかない素材です。動画は無音で生成し、使う位置と長さはMV編集で決めます。",
-    "Cut-ins are independent of song timing. Generate silent clips, then set their position and length in MV edit.")));
-  const name=field(panel,tr("素材名（任意）","Name (optional)"),scene?.f.shot_ja);
+  const upgrade=state.project?.format_version===1,owner=pid;
+  const panel=openDlg(scene?scene.id+" · "+tr("カットイン設定","Cut-in settings"):tr("カットインを作成","Create cut-in"));
+  const header=el("div","cutin-head");panel.append(header);
+  const name=field(header,tr("素材名（任意）","Name (optional)"),scene?.f.shot_ja);
   name.id="cutinName";name.maxLength=100;
-  const length=field(panel,tr("生成尺（秒）","Generation length (s)"),(scene?.f.cutin_ms||4000)/1000);
+  const length=field(header,tr("生成尺（秒）","Generation length (s)"),(scene?.f.cutin_ms||4000)/1000);
   Object.assign(length,{id:"cutinLength",type:"number",min:"0.1",max:"60",step:"0.001"});
-  const frames=el("p","info");panel.append(frames);
+  const frames=el("small","info");panel.append(frames);
   length.required=true;
   length.oninput=()=>{
     const fps=state.video.cfg.fps;
@@ -353,23 +421,41 @@ function cutinDialog(scene=null){
     frames.textContent=length.checkValidity()?fps+" fps · "+count+tr(" フレーム"," frames"):tr("0.1～60秒、1フレーム以上","0.1–60 seconds, at least one frame");
   };
   length.oninput();
-  let mode;
-  if(!scene){
-    mode=field(panel,tr("動画の入力方式","Video input"),"","select");mode.id="cutinMode";
-    for(const [k,ja,eng] of [["i2v","開始画像","First frame"],["flf2v","開始＋終了画像","First and last frames"],["t2v","画像なし","Text only"]])
-      mode.append(option(k,k.toUpperCase()+" · "+tr(ja,eng)));
-    panel.append(el("p","info",tr("作成後、静止画・動画の生成や素材の取り込みができます。","Generate or import stills and clips after creating this entry.")));
-  }else panel.append(el("p","info",tr("生成尺を変更しても、予約済みの処理、取り込んだ動画、過去の候補、MV編集の配置は維持します。",
-    "Changing length keeps queued jobs, imported clips, existing takes and placements.")));
+  const original=scene?.flf2v?"flf2v":scene?.t2v?"t2v":"i2v";
+  const mode=field(header,tr("動画の入力方式","Video input"),"","select");mode.id="cutinMode";
+  for(const [k,ja,eng] of [["i2v","開始画像","First frame"],["flf2v","開始＋終了画像","First and last frames"],["t2v","画像なし","Text only"]])
+    mode.append(option(k,k.toUpperCase()+" · "+tr(ja,eng)));
+  mode.value=original;
+  const guides=el("div","cutin-guides"),help=el("small","info");
+  panel.append(guides,help);
+  const first=cutinImage(guides,scene,"start"),last=cutinImage(guides,scene,"end");
+  mode.onchange=()=>{
+    guides.hidden=mode.value==="t2v";last.box.hidden=mode.value!=="flf2v";
+    help.textContent=guides.hidden?tr("画像なしで動画を生成します。","Generate video from text."):
+      tr("作品内の候補か画像ファイルを選ぶと保存時に採用します。未設定の画像は後から生成・取り込みできます。",
+        "Select a take or file to adopt on save. You can generate or import missing frames later.");
+  };
+  mode.onchange();
+  const prompt=field(panel,tr("動画プロンプト（任意）","Video prompt (optional)"),scene?.f.video_prompt,"textarea");
+  prompt.id="cutinPrompt";
+  panel.append(el("small","info",tr("カットインは曲に同期せず無音で生成します。生成尺を変えても既存の予約・動画・配置は変わりません。",
+    "Cut-ins are silent and independent of the song. Changing length keeps existing jobs, footage and placements.")));
   const agree=cutinUpgrade(panel);
   const save=btn(scene?t("save"):tr("作成","Create"),async()=>{
     if(!length.reportValidity()||agree&&!agree.checked)return;
+    const input=mode.value;
+    const [start,end]=await Promise.all([input!=="t2v"?first.value():undefined,input==="flf2v"?last.value():undefined]);
+    if(owner!==pid||!save.isConnected||!$("dialog").open)return;
     const result=await V("cutin-save",{cut:scene?.id,name:name.value,duration_ms:Math.round(length.valueAsNumber*1000),
-      original:scene?[scene.f.cutin_ms,scene.f.shot_ja]:undefined,mode:mode?.value,upgrade});
+      original:scene?[scene.f.cutin_ms,scene.f.shot_ja]:undefined,mode:input,upgrade,start,end,video_prompt:prompt.value,
+      original_inputs:scene?[original,scene.chosen,scene.end_chosen,scene.f.video_prompt||""]:undefined});
+    if(owner!==pid)return;
     closeDlg();
     if(!scene){
       cutinBoard=true;marked.clear();
-      switchPhase(mode.value==="t2v"?"video":"image");
+      const ready=input==="t2v"||(start&&(input!=="flf2v"||end));
+      if(ready)boardDisplay.scene="all";
+      switchPhase(ready?"video":"image");
     }
     await refresh(true);
     $("rows").querySelector('[data-cut="'+result.id+'"]')?.scrollIntoView({block:"nearest"});
@@ -414,7 +500,7 @@ function sceneRowKey(s) {
   const structural=x=>x.status==="running"?{...x,detail:""}:x;
   const view={...s,clips:(s.clips||[]).map(structural),upscales:(s.upscales||[]).map(structural)};
   const mode=videoView(s);
-  return JSON.stringify([en,mode,boardDisplay.sort,boardDisplay.filter[mode],boardDisplay.simple,marked.has(s.id),!!state.project?.readonly,state.video?.audioKey,state.video?.roughSize,state.video?.cfg?.default_finish,view]);
+  return JSON.stringify([en,mode,boardFocus===s.id,boardDisplay.sort,boardDisplay.filter[mode],boardDisplay.simple,marked.has(s.id),!!state.project?.readonly,state.video?.audioKey,state.video?.roughSize,state.video?.cfg?.default_finish,view]);
 }
 function reconcileRows(board,nodes) {
   // Keep unchanged rows attached: even reattaching the same <video> reloads it.
@@ -424,9 +510,18 @@ function reconcileRows(board,nodes) {
 }
 function updateSceneRows(projectChanged) {
   const board=$("rows"),existing=new Map(projectChanged?[]:[...board.children].map(n=>[n.dataset.cut,n]));
-  const nodes=displayedScenes().map(s=>{
+  const shown=displayedScenes();
+  // A source opened from the editor must not expand the batch selection.
+  const extra=boardFocus&&!shown.some(s=>s.id===boardFocus);
+  const nodes=(extra?boardScenes().filter(s=>s.id===boardFocus||shown.includes(s)):shown).map(s=>{
     const key=sceneRowKey(s);let row=existing.get(s.id);
     if(!row||row.boardKey!==key){row=sceneRow(s);row.boardKey=key;}
+    if(boardFocus===s.id){
+      row.classList.add("source-focus");
+      const check=row.querySelector("input[type=checkbox]");
+      check.disabled=!!extra;
+      check.title=extra?tr("絞り込み外のため一時表示中です。一括操作の対象には含みません。","Outside the scene filter. Temporarily shown and excluded from batch actions."):"";
+    }
     const progress=new Map([...(s.clips||[]),...(s.upscales||[])].map(x=>[x.job,x]));
     for(const node of row.querySelectorAll('.video-progress-label')){
       const job=progress.get(node.dataset.job);
@@ -442,7 +537,11 @@ function draw() {
   if(typeof studioLifecycle!=="undefined" && studioLifecycle!=="running") return;
   const boardPosition=captureBoardPosition();
   const projectChanged=$("rows").dataset.pid!==pid;
-  if(editOwner!==pid){editMode=false;editOwner=pid;}
+  if(editOwner!==pid){
+    timelinePreview?.pause();
+    editMode=rawPreview=false;editOwner=pid;boardAnchor=generatedLayout=null;boardFocus="";
+    manualEdit.reset();
+  }
   textAll();
   workspaceHeader();
   videoHeader(); videoBar(); boardTabs();
@@ -463,6 +562,8 @@ function draw() {
     const visible=new Set(displayedScenes().map(s=>s.id));
     marked=new Set([...marked].filter(id=>visible.has(id)));
     $("summary").textContent=visible.size+" / "+n+tr(" シーン表示"," scenes shown");
+    if(boardFocus&&!visible.has(boardFocus)&&boardScenes().some(s=>s.id===boardFocus))
+      $("summary").textContent+=" ＋ "+boardFocus+tr(" 一時表示"," temporarily shown");
   }
   const hasScenes=!!allScenes().length;
   $("empty").hidden = !pid || hasScenes;
@@ -470,7 +571,7 @@ function draw() {
   $("loaded").hidden = !hasScenes;
   $("refs").disabled = !pid;
   $("export").disabled = !state.cuts.some(s=>s.chosen||s.t2v);
-  $("chooseLatest").disabled = !boardScenes().some(s => !s.t2v && s.takes.some(x => x.image && (x.status==="done" || x.external_path) &&
+  $("chooseLatest").disabled = !boardScenes().some(s => !s.t2v && s.takes.some(x => x.image && (x.status==="done" || x.external_path || x.cutin_input) &&
     (x.still_role==="end" ? s.flf2v && !s.end_chosen && x.job!==s.chosen : !s.chosen && x.job!==s.end_chosen)));
   $("allrun").disabled = !boardScenes().some(s=>!s.t2v);
   if(boardScenes().some(s=>s.t2v)) $("allrun").textContent=tr("画像を使う全シーンを生成","Generate all scenes using stills");
@@ -482,7 +583,7 @@ function draw() {
   $("stop").hidden = !queued;
   $("settings").classList.toggle("online", verified);
   const scrollers = new Map([...$("rows").querySelectorAll(".strip")].map(x => [x.dataset.id, x.scrollLeft]));
-  updateSceneRows(projectChanged);
+  if(!editMode)updateSceneRows(projectChanged);
   $("rows").dataset.pid=pid;
   if(projectChanged)$("rows").scrollTop=0;
   $("rows").querySelectorAll(".strip").forEach(n => {
@@ -521,9 +622,9 @@ function sceneRow(s) {
     selection();
   };
   const extra=!!s.f.cutin_ms;
-  const jump=extra?btn(s.id+" ✎",()=>cutinDialog(s),"scene-jump"):
-    btn(s.id+(s.num?" · #"+s.num:""),()=>timelinePreview?.seek(timelinePreview.scenes.find(x=>x.id===s.id)?.start??Number(s.f.start_ms)/1000),"scene-jump");
-  jump.title=extra?tr("素材名と生成尺を変更","Change name and duration"):tr("ここからプレビュー","Preview from this scene");
+  const jump=btn(s.id+(s.num?" · #"+s.num:"")+" ▾",()=>sceneMenu(s),"scene-jump");
+  jump.title=tr("シーンメニュー · MV編集で確認","Scene menu · View in MV edit");
+  jump.setAttribute("aria-haspopup","dialog");
   const title = el("h3", "", extra?s.f.shot_ja||tr("カットイン","Cut-in"):s.f.lyric||s.f.section||s.id);
   title.title = title.textContent;
   const utilities=el("div","scene-utilities");
@@ -546,7 +647,7 @@ function sceneRow(s) {
   strip.tabIndex=0;strip.setAttribute("role","region");
   strip.setAttribute("aria-label",s.id+tr(" の候補（左右スクロール）"," candidates (scroll horizontally)"));
   const nav=el("span","candidate-nav");
-  const candidates=visibleCandidates(s,mode,boardDisplay.sort,boardDisplay.filter[mode]);
+  const candidates=visibleCandidates(s,mode,boardDisplay.sort,boardFocus===s.id?"all":boardDisplay.filter[mode]);
   nav.hidden=!candidates.length;
   for(const [direction,label] of [[-1,"‹"],[1,"›"]]) {
     const b=btn(label,()=>{strip.scrollLeft+=direction*Math.max(100,strip.clientWidth*.8);});
@@ -768,6 +869,7 @@ function editStillDialog(s,tk) {
 }
 async function inspect(s, tk) {
   const p = openDlg(s.id + " · " + takeNo(s, tk));
+  if(tk.status==="queued")videoDetailProgress(p,s,tk,"takes");
   if (tk.image) {
     stillPreview(p,s,tk);
     if(!state.project?.readonly && ["done","imported"].includes(tk.status))

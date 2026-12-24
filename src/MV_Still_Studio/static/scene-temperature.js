@@ -123,13 +123,17 @@ class SceneTemperatureMeter {
     const sw=this.point?11:Math.max(1,Math.round(w*scale)),sh=this.point?11:Math.max(1,Math.round(h*scale));
     if(c.width!==sw||c.height!==sh){c.width=sw;c.height=sh;}
     ctx.clearRect(0,0,sw,sh);
+    // The marker is in picture coordinates. Sample the original pixels under
+    // it even when the effect crops and pans across the source.
+    const camera=this.camera,zoom=camera?100/camera.zoom:1;
+    const x=camera?(1-zoom)*camera.x*w/100:0,y=camera?(1-zoom)*camera.y*h/100:0;
     if(this.point){
       const rect=this.rect(),px=this.flip?w-1-this.point.x:this.point.x;
       this.marker.hidden=false;
       this.marker.style.left=rect.x+(px+.5)*rect.scale+"px";
       this.marker.style.top=rect.y+(this.point.y+.5)*rect.scale+"px";
-      ctx.drawImage(src,5-this.point.x,5-this.point.y,w,h);
-    }else ctx.drawImage(src,0,0,sw,sh);
+      ctx.drawImage(src,5-Math.floor(x+(this.point.x+.5)*zoom),5-Math.floor(y+(this.point.y+.5)*zoom),w,h);
+    }else ctx.drawImage(src,x,y,w*zoom,h*zoom,0,0,sw,sh);
     const frame=ctx.getImageData(0,0,sw,sh);
     const base=this.point?sceneTemperature.spotSample(frame.data):sceneTemperature.autoSample(frame);
     const n=base+(this.setting||0);
