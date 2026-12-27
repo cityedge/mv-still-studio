@@ -9,6 +9,8 @@ LIMITS = {"mono": (0, 100), "sepia": (0, 100), "hue": (-180, 180), "temperature"
           "soft_fine": (0, 100), "soft": (0, 100), "vignette": (0, 100), "flip_horizontal": (0, 1)}
 MASK = Path(__file__).parent / "static" / "scene-vignette.png"
 SEPIA = ((.393,.769,.189), (.349,.686,.168), (.272,.534,.131))
+LUMA = (.2126,.7152,.0722)
+SOFT_RADII = (("soft_fine",.003), ("soft",.012))
 
 
 def normalize(values):
@@ -24,6 +26,31 @@ def normalize(values):
             raise ValueError("モノクロと彩度は同時に指定できません / Conflicting saturation settings")
         result["saturation"] = -result.pop("mono")
     return result
+
+
+RETRO_LOOKS = ("none", "kodacolor", "agfacolor", "showa", "cinema", "vhs", "heisei", "crt", "show")
+RETRO_EFFECTS = ("aberration", "halation", "red_bleed", "tape", "tube", "edge")
+
+
+def retro(values):
+    """Freeze the actual recipe. Preset names never supply missing settings on load."""
+    if values == {}:
+        return ()
+    knobs = ("strength", "tone_strength", *RETRO_EFFECTS)
+    if (not isinstance(values, dict) or len(values) != len(knobs) + 4
+            or type(values.get("version")) is not int or values["version"] != 1
+            or type(values.get("enabled")) is not bool
+            or values.get("preset") not in RETRO_LOOKS or values.get("tone") not in RETRO_LOOKS
+            or any(type(values.get(k)) is not int or not 0 <= values[k] <= (150 if k == "strength" else 100)
+                   for k in knobs)):
+        raise ValueError("レトロの設定値を確認してください / Invalid retro settings")
+    return tuple(sorted(values.items()))
+
+
+def retro_active(recipe):
+    r = dict(recipe)
+    return bool(r and r["enabled"] and r["strength"] and
+                ((r["tone"] != "none" and r["tone_strength"]) or any(r[k] for k in RETRO_EFFECTS)))
 
 
 def effects(values):
@@ -53,7 +80,7 @@ def effects(values):
 
 
 def has_grade(options):
-    return bool(options.get("color") or options.get("global_color") or options.get("effects"))
+    return bool(options.get("color") or options.get("global_color") or options.get("effects") or options.get("retro"))
 
 
 def ensure_schema(c):
@@ -78,32 +105,38 @@ def save(c, pid, cut, values, original):
         raise ValueError("シーンが更新されています。開き直してください / Scene changed. Reopen the color settings.")
 
 
+def _mix(matrix, amount):
+    return [[amount*value + (1-amount if i == j else 0) for j,value in enumerate(row)]
+            for i,row in enumerate(matrix)]
+
+
 def mix_matrix(matrix, amount=1):
-    terms = []
-    for i, row in enumerate(matrix):
-        for j, value in enumerate(row):
-            coefficient = amount*value + (1-amount if i == j else 0)
-            terms.append(f"{'rgb'[i]}{'rgb'[j]}={coefficient:.9f}")
-    return "colorchannelmixer=" + ":".join(terms)
+    return "colorchannelmixer=" + ":".join(
+        f"{'rgb'[i]}{'rgb'[j]}={value:.9f}"
+        for i,row in enumerate(_mix(matrix,amount)) for j,value in enumerate(row))
 
 
-def _filters(values):
-    grading = []
+def color_matrices(values):
+    """Both renderers clamp after each matrix. Combining matrices would lose that clipping."""
     if "temperature" in values:
         shift = .003 * values["temperature"]
         scale = min(1, 1.3 / (1 + abs(shift)))
-        grading.append(mix_matrix([[(1+shift)*scale,0,0], [0,scale,0], [0,0,(1-shift)*scale]]))
+        yield "temperature", [[(1+shift)*scale,0,0], [0,scale,0], [0,0,(1-shift)*scale]]
     if "saturation" in values:
-        grading.append(mix_matrix([[.2126,.7152,.0722]]*3, -values["saturation"]/100))
+        yield "saturation", _mix([LUMA]*3, -values["saturation"]/100)
     if "sepia" in values:
-        grading.append(mix_matrix(SEPIA, values["sepia"]/100))
+        yield "sepia", _mix(SEPIA, values["sepia"]/100)
     if "hue" in values:
         angle = math.radians(values["hue"])
         a, b = math.cos(angle), math.sin(angle)
-        grading.append(mix_matrix([
+        yield "hue", [
             [.213+.787*a-.213*b, .715-.715*a-.715*b, .072-.072*a+.928*b],
             [.213-.213*a+.143*b, .715+.285*a+.14*b, .072-.072*a-.283*b],
-            [.213-.213*a-.787*b, .715-.715*a+.715*b, .072+.928*a+.072*b]]))
+            [.213-.213*a-.787*b, .715-.715*a+.715*b, .072+.928*a+.072*b]]
+
+
+def _filters(values):
+    grading = [mix_matrix(matrix) for _,matrix in color_matrices(values)]
     for key in ("brightness","contrast"):
         if key in values:
             factor = 1 + values[key]/100
@@ -117,7 +150,7 @@ def _filters(values):
     return grading
 
 
-def _animation(options, fps, lead):
+def _animation(options, fps, lead, *, glsl=False):
     # Measure from the trimmed placement, never from a fragment exposed by a cut-in.
     fx = {k:dict(v) for k,v in effects(options.get("effects",{}))}
     if not fx:
@@ -150,10 +183,14 @@ def _animation(options, fps, lead):
             for key,size,pos,edge in (("x","W",x,i%2),("y","H",y,i//2)):
                 corners.append(f"{key}{i}='{size}*((1-100/{zoom})*{pos}/100+{edge}*100/{zoom})'")
         camera = ",perspective=eval=frame:interpolation=cubic:"+":".join(corners)
-    progress_expr = progress(f"round(T*{fps})")
+    if glsl:
+        progress_expr = (f"clamp((studioFrame+({offset}.0))/{length}.0,0.0,1.0)"
+                         if span>0 and length>0 else "0.0")
+    else:
+        progress_expr = progress(f"round(T*{fps})")
     curves = {}
     for key,e in fx.items():
-        normal = 0 if key=="brightness" else options.get("color",{}).get(key,0)
+        normal = 0 if key=="brightness" else normalize(options.get("color",{})).get(key,0)
         a,b,mode = e["start"],e["end"],e["mode"]
         if mode=="full":
             value = f"{a}+({b-a})*{progress_expr}"
@@ -168,7 +205,7 @@ def _animation(options, fps, lead):
                 value += f"+({a-normal})*max(0,1-{progress_expr}*{duration}/{head})"
             if tail:
                 value += f"+({b-normal})*max(0,1-(1-{progress_expr})*{duration}/{tail})"
-        curves[key] = f"(({value})/100)"
+        curves[key] = f"(({value})/100.0)" if glsl else f"(({value})/100)"
     return camera,curves
 
 
@@ -182,16 +219,22 @@ def frame_output(width,height,size,sar):
 
 
 def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, frame_tags, pix_fmt,
-          options=None, lead=0):
-    """Frame -> placement grade -> MV grade -> black/white fade -> letterbox."""
+          options=None, lead=0, *, retro_filter=None, gpu_filter=None):
+    """Frame -> placement grade -> MV grade -> retro -> black/white fade -> letterbox."""
     options = options or {}
     master = normalize(options.get("global_color",{}))
     camera,curves = _animation(options,fps,lead)
     delivery=frame_output(width,height,size,sar)+","+frame_tags+"[v]"
-    if values=={"flip_horizontal":1} and not (master or camera or curves):
+    if options.get("retro") and not (retro_filter or gpu_filter):
+        raise ValueError("レトロの描画処理がありません / Missing retro filter")
+    rgb=f"[0:v]{temporal},scale={width}:{height}:flags=lanczos:out_range=pc{camera},format=gbrp16le"
+    yuv=f"scale=out_color_matrix={matrix}:in_range=pc:out_range={color_range},format={pix_fmt},{delivery}"
+    if gpu_filter:
+        return [], f"{rgb},{gpu_filter},{yuv}"
+    if values=={"flip_horizontal":1} and not (master or camera or curves or retro_filter):
         return [], (f"[0:v]{temporal},scale={width}:{height}:flags=lanczos:out_color_matrix={matrix}:out_range={color_range},"
                     f"format={pix_fmt},hflip,{delivery}")
-    parts = [f"[0:v]{temporal},scale={width}:{height}:flags=lanczos:out_range=pc{camera},format=gbrp16le[base]"]
+    parts = [rgb+"[base]"]
     inputs = []
     current = "base"
     def apply(filters):
@@ -211,7 +254,7 @@ def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, 
             continue
         # As in SceneColorView, blend the small-radius pass first. Existing
         # soft animations continue to control only the original wider pass.
-        for key,scale in (("soft_fine",.003), ("soft",.012)):
+        for key,scale in SOFT_RADII:
             if not grade.get(key) and key not in animated:
                 continue
             # FFmpeg's normal opacity is the weight of A (the sharp picture).
@@ -225,7 +268,7 @@ def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, 
             apply(_filters({"temperature":grade.pop("temperature")} if "temperature" in grade else {}))
             sat = animated["saturation"]
             normal = grade.pop("saturation",0)/100
-            mix(mix_matrix([[.2126,.7152,.0722]]*3),f"all_expr='clip(A+(A-B)*{sat},0,65535)'")
+            mix(mix_matrix([LUMA]*3),f"all_expr='clip(A+(A-B)*{sat},0,65535)'")
             if grade.get("sepia") and normal>-1:
                 amount = grade.pop("sepia")/100
                 # Full sepia can exceed white. Keep headroom in the 16-bit
@@ -241,7 +284,9 @@ def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, 
             parts.extend([f"[{slot}:v]scale={width}:{height}:flags=bilinear,format=gbrp16le[mask{slot}]",
                           f"[{current}][mask{slot}]blend=all_expr='A*(1-{amount}+{amount}*B/65535)'[shaded{slot}]"])
             current = f"shaded{slot}"
+    if retro_filter:
+        apply([retro_filter])
     if "brightness" in curves:
         mix("null",f"all_expr='st(0,{curves['brightness']});A*(1-abs(ld(0)))+65535*max(ld(0),0)'")
-    parts.append(f"[{current}]scale=out_color_matrix={matrix}:in_range=pc:out_range={color_range},format={pix_fmt},{delivery}")
+    parts.append(f"[{current}]{yuv}")
     return inputs, ";".join(parts)

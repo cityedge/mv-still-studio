@@ -127,6 +127,9 @@ def add_imported_still(s,c,pid,cid,job,meta):
 
 def register(s, ctx, body):
     kind = body["kind"]
+    adopt = body.get("adopt", False)
+    if type(adopt) is not bool or (adopt and kind != "image"):
+        raise ValueError("登録と同時に採用できるのは静止画だけです / Only stills can be adopted on import")
     items = body["entries"]
     if not isinstance(items, list) or not 1 <= len(items) <= 500:
         raise ValueError("素材を選択 / Choose media")
@@ -159,24 +162,30 @@ def register(s, ctx, body):
                 by_hash[digest] = relative
                 registrations.append((cid,{"path":relative,"sha256":digest,**spec},target,version if target==path else stamp(target)))
             with s.db() as c:
-                active = {(r["cut"],meta["path"],meta["sha256"]) for r,meta in entries(c,ctx.id,kind) if r["status"]!="deleted"}
+                active = {(r["cut"],meta["path"],meta["sha256"]): r["job"]
+                          for r,meta in entries(c,ctx.id,kind) if r["status"]!="deleted"}
                 added = 0
                 for cid,meta,target,version in registrations:
                     if not c.execute("SELECT 1 FROM cuts WHERE pid=? AND id=? AND archived=0",(ctx.id,cid)).fetchone():
                         raise ValueError("シーンが見つかりません / Unknown scene: "+cid)
                     if stamp(target)!=version:
                         raise ValueError(target.name+" · 確認中に素材が変更されました / Source changed during import")
-                    if (cid,meta["path"],meta["sha256"]) in active:
+                    existing = active.get((cid,meta["path"],meta["sha256"]))
+                    if existing:
+                        if adopt:
+                            s.choose_take(c,ctx.id,existing)
                         continue
                     job = s.uid()
                     if kind=="image":
                         add_imported_still(s,c,ctx.id,cid,job,meta)
+                        if adopt:
+                            s.choose_take(c,ctx.id,job)
                     else:
                         meta["fit"] = fit
                         c.execute("INSERT INTO clips(pid,cut,job,mode,status,snap,created) VALUES(?,?,?,'final','done',?,?)",
                                   (ctx.id,cid,job,s.dump({"external":meta}),time.time_ns()))
                     added += 1
-            return {"count":added}
+            return {"count":added,"adopted":len(registrations)} if adopt else {"count":added}
         except BaseException:
             for path in created:
                 path.unlink(missing_ok=True)

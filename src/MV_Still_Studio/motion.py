@@ -550,7 +550,8 @@ def decorate(c,pid,cuts,root):
             card["started_at"] = r["started_at"] if "started_at" in r.keys() else None
         if "slow" in snap:
             s["clips"].append({**card,"slow":snap["slow"],"size":snap["slow"]["size"],
-                               "detail":r["detail"],"elapsed_ms":r["elapsed_ms"],"stale":False})
+                               "detail":r["detail"],"elapsed_ms":r["elapsed_ms"],"fps":snap["slow"]["fps"],
+                               "stale":not fit and stale(snap,s["f"],cfg,audio)})
             continue
         if "face_repair" in snap:
             repair = snap["face_repair"]

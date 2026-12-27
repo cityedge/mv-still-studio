@@ -1,9 +1,10 @@
-"""Render a silent, independent cut-in on the project frame grid."""
+"""Interpolate a cut-in or an alternative final clip on the project frame grid."""
 import json
 from pathlib import Path
 import tempfile
 import time
 
+import boundary_timing
 import external_media
 import media
 import postprocess
@@ -45,6 +46,30 @@ def describe(s, c, pid, source):
     return path, dict(cut=cid, fps=fps, target=target, stamp=f"{size}-{mtime}")
 
 
+def first_half_snapshot(s, c, pid, source, meta):
+    import motion
+    row = c.execute("SELECT snap,timing_fit FROM clips WHERE pid=? AND job=? AND mode='final' AND status='done'",
+                    (pid, source["job"])).fetchone()
+    parent = json.loads(row["snap"]) if row else {}
+    if ("pass2_seed" not in parent or parent.get("generation_method") == "direct"
+            or any(key in parent for key in ("external", "face_repair", "slow"))):
+        raise ValueError("2パス完成動画を選択してください / Select a two-pass final clip")
+    cfg, audio, _ = video_format.read_project(c, pid)
+    fields = json.loads(s.record(c, pid, meta["cut"])["fields"])
+    fit = boundary_timing.fit(row, fields, cfg, audio)
+    count = parent["b"] - parent["a"]
+    if (count != meta["frames"] or parent["config"]["fps"] != cfg["fps"]
+            or boundary_timing.insufficient(row) or (not fit and motion.stale(parent, fields, cfg, audio))):
+        raise ValueError("元動画の尺・FPS・音源を確認してください / Source timing, FPS or audio changed")
+    if count < 3:
+        raise ValueError("前半の補間には3コマ以上必要です / Need at least three frames")
+    # Keep the source's position on the song, never its unprocessed handles or generation cache.
+    snap = {key: parent[key] for key in ("a", "b", "audio", "config", "cutin_ms", "guide_window") if key in parent}
+    snap["slow"] = dict(**source, **meta, first_half=True, start=0, end=(count+1)//2, fit=False,
+                        quality=postprocess.delivery_settings(c, pid)["quality"])
+    return snap, fit
+
+
 def operation(s, pid, op, body):
     if op in ("slow-cancel", "slow-retry"):
         with s.db() as c:
@@ -66,6 +91,8 @@ def operation(s, pid, op, body):
         return {}
 
     source = dict(job=body.get("job"), kind=body.get("kind"))
+    if op == "slow-half" and source["kind"] != "final":
+        raise ValueError("2パス完成動画を選択してください / Select a two-pass final clip")
     with s.db(read_only=True) as c:
         path, base = describe(s, c, pid, source)
     info = media.video_info(path)
@@ -79,6 +106,16 @@ def operation(s, pid, op, body):
     meta = dict(**base, frames=frames, size=[width + width%2, height + height%2])
     if op == "slow-info":
         return meta
+    if op == "slow-half":
+        job = s.uid()
+        with s.db() as c:
+            if describe(s, c, pid, source) != (path, base):
+                raise ValueError("素材か尺が変更されました / Source or timing changed")
+            snap, fit = first_half_snapshot(s, c, pid, source, meta)
+            c.execute("INSERT INTO clips(pid,cut,job,mode,status,snap,created,timing_fit) VALUES(?,?,?,'final','queued',?,?,?)",
+                      (pid, base["cut"], job, s.dump(snap), time.time_ns(), s.dump(fit) if fit else None))
+        s.EVENT.set()
+        return dict(id=base["cut"], job=job)
     if body.get("info") != meta:
         raise ValueError("素材か尺が変更されました。開き直してください / Source or timing changed, reopen the clip")
     start, end, fit = body.get("start"), body.get("end"), body.get("fit", False)
@@ -122,7 +159,7 @@ def render(s, row):
     started = time.monotonic()
     job, pid = row["job"], row["pid"]
     snap = json.loads(row["snap"])
-    slow, count = snap["slow"], snap["b"]
+    slow, count = snap["slow"], snap["b"] - snap["a"]
     fps = slow["fps"]
     with s.db(read_only=True) as c:
         _, path = source_path(s, c, pid, slow)
@@ -130,7 +167,7 @@ def render(s, row):
 
     def check_source():
         if not path.is_file() or "{}-{}".format(*external_media.stamp(path)) != slow["stamp"]:
-            raise ValueError("元動画が変更されました。元動画から作り直してください / Source changed, create a new cut-in")
+            raise ValueError("元動画が変更されました。元動画から作り直してください / Source changed, create a new clip")
 
     def cancelled():
         with s.db(read_only=True) as c:
@@ -157,8 +194,10 @@ def render(s, row):
                     c.execute("UPDATE clips SET detail=? WHERE job=? AND detail!=?",
                               (f"コマ補間中 / Interpolating · {done}/{count}", job, CANCEL))
 
+        # Same-scene previews keep the original song segment at normal speed.
+        audio = ["-map", "0:a:0?", "-c:a", "copy"] if slow.get("first_half") else ["-an"]
         args = ["ffmpeg", "-hide_banner", "-v", "error", "-nostats", "-progress", progress,
-                "-i", path, "-map", "0:v:0", "-an", "-vf", video_filter(slow, count),
+                "-i", path, "-map", "0:v:0", *audio, "-vf", video_filter(slow, count),
                 *media.delivery_args(fps, size=slow["size"], quality=slow["quality"]), "-movflags", "+faststart", temp]
         upscale_stream.run(args, work, "slow", cancelled, report)
         check_source()
@@ -171,5 +210,6 @@ def render(s, row):
                 raise upscale_stream.Cancelled("中止しました / Cancelled")
             temp.replace(output)
             created.append(output)
-            c.execute("UPDATE cuts SET final_pick=? WHERE pid=? AND id=? AND COALESCE(final_pick,'')=''",
-                      (job, pid, row["cut"]))
+            if not slow.get("first_half"):
+                c.execute("UPDATE cuts SET final_pick=? WHERE pid=? AND id=? AND COALESCE(final_pick,'')=''",
+                          (job, pid, row["cut"]))

@@ -11,14 +11,20 @@ import wave
 import zipfile
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from fractions import Fraction
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
+import gpu_color
+import retro_export
 import scene_color
 from sr_delivery import delivery_args
 
 
 class ExportCancelled(Exception):
     pass
+
+
+class ShaderError(ValueError):
+    """An FFmpeg GPU job failed, possibly after emitting ungraded frames."""
 
 
 class ExportProcesses:
@@ -49,10 +55,32 @@ class ExportProcesses:
                     child.kill()
 
 
-def run(tool,args,*,on_frame=None,processes=None):
+def run(tool,args,*,on_frame=None,processes=None,timeout=None):
     exe = shutil.which(tool)
     if not exe:
         raise ValueError(tool+" がPATHに必要です / Install FFmpeg and ffprobe on PATH")
+    retro = "vulkan=retro" in args
+    def failed(log):
+        detail = log.decode("utf-8","replace").strip()
+        if retro:
+            raise ShaderError(retro_export.REQUIREMENTS+"\n"+(detail[:500]+"\n…\n"+detail[-500:] if len(detail)>1050 else detail))
+        raise ValueError(tool+" · "+detail[-1500:])
+    if processes is not None and timeout is not None and on_frame is None:
+        # A short, cancellable GPU probe. Stdout is the actual pixel data.
+        processes.check()
+        with subprocess.Popen([exe,"-hide_banner","-v","error",*map(str,args)],stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,stderr=subprocess.PIPE,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as child:
+            try:
+                processes.attach(child)
+                raw,log=child.communicate(timeout=timeout)
+                processes.check()
+                if child.returncode or (retro and log):
+                    failed(log)
+                return raw
+            finally:
+                processes.detach(child)
+                if child.poll() is None:
+                    child.kill()
     if on_frame is not None or processes is not None:
         # Only file-output FFmpeg commands opt in. Keep stderr separate so even
         # verbose diagnostics cannot block the progress pipe.
@@ -70,9 +98,11 @@ def run(tool,args,*,on_frame=None,processes=None):
                 code=child.wait()
                 if processes:
                     processes.check()
-                if code:
+                # libplacebo can disable a failed hook and still exit 0.
+                # At -v error, never accept such a render as a finished MV.
+                if code or (retro and errors.tell()):
                     errors.seek(max(0,errors.tell()-6000))
-                    raise ValueError(tool+" · "+errors.read().decode("utf-8","replace")[-1500:])
+                    failed(errors.read())
             finally:
                 if processes:
                     processes.detach(child)
@@ -80,10 +110,21 @@ def run(tool,args,*,on_frame=None,processes=None):
                     child.kill()
         return b""
     p = subprocess.run([exe,"-hide_banner","-v","error",*map(str,args)],stdin=subprocess.DEVNULL,
-                       stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-    if p.returncode:
-        raise ValueError(tool+" · "+p.stderr.decode("utf-8","replace")[-1500:])
+                       stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)
+    if p.returncode or (retro and p.stderr):
+        failed(p.stderr)
     return p.stdout
+
+
+def check_retro(recipe, root):
+    """Preflight the selected shader and 16-bit upload path, without reading footage."""
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        effect = retro_export.grade(Path(tmp),recipe,96,64)
+        try:
+            run("ffmpeg", [*retro_export.DEVICE,"-f","lavfi","-i","color=gray:s=96x64:r=24",
+                           "-vf","format=gbrp16le,"+effect,"-frames:v",1,"-f","null","-"],timeout=20)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError(retro_export.REQUIREMENTS+" · GPU確認タイムアウト / Probe timed out") from exc
 
 
 _thumbnail_slots = threading.BoundedSemaphore(2)
@@ -506,6 +547,8 @@ class ExportProgress:
         self.publish=publish
         self.processes=processes
         self.lock=threading.Lock()
+        self.gpu_failed=threading.Event()
+        self.gpu_clips=0
         self.active={}
         self.started=time.time()
         self.clock=time.monotonic()
@@ -561,9 +604,25 @@ class ExportProgress:
                           completed=self.done,segments=self.segments,frames=video_frames,total=self.total,
                           plates=self.plate_count,checked=checked,video_eta=eta))
 
-    def render(self,args,phase,index=None,plate_frames=0):
+    def render(self,args,phase,index=None,plate_frames=0,accelerated=None):
+        def execute(callback=None):
+            if accelerated and not self.gpu_failed.is_set():
+                try:
+                    run("ffmpeg",accelerated,on_frame=callback,processes=self.processes)
+                except ShaderError:
+                    # Both commands overwrite the same private file (-y). Retry the
+                    # entire interval, retaining any mandatory retro processing.
+                    self.gpu_failed.set()
+                    if self.processes:
+                        self.processes.check()
+                else:
+                    if phase!="plate":
+                        with self.lock:
+                            self.gpu_clips+=1
+                    return
+            run("ffmpeg",args,on_frame=callback,processes=self.processes)
         if not self.publish:
-            return run("ffmpeg",args,processes=self.processes)
+            return execute()
         count=plate_frames or (self.total if index is None else self.counts[index])
         key=object()  # both sides of a segment can render at once
         with self.lock:
@@ -578,7 +637,7 @@ class ExportProgress:
                     task["frame"]=min(count,frame)
                     self.show(updated=task)
         try:
-            run("ffmpeg",args,on_frame=tick,processes=self.processes)
+            execute(tick)
         except BaseException:
             with self.lock:
                 del self.active[key]
@@ -632,19 +691,19 @@ def render_transitions(work, renders, edges, fps, encoding, sar, tags, size, rep
     """Grade and fit the neighbouring footage before blending it at the same song time."""
     frame_tags=frame_color_tags(tags)
     plates=[]
-    for index, (inputs, graph, frames, label, windows) in renders.items():
+    for index, (_, frames, label, windows) in renders.items():
         if report:
             report(f"{label} · 境界の映像を準備 / Preparing transition footage")
-        for side,count,plate_graph in windows:
-            plates.append((["-y", *inputs, "-filter_complex",plate_graph,"-map","[v]",
-                            "-an","-frames:v",count,"-c:v","ffv1",work/f"{index}-{side}.nut"],
-                           "plate",index,count))
+        for side,count,variants in windows:
+            commands=[["-y", *inputs, "-filter_complex",graph,"-map","[v]",
+                       "-an","-frames:v",count,"-c:v","ffv1",work/f"{index}-{side}.nut"]
+                      for inputs,graph,_ in variants]
+            plates.append((commands[0],"plate",index,count,*commands[1:]))
     progress.render_all(plates)
 
-    composites=[]
-    for index, (source, graph, frames, label, windows) in renders.items():
-        if report:
-            report(f"{label} · 切替効果を合成 / Rendering transition")
+    def composite(index, source, graph, frames):
+        # A CPU vignette adds mask inputs. Resolve neighbour slots separately
+        # for each command, including the retry after a GPU failure.
         inputs = list(source)
         clock = f"settb=1/({fps}),setpts=PTS-STARTPTS"
         lead,_=transition_margins(edges,index)
@@ -679,8 +738,15 @@ def render_transitions(work, renders, edges, fps, encoding, sar, tags, size, rep
                 parts.append(f"{mix}[{output}]")
             current=output
         parts.append(f"[{current}]setsar={sar},{frame_tags}[out]")
-        composites.append((["-y", *inputs, "-filter_complex", ";".join(parts), "-map", "[out]", "-an",
-                            "-frames:v", frames, *encoding, work/f"{index}.mp4"],"transition",index))
+        return ["-y", *inputs, "-filter_complex", ";".join(parts), "-map", "[out]", "-an",
+                "-frames:v", frames, *encoding, work/f"{index}.mp4"]
+
+    composites=[]
+    for index, (variants, frames, label, _) in renders.items():
+        if report:
+            report(f"{label} · 切替効果を合成 / Rendering transition")
+        commands=[composite(index,inputs,graph,frames) for inputs,graph,_ in variants]
+        composites.append((commands[0],"transition",index,0,*commands[1:]))
     progress.render_all(composites)
 
 
@@ -788,10 +854,19 @@ def assemble(plan,output,report=None,*,progress=None,processes=None):
     frame_tags=frame_color_tags(tags)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work=Path(tmp)
+        @lru_cache(maxsize=1)
+        def clock_ok():
+            try:
+                return gpu_color.check_clock(work,partial(run,processes=processes))
+            except (ShaderError,subprocess.TimeoutExpired,OSError):
+                return False
+
         segments=[]
         renders={}
         ordinary=[]
         for i,(path,kind,frames) in enumerate(plan["segments"]):
+            if processes:
+                processes.check()
             if frames<=0:
                 continue
             tracker.show("prepare",i)
@@ -860,16 +935,20 @@ def assemble(plan,output,report=None,*,progress=None,processes=None):
             if freeze:
                 # Repeat the selected visible frame, including both effect margins.
                 temporal+=f",trim=end_frame=1,tpad=stop_mode=clone:stop={lead+frames+tail-1}"
+            accelerated=None
             if copy_segment and kind=="video" and not color and i not in transitioning:
                 timescale=["-video_track_timescale",str(Fraction(reference["time_base"]).denominator)] if match else []
                 command=["-y",*source,"-map","0:v:0","-an","-c:v","copy",*timescale,target]
                 copied+=1
             else:
+                retro_filter=None
                 if (color or framed) and kind!="black":
                     if kind!="still":
                         iw,ih=display_size(info)
                     ratio=(max if fit=="cover" else min)(w/iw,h/ih)*(zoom/100)
                     width,height=max(2,2*round(iw*ratio/2)),max(2,2*round(ih*ratio/2))
+                    if options.get("retro"):
+                        retro_filter=retro_export.grade(work,options["retro"],width,height)
                 def build_filters(first=0,count=None):
                     # Select on the fitted timeline (including handles and padding)
                     # before scaling or grading. Preserve the placement's effect clock.
@@ -877,10 +956,19 @@ def assemble(plan,output,report=None,*,progress=None,processes=None):
                     if count is not None:
                         window+=f",trim=start_frame={first}:end_frame={first+count},setpts=PTS-STARTPTS"
                     if color and kind!="black":
-                        extra,graph=scene_color.graph(scene_color.normalize(options.get("color",{})),width,height,
-                                                      window,(w,h),fps,sar,matrix,color_range,
-                                                      frame_tags,tags.get("pix_fmt","yuv420p"),options,lead-first)
-                        return extra,graph,["-filter_complex",graph,"-map","[v]"]
+                        def graded(combined=None):
+                            extra,graph=scene_color.graph(scene_color.normalize(options.get("color",{})),width,height,
+                                                          window,(w,h),fps,sar,matrix,color_range,
+                                                          frame_tags,tags.get("pix_fmt","yuv420p"),options,lead-first,
+                                                          retro_filter=retro_filter,gpu_filter=combined)
+                            device=retro_export.DEVICE if retro_filter or combined else ()
+                            return [*device,*source,*extra],graph,["-filter_complex",graph,"-map","[v]"]
+                        variants=[graded()]
+                        if (not plan.get("preview") and gpu_color.preferred(options,width,height,count or frames)
+                                and (not gpu_color.animated(options) or clock_ok())):
+                            shader=gpu_color.shader(options,width,height,fps,lead-first)
+                            variants.append(graded(retro_export.shader_filter(work,shader)))
+                        return variants
                     if framed and kind!="black":
                         vf=(f"{window},scale={width}:{height}:flags=lanczos:out_color_matrix={matrix}:out_range={color_range},"
                             +scene_color.frame_output(width,height,(w,h),sar))
@@ -888,18 +976,21 @@ def assemble(plan,output,report=None,*,progress=None,processes=None):
                         vf=f"{window},scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos:out_color_matrix={matrix}:out_range={color_range},pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar={sar}"
                     if has_color or match or edges or shifted: vf+=","+frame_tags
                     graph=f"[0:v]{vf},format={tags.get('pix_fmt','yuv420p')}[v]"
-                    return [],graph,["-map","0:v:0","-vf",vf]
-                extra,graph,filters=build_filters()
-                source=[*source,*extra]
+                    return [(source,graph,["-map","0:v:0","-vf",vf])]
+                variants=build_filters()
                 colored+=color and kind!="black"
                 converted+=kind=="video"
                 if i in transitioning:
-                    windows=[(side,n,build_filters(first,n)[1])
+                    windows=[(side,n,build_filters(first,n))
                              for side,first,n in (("first",0,lead),("last",lead+frames,tail)) if n]
-                    renders[i]=(source,graph,frames,label,windows)
+                    renders[i]=(variants,frames,label,windows)
                     continue
-                command=["-y",*source,*filters,"-an","-frames:v",frames,*encoding,target]
-            job=(command,"copy" if copy_segment and kind=="video" and not color else "encode",i)
+                commands=[["-y",*inputs,*filters,"-an","-frames:v",frames,*encoding,target]
+                          for inputs,_,filters in variants]
+                command=commands[0]
+                if len(commands)>1:
+                    accelerated=commands[1]
+            job=(command,"copy" if copy_segment and kind=="video" and not color else "encode",i,0,accelerated)
             if plan.get("preview"):
                 tracker.render_all([job])
             else:
@@ -961,5 +1052,6 @@ def assemble(plan,output,report=None,*,progress=None,processes=None):
                 raise ValueError(f"{reference_label} · 結合結果が基準の形式・FPSと一致しません / Final stream does not match the reference")
         os.replace(target,output)
     return {"encoding":mode, "copied_clips":copied,"colored_clips":colored,"transition_count":len(edges),"shifted_clips":len(shifted),
+            "gpu_color_clips":tracker.gpu_clips, "gpu_color_fallback":tracker.gpu_failed.is_set(),
             "reencoded_clips":converted, "size":[w,h], "fps":plan["fps"],
             "audio":"original song stream copied" if song else f"continuous master encoded once to AAC {audio_kbps}k"}

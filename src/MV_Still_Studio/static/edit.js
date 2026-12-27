@@ -4,6 +4,17 @@ let editMode=false,editOwner="",editSignature="",rawPreview=false,generatedLayou
 let boardFocus="",boardAnchor=null;
 const activeLayout=()=>rawPreview?generatedLayout:state.edit;
 
+function previewedScene(){
+  if(!timelinePreview?.scenes?.length)return null;
+  // The visible segment can be a cut-in over a different sync guide.
+  const {position,duration,scenes}=timelinePreview;
+  const time=duration&&position>=duration?duration-1e-6:position;
+  const layout=activeLayout(),frame=time*(layout?.cfg?.fps||state.video.cfg.fps);
+  const id=previewSceneAt(scenes,time)?.scene||
+    layout?.guides?.find(g=>g.start<=frame&&frame<g.end)?.scene;
+  return allScenes().find(s=>s.id===id);
+}
+
 function switchPhase(mode,focus=null){
   if(editMode&&mode!=="edit"&&manualEdit.draft)return manualEdit.guard(()=>switchPhase(mode,focus));
   const editing=mode==="edit";

@@ -11,6 +11,7 @@ import wave
 
 import media
 import project_store
+import scene_color
 import scene_transition
 
 
@@ -121,6 +122,7 @@ class Edit:
     preferences: tuple[Priority, ...] = ()
     global_color: tuple = ()
     global_enabled: bool = True
+    retro: tuple = ()
 
 
 def _window(start_ms, end_ms, fps):
@@ -582,14 +584,17 @@ def _media_path(paths, relative):
     return str(path)
 
 
-def _segment_options(p, fps, global_color=()):
+def _segment_options(p, fps, master=None):
     result = {"scene": p.id}  # The renderer uses this label to select a match reference.
     if p.scene:
         result["cut"] = p.scene  # Human-readable source when a placement is split or reused.
     if p.color:
         result["color"] = dict(p.color)
-    if global_color and not p.skip_global and p.source.stage not in ("black","empty"):
-        result["global_color"] = dict(global_color)
+    if master and master.global_enabled and not p.skip_global and p.source.stage not in ("black","empty"):
+        if master.global_color:
+            result["global_color"] = dict(master.global_color)
+        if scene_color.retro_active(master.retro):
+            result["retro"] = dict(master.retro)
     if p.effects:
         result["effects"] = {k:dict(v) for k,v in p.effects}
         start,end = p.effect_window or frames(p,fps)
@@ -650,7 +655,7 @@ def render_plan(edit, root, *, encoding="copy", reference=None):
         seen.add(p.id)
         if a > head:
             segments.append(("", "black", a - head))
-        options[str(len(segments))] = _segment_options(p, edit.fps, edit.global_color if edit.global_enabled else ())
+        options[str(len(segments))] = _segment_options(p, edit.fps, edit)
         kind = "still" if p.source.stage == "image" else "video"
         if kind == "still" and encoding != "convert":
             raise ValueError("静止画を含むため変換して結合を選択してください / Choose conversion for still images")

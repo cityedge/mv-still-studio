@@ -47,11 +47,12 @@ li + li { margin-top: .35rem; }
 </nav>
 <main>
 <article id="contents">
-<h1 id="contents-mv-still-studio-321-ユーザーマニュアル">MV Still Studio 3.2.1 ユーザーマニュアル</h1>
+<h1 id="contents-mv-still-studio-330-ユーザーマニュアル">MV Still Studio 3.3.0 ユーザーマニュアル</h1>
 <p>初めての方は<a href="#installation">環境構築　最小構成から標準構成まで</a>から始めてください。Studioとスキルを用意し、4秒の音付きMP4で最小構成を確認してから、人物参照・顔補修・歌唱ガイド・超解像を追加できます。</p>
 <p>曲を渡してカット割りを相談する場所は、別配布の <code>plan-music-video</code> スキルです。Studioではシーンごとに、開始画像を動かすI2V、開始と終了の2枚をつなぐFLF2V（LTX 2.3／2.5）、文章から場面を描くT2Vを選べます。「静止画」「動画」で素材を作り、<strong>「MV編集」</strong> で曲に沿って並べ、カットインや切り替えを加えて完成させます。</p>
 <p><strong>旧作品をお使いの方へ</strong>　開いて試写するだけなら保存形式は変わりません。 旧版でも制作を続ける場合は「名前を付けて保存」で作業用のコピーを作ってください。作品形式3に更新するとStudio 3.1以前では開けません。<a href="#recovery-v3への更新と復旧">形式の更新と退避</a></p>
-<h2 id="contents-321での作業の進め方">3.2.1での作業の進め方</h2>
+<h2 id="contents-330での作業の進め方">3.3.0での作業の進め方</h2>
+<p><strong>3.3.0で追加した仕上げ機能</strong>　<a href="#export-フィルムやテレビの質感を付けて書き出す">全体カラーのレトロ</a>でフィルムやテレビの質感を選べます。初回は<a href="#environment-レトロとgpu処理の動作確認">プレビューと書き出しの動作確認</a>をおすすめします。動きが速すぎるときは<a href="#video-動画の一部をスローで使う">前半をスローにする</a>と、同じ尺の候補を追加できます。</p>
 <p><strong>3.2.0から更新した方へ</strong>　本番MP4では「変換して結合」が最初に選ばれます。<a href="#export-本番mp4を書き出す">仕上がりを確認</a>して、必要なら結合方法を変更してください。画面端を残すには<a href="#export-縦横比が違うとき">超解像時の縦横比</a>で「全体を収める」を選びます。<a href="#export-本番mp4の進み具合を確認する">書き出し中の進捗</a>は、画面を閉じた後も確認できます。</p>
 <ol type="1">
 <li><a href="#quick-guide">企画と画像を準備</a>して、開始画像を採用します。<a href="#edit-初めて並べる">MV編集</a>で曲を再生し、途中でも「編集結果」と「生成素材」を同じ位置で比べられます。</li>
@@ -324,8 +325,8 @@ li + li { margin-top: .35rem; }
 <p><strong>サンプルを再生するだけ</strong>なら、Studio本体と展開したサンプル作品で始められます。外部で作った動画だけを取り込んで結合する場合は、StudioとFFmpeg／ffprobeを用意します。<a href="#project-別配布サンプルを開く">サンプルを開く</a> · <a href="#stills-外部で作った静止画動画をシーンに使う">外部素材の取り込み</a></p>
 <h2 id="installation-最小構成を用意する">最小構成を用意する</h2>
 <h3 id="installation-1-ダウンロード先と空き容量を決める">1. ダウンロード先と空き容量を決める</h3>
-<p><a href="https://github.com/cityedge/mv-still-studio/releases/tag/v3.2.1">3.2.1のRelease</a> から <a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.2.1/MV-Still-Studio-3.2.1-source.zip">Studio本体（MV-Still-Studio-3.2.1-source.zip）</a> をダウンロードします。すべて展開し、<code>Setup.cmd</code> と <code>Start.cmd</code> が並ぶ場所を確認します。GitHubが自動生成する「Source code (zip)」とは別のファイルです。</p>
-<p>企画・参照画像・シーン画像をまとめて扱う場合は <a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.2.1/mv-still-studio-workflow.zip">制作プラグイン</a>、企画だけなら <a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.2.1/plan-music-video.zip">企画スキル単体</a> を追加します。両方を入れる必要はありません。<a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.2.1/Hoshikuzu_Diary_MV_Studio_Sample.zip">サンプル作品</a> は本体と別のフォルダーに展開します。</p>
+<p><a href="https://github.com/cityedge/mv-still-studio/releases/tag/v3.3.0">3.3.0のRelease</a> から <a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.3.0/MV-Still-Studio-3.3.0-source.zip">Studio本体（MV-Still-Studio-3.3.0-source.zip）</a> をダウンロードします。すべて展開し、<code>Setup.cmd</code> と <code>Start.cmd</code> が並ぶ場所を確認します。GitHubが自動生成する「Source code (zip)」とは別のファイルです。</p>
+<p>企画・参照画像・シーン画像をまとめて扱う場合は <a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.3.0/mv-still-studio-workflow.zip">制作プラグイン</a>、企画だけなら <a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.3.0/plan-music-video.zip">企画スキル単体</a> を追加します。両方を入れる必要はありません。<a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.3.0/Hoshikuzu_Diary_MV_Studio_Sample.zip">サンプル作品</a> は本体と別のフォルダーに展開します。</p>
 <p>初回は次の場所を区別すると、インストーラーの質問に迷いません。</p>
 <table>
 <thead>
@@ -361,6 +362,7 @@ li + li { margin-top: .35rem; }
 </ol>
 <div class="sourceCode" id="installation-cb1"><pre class="sourceCode powershell"><code class="sourceCode powershell"><span id="installation-cb1-1"><a href="#installation-cb1-1" aria-hidden="true" tabindex="-1"></a>ffmpeg <span class="op">-</span>version</span>
 <span id="installation-cb1-2"><a href="#installation-cb1-2" aria-hidden="true" tabindex="-1"></a>ffprobe <span class="op">-</span>version</span></code></pre></div>
+<p>全体カラーでレトロを使う予定なら、Vulkanとlibplaceboの両方を含むFFmpegを選んでください。通常のカラーにはこれらがなくても使える処理経路があります。導入済みのFFmpegを調べるコマンドと試し書きの手順は<a href="#environment-レトロとgpu処理の動作確認">レトロとGPU処理の動作確認</a>にあります。</p>
 <h3 id="installation-4-studioと動画用ノードを入れる">4. Studioと動画用ノードを入れる</h3>
 <ol type="1">
 <li>本体の <code>Setup.cmd</code> を実行します。Studio専用の <code>.venv</code> にPillowが入ります。LTXノードの質問 <code>[Y/n]</code> では <strong>Enter</strong> を押し、手順3で確認した <code>main.py</code> のあるフォルダーを指定します。<code>custom_nodes/mv_studio_next/</code> に1パス保存・再開などのノードが入ります。以前スキップした場合は、本体の <code>Install_LTX_Nodes.cmd</code> で追加できます。</li>
@@ -525,9 +527,9 @@ li + li { margin-top: .35rem; }
 </article>
 <article id="setup">
 <h1 id="setup-zipから最初の1シーンを作る">ZIPから最初の1シーンを作る</h1>
-<p>対象は <strong>MV Still Studio 3.2.1</strong>（Windows 64ビット版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。制作スキルと相談して開始・終了画像を両方使う場合は、初回制作ZIPを読み込んでFLF2Vの手順に進んでください。<a href="#video-開始と終了を描き分けるflf2v">FLF2Vの手順</a> · <a href="#video">T2Vの操作</a> · <a href="#environment">開発・検証環境</a></p>
+<p>対象は <strong>MV Still Studio 3.3.0</strong>（Windows 64ビット版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。制作スキルと相談して開始・終了画像を両方使う場合は、初回制作ZIPを読み込んでFLF2Vの手順に進んでください。<a href="#video-開始と終了を描き分けるflf2v">FLF2Vの手順</a> · <a href="#video">T2Vの操作</a> · <a href="#environment">開発・検証環境</a></p>
 <p>これからPCを用意する方は、<a href="#installation">環境構築　最小構成から標準構成まで</a>から始めてください。この試運転では、同梱のカット表を使って朝の窓辺をQwen Image 2.1で描き、カーテンが揺れる4秒の動画をLTX 2.5で作ります。第1パスで動きを確認し、第2パスで768×384に仕上げ、音声付きの本番MP4を保存します。RTX 5060 Ti 16GBを基準にしています。</p>
-<p>最小構成には制作スキルも含まれます。<a href="https://github.com/cityedge/mv-still-studio/releases/tag/v3.2.1">3.2.1のRelease</a> から、企画のみなら <code>plan-music-video.zip</code>、画像生成も相談したい場合は <code>mv-still-studio-workflow.zip</code> を選んでください。企画の初期値は「このチャットで作る」とLTX 2.3です。このガイドのローカル生成を試すときは、静止画にQwen Image 2.1、動画にLTX 2.5を指定します。ChatGPT・Codexそれぞれの追加手順と、最初に曲を渡す依頼例があります。<a href="#quick-guide">自分の曲で最初のMVを作る</a></p>
+<p>最小構成には制作スキルも含まれます。<a href="https://github.com/cityedge/mv-still-studio/releases/tag/v3.3.0">3.3.0のRelease</a> から、企画のみなら <code>plan-music-video.zip</code>、画像生成も相談したい場合は <code>mv-still-studio-workflow.zip</code> を選んでください。企画の初期値は「このチャットで作る」とLTX 2.3です。このガイドのローカル生成を試すときは、静止画にQwen Image 2.1、動画にLTX 2.5を指定します。ChatGPT・Codexそれぞれの追加手順と、最初に曲を渡す依頼例があります。<a href="#quick-guide">自分の曲で最初のMVを作る</a></p>
 <p><strong>GPT Image 2.6で開始画像を作る場合</strong>　手順1のあとに<a href="#installation-gpt-image-26で静止画を作る">APIキーを登録</a>します。手順2～3のうちQwen Image用のモデルと接続確認は省けます。手順4で作品を準備し、手順5の静止画生成では「画像の文・参照」でGPT Image 2.6を選び、<a href="#stills-料金の目安と確認方法">送信内容と料金</a>を確認して1枚だけ試します。Studioから動画も生成する場合はLTX用のComfyUI・ノード・モデルが引き続き必要です。</p>
 <h2 id="setup-1-studioを起動する">1. Studioを起動する</h2>
 <ol type="1">
@@ -586,6 +588,7 @@ li + li { margin-top: .35rem; }
 <li>「本番MP4 · 完了」の「再生」で4秒の映像と確認音を確かめます。「保存先を開く」で作品内の <code>exports/final/</code> を開けます。途中の候補やプレビュー動画とは別に、ここに作品として渡せるMP4が保存されます。</li>
 </ol>
 <p><a href="images/final-export.png"><img src="images/final-export.png" alt="試運転の本番書き出し画面。「本番MP4 · 完了」の行で再生と保存先を選べる" /></a></p>
+<p><strong>レトロも試す場合</strong>　<a href="#environment-レトロとgpu処理の動作確認">GPUとFFmpegを確認</a>してから、試運転の4秒の動画で <a href="#export-フィルムやテレビの質感を付けて書き出す">全体カラー → レトロ</a> を選び、設定を保存します。2本目は出力元を「保存したMV編集」、結合方法を「変換して結合」に切り替えて書き出し、1本目と見比べてください。</p>
 <h2 id="setup-試運転が終わったら">試運転が終わったら</h2>
 <p><strong>WQHDや高速処理を使いたい場合</strong>は、任意機能の <code>Install_EfRLFN.cmd</code> で既定のComfyUIにノードを追加します。<a href="#inventory-efrlfn">4倍モデルの配置・導入確認</a>を済ませると、シーン単位でも単体動画でもEfRLFNを選べます。</p>
 <p><strong>標準構成</strong>へ進むには、今作った4秒の動画でReal-ESRGANとKandinskyの超解像を試します。人物参照MSRと顔補修は顔が映るカット、Demucsは歌のある原曲で確かめます。<a href="#installation-標準構成を仕上げる">標準構成の導入と確認手順</a></p>
@@ -630,6 +633,7 @@ li + li { margin-top: .35rem; }
 </tbody>
 </table>
 <h2 id="setup-english-quick-start">English quick start</h2>
+<p><strong>Optional retro looks.</strong> Preview requires WebGL 2. To export, use a Vulkan-capable GPU and driver plus an FFmpeg build with the libplacebo filter and Vulkan support. Choose the saved MV edit as your source and check output segments before exporting. If Retro cannot run, uncheck <strong>Apply retro</strong> and save. Your settings are retained. Standard color adjustments can run on the CPU.</p>
 <p>The <strong>minimum setup</strong> includes the planner skill, Studio, FFmpeg/ffprobe, ComfyUI, Qwen Image 2.1, LTX 2.5 (both passes), VideoHelperSuite and the bundled LTX nodes. For optional WQHD upscaling, run Install_EfRLFN.cmd, place the <a href="#inventory-efrlfn">4× model</a> in <code>models/upscale_models</code> and restart ComfyUI. The <strong>standard setup</strong> adds MSR, face repair, Demucs and both upscalers (Real-ESRGAN and Kandinsky fast). Other generation models, GGUF alternatives and detailed diagnostics are <strong>optional</strong>. <a href="#installation">Installation and model downloads</a></p>
 <p>For the Demucs singing guide, run <strong>Install_Demucs.cmd</strong> beside <strong>Start.cmd</strong>, then choose <strong>Tools → Separate song vocals (Demucs)</strong>. Select <strong>Isolated vocals</strong> in the scene’s LTX settings and generate a new first pass. Playback and export use the original mix.</p>
 <p>For face repair, run <strong>Install_Face_Repair.cmd</strong> and select the ComfyUI folder used for video. The installer adds the standalone nodes and downloads the face detectors. That server needs OpenCV, Qwen Image 2.1, LTX 2.5, ComfyUI-LTXVideo and VideoHelperSuite. Restart ComfyUI and check <strong>Face repair</strong> in Studio. <a href="MODEL_INVENTORY.md">Model inventory</a></p>
@@ -652,7 +656,7 @@ li + li { margin-top: .35rem; }
 <p><strong>企画スキルの標準で進める場合</strong>　静止画は「このチャットで作る」、動画はLTX 2.3です。制作プラグインで開始画像と、FLF2Vの終了画像を作り、採用画像を企画担当に渡して動画プロンプトを仕上げます。Studioでは「完成画像セットZIPを開く」から始めます。ZIPを開いても動画モデルは変わらないため、生成前に「生成設定 → 動画生成設定 → プロジェクトの既定モデル」でLTX 2.3を選びます。</p>
 <p><strong>Studioで画像から生成する場合</strong>　以下では企画時に静止画をQwen Image 2.1、動画をLTX 2.5に指定します。まず1カットで「この絵が、この曲に合わせて動く」ところを確かめてから全曲へ広げます。試運転用のカット表で始める場合は、下の「シーンに使う静止画を作る」から同じ操作を試せます。</p>
 <h2 id="quick-guide-1-スキルに曲を渡す">1. スキルに曲を渡す</h2>
-<p>企画・参照画像・シーン画像をまとめて使う場合は、<a href="https://github.com/cityedge/mv-still-studio/releases/tag/v3.2.1">3.2.1のRelease</a> にある <strong>mv-still-studio-workflow.zip</strong> を使います。CodexではZIPを展開し、その中の <code>skills/</code> にある3つのフォルダーを制作ワークスペースの <code>.agents/skills/</code> に置けます。画像を生成する経路にはチャットの画像生成機能が必要です。</p>
+<p>企画・参照画像・シーン画像をまとめて使う場合は、<a href="https://github.com/cityedge/mv-still-studio/releases/tag/v3.3.0">3.3.0のRelease</a> にある <strong>mv-still-studio-workflow.zip</strong> を使います。CodexではZIPを展開し、その中の <code>skills/</code> にある3つのフォルダーを制作ワークスペースの <code>.agents/skills/</code> に置けます。画像を生成する経路にはチャットの画像生成機能が必要です。</p>
 <p>企画だけを追加する場合は、別添の <strong><code>plan-music-video.zip</code></strong> を使います。これが曲の企画とカット割りを担当する「MV制作プランナー」です。使うチャットに合わせて、次のどちらかで追加します。</p>
 <ul>
 <li><strong>ChatGPTで使う</strong>　サイドバーの <strong>Plugins → Skills → Create → Upload from your computer</strong> を開き、<code>plan-music-video.zip</code> をそのまま選びます。スキャンが済んだら、新しいチャットの入力欄に <code>@</code> を入力し、「MV制作プランナー」または <code>plan-music-video</code> を選びます。アップロード項目の有無はワークスペースの設定によります。<a href="https://help.openai.com/en/articles/20001066-skills-in-chatgpt">ChatGPTのスキル登録手順</a></li>
@@ -960,7 +964,11 @@ li + li { margin-top: .35rem; }
 </tr>
 <tr>
 <td>標準の制作機能をすべて使う</td>
-<td>最小構成に人物参照MSR、顔補修、Demucs、Real-ESRGANとKandinsky高速版を追加</td>
+<td>最小構成に人物参照MSR、顔補修、Demucs、Real-ESRGAN、EfRLFNとKandinsky高速版を追加</td>
+</tr>
+<tr>
+<td>レトロを試写して本番MP4に反映</td>
+<td>WebGL 2で試写し、Vulkan対応のGPU・ドライバーとlibplacebo対応のFFmpegで書き出す。<a href="#environment-レトロとgpu処理の動作確認">動作確認</a></td>
 </tr>
 <tr>
 <td>別モデルや詳しい速度計測を使う（任意）</td>
@@ -970,6 +978,55 @@ li + li { margin-top: .35rem; }
 </table>
 <p><code>Setup.cmd</code> はStudio専用のPython環境にPillowを入れます。モデルやVideoHelperSuiteは、生成を担当するComfyUI側に用意します。まず1シーン試すには<a href="#setup">最小構成のファイル一覧と試運転</a>を参照してください。</p>
 <p>使いたい機能に応じたモデルの正確なファイル名、配置先、カスタムノードは<a href="MODEL_INVENTORY.md">モデル・機能別の配置一覧（Markdown）</a>で調べられます。Studioホームの「導入環境」からも保存できます。生成AIに添付し、ComfyUIの導入方式と使いたい機能を伝えると、自分の環境に合わせて導入を相談できます。</p>
+<h2 id="environment-レトロとgpu処理の動作確認">レトロとGPU処理の動作確認</h2>
+<p><strong>全体カラー → レトロ</strong> は、試写と本番MP4で使う仕組みが異なります。まず短い動画を使って両方を確認しましょう。外部で作った動画でも試せます。レトロのためにComfyUIや生成モデルを追加する必要はありません。</p>
+<table>
+<thead>
+<tr>
+<th>目的</th>
+<th>必要なもの</th>
+<th>対応していない場合</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>レトロを試写する</td>
+<td>WebGL 2が使えるブラウザーとグラフィックス環境</td>
+<td>警告を表示してレトロを省略します。保存した設定は残ります</td>
+</tr>
+<tr>
+<td>レトロを含む本番MP4を書き出す</td>
+<td>Vulkan対応のGPUとドライバー、Vulkanとlibplaceboに対応したFFmpeg、ffprobe</td>
+<td>レトロを描画できない場合は出力を止めます。「レトロを適用」を外して保存すると、基本カラーを残して出力できます</td>
+</tr>
+<tr>
+<td>通常のカラーやエフェクトを高速化する</td>
+<td>上と同じGPU・FFmpeg環境を利用できます。専用の切り替え設定はありません</td>
+<td>通常のカラーはCPUでも書き出せます。レトロを併用した場合、その部分にはGPUが必要です</td>
+</tr>
+</tbody>
+</table>
+<h3 id="environment-windowsでffmpegを確認する">WindowsでFFmpegを確認する</h3>
+<p>PowerShellを新しく開き、次を実行します。</p>
+<div class="sourceCode" id="environment-cb1"><pre class="sourceCode powershell"><code class="sourceCode powershell"><span id="environment-cb1-1"><a href="#environment-cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Get-Command</span> ffmpeg<span class="op">,</span> ffprobe <span class="op">|</span> <span class="fu">Select-Object</span> Name<span class="op">,</span> Source</span>
+<span id="environment-cb1-2"><a href="#environment-cb1-2" aria-hidden="true" tabindex="-1"></a>ffmpeg <span class="op">-</span>hide_banner <span class="op">-</span>hwaccels <span class="op">|</span> <span class="fu">Select-String</span> vulkan</span>
+<span id="environment-cb1-3"><a href="#environment-cb1-3" aria-hidden="true" tabindex="-1"></a>ffmpeg <span class="op">-</span>hide_banner <span class="op">-</span>filters <span class="op">|</span> <span class="fu">Select-String</span> libplacebo</span></code></pre></div>
+<ol type="1">
+<li>1行目で実行される2つのファイルの場所を確認します。複数のFFmpegを入れている場合は、想定している <code>bin</code> がPATHで先に見つかるようにします。</li>
+<li>2行目に <code>vulkan</code>、3行目に <code>libplacebo</code> が出ることを確認します。どちらかが欠けるときは、<a href="https://ffmpeg.org/download.html">Windows用ビルドの入手先</a>から両方に対応するビルドを選び、展開した <code>bin</code> をPATHに設定してStudioを起動し直します。Studioの <code>Setup.cmd</code> ではFFmpegやGPUドライバーは導入されません。</li>
+<li>この表示で確認できるのはFFmpegに含まれる機能です。GPUとドライバーを含めて実際に動くか、次の手順で確認します。</li>
+</ol>
+<h3 id="environment-短い動画で試写から書き出しまで試す">短い動画で試写から書き出しまで試す</h3>
+<ol type="1">
+<li>完成動画を採用した作品で <strong>MV編集 → 編集結果 → 全体カラー → レトロ</strong> を開きます。「昭和の退色プリント」を選び、色の変化が分かる場面で「レトロを適用」を切り替えます。WebGL 2の警告が出た場合はブラウザーのグラフィックスアクセラレーション設定とGPUドライバーを確認し、ブラウザーを再起動してください。</li>
+<li>「レトロを適用」をオンに戻して <strong>適用して保存</strong> を押します。全体カラーのチェックがオンで、少なくとも1つの配置に効果がかかっていることを確認します。</li>
+<li><strong>本番MP4 → 保存したMV編集 → 出力区間を事前確認</strong> でレトロが対象に入っていれば、Studioが小さな試験映像を実際に処理します。エラーが出たら、FFmpegの場所、GPUのVulkan対応、ドライバーを確認します。動画生成などでGPUを使っている場合は、処理が終わってから再確認してください。</li>
+<li>短い作品を「変換して結合」で書き出し、肌の色、光の縁、カットの切り替わりを再生して確認します。事前確認に通っても、解像度や同時に動く処理によっては本番でメモリが不足することがあります。</li>
+</ol>
+<p>3.3.0の確認にはWindowsのEdge、GeForce RTX 5060 Ti、FFmpeg <code>2026-02-02-git-7e9fe341df-full_build</code> を使用しました。これは検証例です。ほかのGPUやドライバーでの動作は、上の手順で確認してください。</p>
+<h3 id="environment-cpuとgpuの自動選択">CPUとGPUの自動選択</h3>
+<p>通常のカラーは、画面の大きさ、処理するコマ数、重ねる効果によって区間ごとに処理方法が変わります。例えば短い切り替えや単独の軽い色補正にはCPUを使い、ソフトの重ねがけ、ビネット、時間で変化する色などは処理量に応じてGPUを使います。通常のカラーのGPU処理が失敗した場合は、対象区間を先頭から従来の方法で再試行します。レトロは有効なままです。</p>
+<p>この高速化の対象は映像の色や効果です。MP4全体のハードウェアエンコードを指定する機能はありません。<a href="#export-フィルムやテレビの質感を付けて書き出す">レトロの調整例と適用範囲</a></p>
 <h2 id="environment-導入状況を確認する">導入状況を確認する</h2>
 <p>ホームでは「導入環境」、プロジェクトを開いた後は <strong>「生成設定 → 導入環境・ComfyUI接続先」</strong> から確認できます。画面上部にこのPCの既定の接続先が表示されます。「使える機能を確認」を押すと、指定したComfyUIの静止画モデル、LTX 2.3／2.5の各段階、MSR・顔補修等の追加機能と、このPCのFFmpeg・超解像を一覧表示します。</p>
 <p><a href="images/environment-features.png"><img src="images/environment-features.png" alt="導入環境の確認結果。静止画モデルと動画の各パスに、利用可能・追加導入が必要の判定が付いている" /></a></p>
@@ -1177,7 +1234,7 @@ li + li { margin-top: .35rem; }
 <li>プロジェクトを開き、比較したいシーンを生成します。追加の計測対象は、導入後にWebSocketで観測できた生成です。</li>
 </ol>
 <p>公開ZIPの展開先からPowerShellで手動導入する場合も、同じStudio用Pythonを指定します。</p>
-<div class="sourceCode" id="environment-cb1"><pre class="sourceCode powershell"><code class="sourceCode powershell"><span id="environment-cb1-1"><a href="#environment-cb1-1" aria-hidden="true" tabindex="-1"></a><span class="op">.</span>\<span class="op">.</span><span class="fu">venv</span>\Scripts\python<span class="op">.</span><span class="fu">exe</span> <span class="op">-</span>m pip install <span class="op">-</span>r <span class="op">.</span>\src\MV_Still_Studio\requirements-diagnostics<span class="op">.</span><span class="fu">txt</span></span></code></pre></div>
+<div class="sourceCode" id="environment-cb2"><pre class="sourceCode powershell"><code class="sourceCode powershell"><span id="environment-cb2-1"><a href="#environment-cb2-1" aria-hidden="true" tabindex="-1"></a><span class="op">.</span>\<span class="op">.</span><span class="fu">venv</span>\Scripts\python<span class="op">.</span><span class="fu">exe</span> <span class="op">-</span>m pip install <span class="op">-</span>r <span class="op">.</span>\src\MV_Still_Studio\requirements-diagnostics<span class="op">.</span><span class="fu">txt</span></span></code></pre></div>
 <p>取得できない診断値がある場合は未取得として残り、生成を止める理由にはしません。 数値を比較する方法と書き出し先は<a href="#video-速度の比較と診断">第4章の生成診断</a>を参照してください。</p>
 </article>
 <article id="stills">
@@ -1436,10 +1493,10 @@ li + li { margin-top: .35rem; }
 <li>シーン左端の「静止画を取り込む」または動画タブの「素材 → 動画を取り込む」を押します。</li>
 <li>ファイルを選ぶか、作品フォルダーからの相対パスまたは絶対パスを入力します。静止画はPNG・JPEG・WebP、動画はH.264のMP4／M4V、またはWebMに対応します。</li>
 <li>「登録内容を確認」で登録先シーンを確認します。ファイル選択から進む場合はそのまま確認画面が開きます。複数選択では <code>C001_take2.mp4</code> のように名前に含まれるシーンIDから対応を提案します。一度に登録できるのは各シーン1候補です。同じシーンに2案を残したい場合は1案ずつ登録します。</li>
-<li>作品内の素材はその場所のまま登録します。作品外の素材にはサイズとコピー先の扱いが表示され、「作品外の素材をコピーして登録」で作品内へ保存します。候補を削除しても原本は残ります。</li>
-<li>追加した「取り込み」候補を確認して「採用」を押します。採用した静止画は動画生成とスキルに渡す採用画像セットに、採用した動画は完成MVと超解像に使えます。</li>
+<li>作品内の素材はその場所のまま登録します。作品外の素材はサイズとコピー先の扱いを確認してください。「作品外の素材をコピーして登録」「登録して採用」のどちらを押しても作品内へコピーします。候補を削除しても原本は残ります。</li>
+<li>静止画をすぐ使うときは <strong>登録して採用</strong> を押します。各シーンの開始画像が切り替わり、FLF2Vの終了画像は残ります。T2Vのシーンは画像を使う設定に切り替わります。見比べて決めるときは <strong>候補に登録</strong> を選び、あとから「採用」を押します。動画は登録後に「採用」を押します。</li>
 </ol>
-<p><strong>フォルダー単位の取り込み</strong>は「素材 → フォルダーから静止画を取り込む／フォルダーから動画を取り込む」で行います。選んだフォルダーの直下にある対応ファイルを確認します（最大500件）。まずファイル名のシーンID、または単独の数字とシーン番号を照合します。次に、番号のないファイルをファイル名昇順で、まだ割り当てのないシーンに上映順で割り当てます。例えば <code>002.png</code>、<code>海.png</code> の2枚なら、002は2番、海は1番です。重複した番号、不明な番号、余ったファイルは「取り込まない」で表示します。確認画面で割り当てを変更・除外でき、一度の登録は各シーンにつき1候補です。既存の採用を保持し、同じシーンに同じ原本を再登録しても候補は増えません。</p>
+<p><strong>フォルダー単位の取り込み</strong>は「素材 → フォルダーから静止画を取り込む／フォルダーから動画を取り込む」で行います。選んだフォルダーの直下にある対応ファイルを確認します（最大500件）。まずファイル名のシーンID、または単独の数字とシーン番号を照合します。次に、番号のないファイルをファイル名昇順で、まだ割り当てのないシーンに上映順で割り当てます。例えば <code>002.png</code>、<code>海.png</code> の2枚なら、002は2番、海は1番です。重複した番号、不明な番号、余ったファイルは「取り込まない」で表示します。確認画面で割り当てを変更・除外でき、一度の登録は各シーンにつき1候補です。同じシーンに同じ原本を再登録しても候補は増えません。<strong>登録して採用</strong> なら、登録済みの候補もそのまま採用できます。</p>
 <p>タイムラインは原曲を連続再生し、取り込み動画の先頭からシーンの終わりまでを使います。短い動画は最後のフレームを保持します。「ループ」にすると、シーンの終わりまで映像を繰り返します。この設定は候補を開いて変更できます。プレビュー動画と本番書き出しにも同じ設定が適用されます。</p>
 <p><a href="images/folder-import.png"><img src="images/folder-import.png" alt="動画フォルダーの取り込み確認。C001.mp4は番号一致、風景.mp4は名前順でC002に割り当たり、短い動画は最後のフレームを保持する設定" /></a></p>
 <p>シーンの割り当てと、短い動画の扱いは「候補に登録」の前に変更できます。図では作業用フォルダーのパスを伏せています。</p>
@@ -1541,7 +1598,7 @@ li + li { margin-top: .35rem; }
 <li>動画が待機中なら、待機件数の横の <strong>生成順…</strong> で順序を変更できます。標準の「自動」は、使用中のLTXモデルを続けて使い、モデルの読み替えを減らします。2.5優先、2.3優先、予約順にも変更できます。設定は作品に保存し、次の取り出しから使います。実行中の生成は続け、静止画・超解像をまたぐ並べ替えは行いません。</li>
 </ul>
 <h3 id="video-1パスの候補をまとめて比べる">1パスの候補をまとめて比べる</h3>
-<p>個別の <strong>1パス生成</strong> の右にある <strong>▾</strong> を開き、<strong>1パスの予約本数</strong> を1〜4本から選びます。通常のワンクリックは1本です。Seedを指定した場合は1本目に使い、ラフからの生成で空欄なら1本目はラフと同じSeedです。2本目以降はそれぞれランダムになります。</p>
+<p>個別の <strong>1パス生成</strong> の右にある <strong>▾</strong> を開き、画面下部の生成ボタンの左で <strong>1パスの予約本数</strong> を1〜4本から選びます。通常のワンクリックは1本です。Seedを指定した場合は1本目に使い、ラフからの生成で空欄なら1本目はラフと同じSeedです。2本目以降はそれぞれランダムになります。</p>
 <p>順番待ちのカードを開き、<strong>この生成予約だけを取り消す</strong> を押すと、その候補だけを取り消せます。後続の第2パスや終了画像の予約が依存しているときは、連動して取り消す対象が表示されます。すでに生成が始まった候補は待機分の取り消しには含まれません。</p>
 <h2 id="video-4つの段階">4つの段階</h2>
 <table>
@@ -1706,7 +1763,8 @@ li + li { margin-top: .35rem; }
 <p>Studioで「失敗」と表示され、ComfyUIでは生成が終わっている場合は、動画タブでその候補の「失敗」をクリックし、<strong>「生成済みの動画を探す」</strong> を押します。Studioが作品内の保存ファイルとComfyUIの履歴・出力を候補IDで照合し、解像度とフレーム数、最後まで読み取れることを確認したMP4を、同じ候補に戻します。Seedを指定し直したり、再生成したりする必要はありません。</p>
 <p>ComfyUIが生成中・順番待ちの場合は、完了後にもう一度押せます。以前の候補も、生成時の記録または候補IDに対応する出力が残っていれば回収できます。回収した1パスから仕上げるには、その候補の中間データとワークフローが作品内に必要です。MP4だけ残っている場合も再生・採用できます。</p>
 <h2 id="video-動画の一部をスローで使う">動画の一部をスローで使う</h2>
-<p>完成動画や超解像動画のサムネイルを開き、<strong>スロー動画を作成</strong> を押します。たとえば4秒の動画なら、<strong>前半</strong> を選ぶと最初の2秒をコマ補間した4秒のカットインになります。長さを固定して使う場所をずらすには <strong>元のシーン尺に合わせる</strong> をオンにします。<a href="#edit-スローのカットインを作る">区間の指定とMVへの配置</a></p>
+<p><strong>同じシーンで動きを遅くする</strong>ときは、2パス完成動画のサムネイルを開き、<strong>前半1/2クリップを生成</strong> を押します。たとえば4秒の動画なら、最初の2秒をコマ補間で0.5倍速にして、4秒の完成候補を同じ行に追加します。元の動画と採用状態は残ります。見比べて気に入った方を採用してください。音声は等速のまま、口の動きも含めて映像だけが遅くなるため、リップシンクのないカットに向いています。</p>
+<p><strong>別のカットインを作る</strong>ときは、完成動画や超解像動画のサムネイルを開き、<strong>スロー動画を作成</strong> を押します。前半・後半や任意の区間を選べます。長さを固定して使う場所をずらすには <strong>元のシーン尺に合わせる</strong> をオンにします。<a href="#edit-スローのカットインを作る">区間の指定とMVへの配置</a></p>
 <h2 id="video-完成動画の顔を補修する">完成動画の顔を補修する</h2>
 <p>動画タブで <strong>完成動画（2パス・作品サイズで直接完成・取り込み）のサムネイル →「顔を補修」</strong> を開きます。元動画に映っている主な顔を自動追跡し、Qwen Image 2.1で代表フレームの顔全体を描き直し、LTX 2.3または2.5で前後の動きにつなぎます。<a href="#inventory-完成動画の顔補修標準">顔補修の導入環境</a></p>
 <p><strong>「顔補修に使う動画モデル」</strong> はシーンのLTX設定を初期選択します。シーンで個別指定していない場合は作品の既定を使います。たとえばシーンが2.3なら、2.5で作った動画や取り込み動画を選んでも2.3で補修できます。ここでモデルを変更しても、シーン設定や作品の既定は変わりません。</p>
@@ -1736,7 +1794,7 @@ li + li { margin-top: .35rem; }
 <h2 id="edit-初めて並べる">初めて並べる</h2>
 <ol type="1">
 <li><strong>編集結果</strong> で再生します。未保存の作品には自動配置が表示されます。既定では各カットの採用素材を、超解像 → 完成 → 1パス → ラフ → 開始画像の順に使います。空きは黒で表示します。</li>
-<li>「静止画へ」「動画へ」で元のシーンに戻り、別の候補を採用します。同期配置は採用に追従します。採用前に試すなら <strong>未採用の最新候補も仮表示</strong> を使います。仮素材を含む本番出力には確認が必要です。</li>
+<li>見直したいところでプレビューを止め、<strong>静止画</strong> または <strong>動画</strong> に切り替えると、映っていたシーンの行に移動します。カットインが映っていればカットイン側が開きます。選択したブロックから移動するには「静止画へ」「動画へ」を使います。同期配置は採用に追従します。採用前に試すなら <strong>未採用の最新候補も仮表示</strong> を使います。仮素材を含む本番出力には確認が必要です。</li>
 <li><strong>生成素材</strong> に切り替えると同じ曲位置で、基準カットに収めた素材を確認できます。未採用の候補も含み、カラー・トランジション・カットインは入りません。編集するには「編集結果」に戻ります。</li>
 </ol>
 <p><strong>初期配置…</strong> は、配置方式を選んで保存するときに使います。試写に保存は不要です。編集を確定するときも<a href="#recovery-v3への更新と復旧">旧作品では形式更新</a>の確認が出ます。</p>
@@ -2056,6 +2114,64 @@ li + li { margin-top: .35rem; }
 </ol>
 <p><a href="images/mv-global-color.png"><img src="images/mv-global-color.png" alt="全体カラーで映像を再生しながらセピアとビネットを調整する画面" /></a></p>
 <p>全体カラーは個別の色調整に重ねてかかります。後から追加したカットインにも適用されます。例えば歌唱部分だけ元の色を残すには、その配置の <strong>カラー</strong> を開き、<strong>全体カラーを適用する</strong> を外して保存します。同じ素材を別の場所で使っていても、除外するのはその配置だけです。左右反転は配置ごとに指定します。</p>
+<h3 id="export-フィルムやテレビの質感を付けて書き出す">フィルムやテレビの質感を付けて書き出す</h3>
+<ol type="1">
+<li><strong>MV編集 → 編集結果 → 全体カラー → レトロ</strong> で、下表から目的に近いプリセットを選びます。まず顔のアップや空の明るい場面で「レトロを適用」を切り替えると、基本カラーを残したまま効果を比較できます。</li>
+<li><strong>効き具合</strong> は <strong>0～150</strong> で調整します。0でレトロの効果が消え、100でプリセット標準の見え方になります。もっと強く出したいときは120から試し、肌や明るい部分、輪郭のにじみを見ながら調整してください。プリセットを選び直すと100に戻ります。</li>
+<li><strong>次のカット</strong> やシークバーで別の場面も確認します。<strong>適用して保存</strong> し、本番MP4で <strong>保存したMV編集</strong> を選びます。<strong>出力区間を事前確認</strong> でレトロの対象区間と、このPCで実際に描画できるかを確認します。対象区間は無劣化結合でも再圧縮されます。「本編のみ」の出力にはMV編集のカラーは入りません。</li>
+</ol>
+<p><a href="images/mv-retro.png"><img src="images/mv-retro.png" alt="レトロの詳細調整を開いた例。歌番組の録画を基に効き具合を150、色調を家庭のブラウン管に変更" /></a></p>
+<table>
+<thead>
+<tr>
+<th>プリセット</th>
+<th>見え方の目安</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>コダカラー風</td>
+<td>肌と白を暖かく、緑を黄緑寄りに。晴れた屋外の回想に</td>
+</tr>
+<tr>
+<td>アグファカラー風</td>
+<td>影は青緑、空は淡い青、肌は少しピンク寄りに</td>
+</tr>
+<tr>
+<td>昭和の退色プリント</td>
+<td>黒が赤茶に浮き、白が黄ばんだ、彩度の低い写真風に</td>
+</tr>
+<tr>
+<td>1970年代・映画風</td>
+<td>緑の影と暖かい光。画面の周辺を暗くし、光の縁に赤みを加える</td>
+</tr>
+<tr>
+<td>VHSテープ</td>
+<td>輪郭を残しながら色を横ににじませる。テレビ混色は初期値でオフ</td>
+</tr>
+<tr>
+<td>平成ビデオ</td>
+<td>白を青白く、黒を浅くし、細部の輪郭を強調する</td>
+</tr>
+<tr>
+<td>家庭のブラウン管</td>
+<td>明暗の差を強め、鮮やかな隣り合う色をなじませる</td>
+</tr>
+<tr>
+<td>歌番組の録画</td>
+<td>赤紫がかった影と、照明の暖かい光を重ねる</td>
+</tr>
+</tbody>
+</table>
+<h4 id="export-詳細調整の使い方">詳細調整の使い方</h4>
+<p><strong>詳細調整</strong> では色調の濃さ、RGB色収差、ハレーション、赤にじみ、VHS色にじみ、テレビ混色、輪郭強調をそれぞれ0～100で調整できます。例えば「VHSテープ」を選んでテレビ混色を上げると、録画をテレビで再生したように色が混ざります。色調を「なし」にすると光学効果や映像信号だけを使えます。効き具合を100より上げても、0にした効果は加わりません。</p>
+<ul>
+<li><strong>色を残して、光だけをにじませたい</strong>　色調を「なし」にして、ハレーションを20、赤にじみを10程度から試します。白い服や逆光の髪で確認し、画面の端にだけ色のずれが欲しい場合はRGB色収差を少しずつ上げます。</li>
+<li><strong>ビデオを家庭のテレビで見た感じにしたい</strong>　「家庭のブラウン管」や「歌番組の録画」はすでにVHS色にじみとテレビ混色を重ねています。顔がぼけすぎたらテレビ混色を下げ、細い線が目立つときは輪郭強調を下げます。走査線、黒枠、テープの揺れは加えません。</li>
+<li><strong>調整をやり直したい</strong>　プリセットを選び直すと詳細調整も初期値に戻ります。「色調」だけを変えると他の調整値を保てます。設定を残して一時的に外すには「レトロを適用」のチェックを外します。「レトロをリセット」はレトロの設定だけを消します。変更を確定するには「適用して保存」を押します。</li>
+</ul>
+<p>レトロは基本カラーに重なり、トランジションでは前後の映像にそれぞれ適用されます。配置ごとの <strong>全体カラーを適用する</strong> を外すと、その配置だけ基本とレトロの両方が外れ、個別のカラーは残ります。</p>
+<p>プレビューにはブラウザーのWebGL 2、レトロの書き出しにはVulkan対応のGPU・ドライバーとlibplacebo対応のFFmpegが必要です。<a href="#environment-レトロとgpu処理の動作確認">レトロとGPU処理の動作確認</a>で、コマンドと試し書きの手順を確認できます。</p>
 <h2 id="export-シーンのカラーを調整する">シーンのカラーを調整する</h2>
 <ol type="1">
 <li>MV編集で調整したい配置の <strong>カラー</strong> を開きます。動画は再生・一時停止、シーク、前後のコマ送りで確認位置を選びます。</li>
@@ -2527,6 +2643,7 @@ li + li { margin-top: .35rem; }
 <p><strong>MV編集で使う素材の保護</strong>　採用に追従する配置では、未採用の超解像を仮表示しても、そのことだけで削除が禁止されることはありません。テイク固定などで直接指定した素材は未採用でも保護されます。配置を外しても「戻す」「やり直す」に必要な間は残ります。履歴を消去すると編集を元に戻せません。</p>
 <p>削除は元に戻せません。残したい比較結果は、実行前に「名前を付けて保存」などで作品ごとコピーしてください。 削除後に残る生成条件や診断ログだけでは、削除した動画や潜在データを復元できません。</p>
 <h2 id="recovery-v3への更新と復旧">v3への更新と復旧</h2>
+<p>3.3.0の作品形式は3.2系と同じです。ただし、3.2系にはレトロの描画機能がありません。レトロを使った作品は3.3.0以降で編集・出力してください。別のPCで仕上げる場合は、移動先でも<a href="#environment-レトロとgpu処理の動作確認">GPUとFFmpegの動作確認</a>を行ってください。</p>
 <ul>
 <li>旧作品は開く、試写、通常保存、書き出しだけでは形式が変わりません。3.0／3.1で保存した配置は固定のまま開きます。空にした編集にも素材を自動で入れません。</li>
 <li>企画確定、または最初のMV編集の保存・変更時に形式更新の確認が出ます。カラー、境界、戻す、履歴消去も変更に含みます。形式1の作品ではカットイン作成時にも確認が出ます。形式2の作品はカットインを作るだけなら形式2のままです。</li>

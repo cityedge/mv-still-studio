@@ -59,7 +59,7 @@ async function binary(name,file,project=pid,options={}) {
   return j;
 }
 function changeView(mode) {
-  switchPhase(mode);
+  switchPhase(mode,editMode&&mode!=="edit"?previewedScene():null);
 }
 function videoHeader() {
   const tools=$("vtools");
@@ -526,7 +526,7 @@ async function queueVideos(mode,entries,review=false,{openSeeds=false,initial={}
   const durations=new Map();
   const revised=()=>entries.map(x=>durations.has(x.id)?{...x,end_frame:durations.get(x.id)}:x);
   let p,method,quantity;
-  const count=()=>quantity?Number(quantity.value):entries.length;
+  const count=()=>quantity?Number(quantity.querySelector("input:checked").value):entries.length;
   const edits=()=>Object.fromEntries(Array.from(readers,([id,read])=>[id,{
     ...read(),...(quantity&&count()>1?{variations:count()}:{})
   }]));
@@ -565,16 +565,22 @@ async function queueVideos(mode,entries,review=false,{openSeeds=false,initial={}
     :tr("1パスの仕上げには元のモデル・プロンプト・参照画像を使います。Best Face IDは両方の強度を引き継ぎ、MSRは仕上げ予約時の第2パスGuide強度を使います。ラフから続けるときは、元のモデル・入力と現在のプロンプトを使い、Seedは空欄ならラフから引き継ぎます。",
     "Finishing pass 1 keeps its model, prompt, reference image and both Best Face ID strengths. The MSR pass 2 guide strength is set when you queue the finish. Continuing a rough uses its model and input with the current prompt. Leave the seed blank to keep the rough seed.")));
   if(firstMode==="draft"&&!batch&&entries.length===1){
-    const row=el("div","draft-count");
-    quantity=field(row,tr("1パスの予約本数","Pass 1 variations"),"","select");
-    for(let n=1;n<=4;n++)quantity.append(option(String(n),n+tr("本","")));
-    quantity.value=String(initial[entries[0].id]?.variations||1);
-    const note=el("span","info",plan.entries[0].route==="rough"
+    const title=tr("1パスの予約本数","Pass 1 variations");
+    quantity=el("div","draft-count");
+    quantity.setAttribute("role","radiogroup");quantity.setAttribute("aria-label",title);
+    quantity.append(el("span","",title));
+    for(let n=1;n<=4;n++){
+      const label=el("label"),radio=el("input");
+      radio.type="radio";radio.name="draftCount";radio.value=String(n);
+      radio.checked=n===Number(initial[entries[0].id]?.variations||1);
+      label.append(radio,String(n));quantity.append(label);
+    }
+    const note=el("p","info",plan.entries[0].route==="rough"
       ?tr("ラフのモデルと入力、現在の動画プロンプトを使います。1本目はSeedが空欄ならラフと同じSeed、2本目以降はランダムです。",
         "Use the rough’s model and input with the current prompt. Leave the seed blank to reuse the rough seed for the first clip. Additional clips use random seeds.")
       :tr("各候補を別々のランダムSeedで生成します。Seedを指定すると1本目に使います。",
         "Each clip gets a different random seed. If you specify a seed, it applies to the first clip."));
-    row.append(note);p.append(row);
+    p.append(note);
     quantity.onchange=()=>{if(!durations.size)run.textContent=runLabel();};
   }
   const plans=el("div","generation-plan");
@@ -665,7 +671,7 @@ async function queueVideos(mode,entries,review=false,{openSeeds=false,initial={}
     check.onchange=()=>run.disabled=durations.size?Array.from(durations.values()).includes(null):!check.checked;
     const label=el("label","checkline");label.append(check,el("span","",tr("既存の1パス候補を使わず生成する","Generate without using the existing pass-1 candidates")));p.append(label);
   }
-  actions(p,btn(tr("キャンセル","Cancel"),closeDlg),run);
+  actions(p,btn(tr("キャンセル","Cancel"),closeDlg),...(quantity?[quantity]:[]),run);
 }
 function videoBatch(mode,all=false) {
   if(mode==="upscale") {
@@ -1238,6 +1244,7 @@ function clipDialog(s,x) {
   if(x.status==="done") {
     mediaPlayer(p,videoSrc(x.job));
     const buttons=[lastFrameButton(s,x)];
+    if(x.mode==="final"&&x.generation_method!=="direct")buttons.push(firstHalfButton(x));
     if(x.mode==="final")buttons.push(slowButton(x),faceRepairButton(s,x));
     actions(p,...buttons);
   }
@@ -1333,7 +1340,7 @@ function videoStrip(s,strip,candidates) {
       const pending=btn("",open,"pending video-pending");
       videoProgressContent(pending,x);box.append(pending);
     } else box.append(btn(t(({failed:"failed",cancelled:"cancelled"})[x.status]||x.status),open,"pending"));
-    const caption=x.slow?modeName("slow")+" · "+x.slow.cut:
+    const caption=x.slow?modeName("slow")+" · "+(x.slow.first_half?tr("前半1/2","First half"):x.slow.cut):
       x.repair?"LTX "+x.model+" · "+tr("完成動画 · 顔補修","Final clip · Face repair"):
       x.external?tr("取り込み","Imported")+" · "+x.external.path.split("/").pop():
       "LTX "+(x.model||"2.3")+(x.end_still?" · FLF2V":x.t2v?" · T2V":" · I2V")+(x.reference?.enabled?(x.reference.face_id_guidance!=null?" · Best Face ID":" · MSR"):"")+" · "+mode+" · …"+String(x.seed).slice(-5);

@@ -8,7 +8,7 @@
 
 ## 1. スキルに曲を渡す
 
-企画・参照画像・シーン画像をまとめて使う場合は、[3.2.1のRelease](https://github.com/cityedge/mv-still-studio/releases/tag/v3.2.1) にある **mv-still-studio-workflow.zip** を使います。CodexではZIPを展開し、その中の `skills/` にある3つのフォルダーを制作ワークスペースの `.agents/skills/` に置けます。画像を生成する経路にはチャットの画像生成機能が必要です。
+企画・参照画像・シーン画像をまとめて使う場合は、[3.3.0のRelease](https://github.com/cityedge/mv-still-studio/releases/tag/v3.3.0) にある **mv-still-studio-workflow.zip** を使います。CodexではZIPを展開し、その中の `skills/` にある3つのフォルダーを制作ワークスペースの `.agents/skills/` に置けます。画像を生成する経路にはチャットの画像生成機能が必要です。
 
 企画だけを追加する場合は、別添の **`plan-music-video.zip`** を使います。これが曲の企画とカット割りを担当する「MV制作プランナー」です。使うチャットに合わせて、次のどちらかで追加します。
 

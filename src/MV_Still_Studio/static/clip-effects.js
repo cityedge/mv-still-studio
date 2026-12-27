@@ -213,16 +213,21 @@ function clipEffectTabs(layout,sliders,use,fx,span,display,seek,readonly,meter,f
   draw();drawBands();
 }
 
+function globalColorCommand(edit,changes){
+  return {action:"global-color",pid,edit_revision:edit.revision,
+    global_color_revision:edit.global_color_revision,...changes};
+}
+
 function globalColorButton(edit,readonly){
   const group=el("div","global-color-control"),toggle=el("input");
-  const configured=!!Object.keys(edit.global_color||{}).length;
+  const configured=!!globalGrade(edit.global_color,edit.retro);
   toggle.id="globalColorEnabled";toggle.type="checkbox";toggle.checked=!!activeGlobalColor(edit);
   toggle.disabled=readonly||!configured;
   toggle.title=tr("設定を残して全体カラーを切り替え","Toggle global color without clearing settings");
   toggle.setAttribute("aria-label",toggle.title);
   toggle.onchange=()=>perform(async()=>{
     const enabled=toggle.checked;toggle.checked=!enabled;toggle.disabled=true;
-    try{await manualEdit.save({action:"global-color",pid,edit_revision:edit.revision,color:edit.global_color,enabled},false);}
+    try{await manualEdit.save(globalColorCommand(edit,{color:edit.global_color,enabled}),false);}
     finally{toggle.disabled=readonly||!configured;}
   });
   const open=btn(tr("全体カラー","Global color"),()=>globalColorDialog(edit),configured?"on":"");
@@ -241,15 +246,17 @@ function globalColorDialog(edit){
   let before=false;
   const preview={master:null,label(scene,text){
     label.textContent=text;
+    const missing=!scene?.skipGlobal&&preview.master?.retro&&retroFrame.unavailable;
     status.textContent=scene?.skipGlobal?tr("この配置は適用外","Excluded"):
+      missing?tr("WebGL 2が使えないためレトロを省略","Retro skipped · WebGL 2 unavailable"):
       before?tr("全体カラーなし","Global color off"):tr("調整中","Preview");
-    status.classList.toggle("warn",!!scene?.skipGlobal);
+    status.classList.toggle("warn",!!(scene?.skipGlobal||missing));
   }};
   p.gradePreview=preview;
   current.append(status,label);visual.append(current,p.body,tools);
-  layout.append(visual,sliders);panel.append(layout);
+  layout.append(visual);panel.append(layout);
   function redraw(){
-    preview.master=before||!Object.keys(values).length?null:{...values};
+    preview.master=before?null:globalGrade({...values},retro.settings());
     p.transitions.master=preview.master;
     p.display(true,false);p.paint();
   }
@@ -273,7 +280,9 @@ function globalColorDialog(edit){
   }
   compare.id="globalCompare";showCompare();
   tools.append(btn(tr("前のカット","Previous cut"),()=>jump(-1)),btn(tr("次のカット","Next cut"),()=>jump(1)),compare);
-  colorSliders(sliders,values,sync,()=>{before=false;showCompare();redraw();},false);
+  function change(){before=false;showCompare();redraw();}
+  const retro=globalColorTabs(layout,sliders,edit.retro,change);
+  colorSliders(sliders,values,sync,change,false);
   sliders.append(btn(tr("リセット","Reset"),()=>{
     for(const k of Object.keys(values))delete values[k];
     for(const show of sync)show();before=false;showCompare();redraw();
@@ -282,7 +291,8 @@ function globalColorDialog(edit){
   const save=btn(tr("適用して保存","Apply and save"),async()=>{
     p.pause();layout.inert=true;
     try{
-      if(pid!==owner||!await saveEditChange({pid:owner,edit_revision:edit.revision,action:"global-color",color:values,enabled:true}))return;
+      if(pid!==owner||!await saveEditChange(globalColorCommand(edit,{
+        color:values,retro:retro.settings(),enabled:true})))return;
       if(dialogColorView===controller)closeDlg();
       if(pid===owner)await refresh(true);
     }finally{layout.inert=false;}

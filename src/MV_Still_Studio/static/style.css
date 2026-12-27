@@ -240,6 +240,20 @@ dialog:has(.color-editor) .dlghead{flex:none;padding-bottom:9px;margin-bottom:12
 }
 .look-settings .color-sliders[hidden],.look-settings .fx-editor[hidden]{display:none}
 .look-settings .color-flip{cursor:pointer}
+.global-editor .look-settings{grid-template-rows:auto minmax(0,1fr)}
+.global-editor .retro-panel{justify-content:flex-start;gap:8px;padding:10px 12px}
+.retro-panel>*{flex:none}
+.retro-select{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px;align-items:center}
+.retro-select select{padding:6px;min-width:0;width:100%;font-size:13px}
+.retro-panel summary{cursor:pointer;color:var(--mint);padding-block:4px}
+.retro-panel .retro-group{color:var(--soft);border-top:1px solid var(--line);margin:6px 0;padding-top:6px;font-size:12px}
+.retro-panel .retro-note{color:var(--soft);font-size:12px;line-height:1.5}
+.retro-panel .retro-hint{min-height:2.8em;line-height:1.4;color:var(--soft)}
+.global-editor .retro-panel:has(details[open]){gap:4px;padding-block:6px}
+.retro-panel:has(details[open]) .retro-hint{display:none}
+.retro-panel:has(details[open]) .retro-group{margin:3px 0;padding-top:3px}
+.retro-panel:has(details[open]) .color-control{min-height:26px}
+.retro-panel .color-tools{border:0;padding:0}
 .fx-editor{overflow:auto;overscroll-behavior:contain;padding:0 10px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
 .fx-group{padding:7px 0;border-bottom:1px solid var(--line)}
 .fx-brightness{--fx:#ffd284}
@@ -351,9 +365,10 @@ dialog:has(.diagnostic-table){width:min(1100px,94vw)}.diagnostic-controls{displa
 .seed-split > button:last-child { margin: 0; border-radius: 0 4px 4px 0; border-left: 0; padding-inline: 4px; }
 .review-seeds, .clip-seed { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .review-seeds { margin: 2px 0 6px; color: var(--soft); }
-.draft-count {display:flex;align-items:center;gap:12px;margin:10px 0}
-.draft-count .field {margin:0;flex:none}
-.draft-count .info {line-height:1.5}
+.draft-count,.draft-count label {display:flex;align-items:center;gap:5px}
+.draft-count {flex-wrap:wrap;margin:0 4px}
+.draft-count label {margin:0;padding:6px 3px;cursor:pointer}
+.draft-count input[type=radio] {width:auto;margin:0;accent-color:var(--accent);cursor:pointer}
 .scene-plan + .scene-plan { border-top: 1px solid var(--line); padding-top: 4px; }
 .review-seeds button, .clip-seed button { padding: 2px 6px; font-size: 12px; }
 .seed-fields { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(min(100%,175px),1fr)); }

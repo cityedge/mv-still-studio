@@ -1186,7 +1186,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_bytes((APP/"static"/path.lstrip("/")).read_bytes(),"application/javascript; charset=utf-8")
             if path=="/scene-vignette.png":
                 return self.send_bytes((APP/"static/scene-vignette.png").read_bytes(),"image/png")
-            if path in ("/edit-boundary.js", "/edit-manual.js", "/edit.js", "/gpt-image.js", "/boundary-timing.js", "/motion.js", "/workflows.js", "/postprocess.js", "/preview-model.js", "/preview.js", "/workflow-guide.js", "/workspace.js", "/projects.js", "/exports.js", "/preview-expanded.js", "/diagnostics.js", "/environment.js", "/scene-temperature.js", "/scene-color.js", "/clip-effects.js"):
+            if path in ("/edit-boundary.js", "/edit-manual.js", "/edit.js", "/gpt-image.js", "/boundary-timing.js", "/motion.js", "/workflows.js", "/postprocess.js", "/preview-model.js", "/preview.js", "/workflow-guide.js", "/workspace.js", "/projects.js", "/exports.js", "/preview-expanded.js", "/diagnostics.js", "/environment.js", "/scene-temperature.js", "/retro-gl.js", "/retro.js", "/scene-color.js", "/clip-effects.js"):
                 return self.send_bytes((APP/"static"/path.lstrip("/")).read_bytes(),"application/javascript; charset=utf-8")
             if path=="/api/diagnostics":
                 job=q.get("job",[""])[0]

@@ -38,6 +38,8 @@ def encode(edit, policy, labels):
     data = asdict(replace(edit, placements=()))
     if not edit.global_color:
         data.pop("global_color")
+    if not edit.retro:
+        data.pop("retro")
     if edit.global_enabled:
         data.pop("global_enabled")
     timing, placements = {}, []
@@ -127,6 +129,7 @@ def _decode(revision, document, counts=None):
                 transitions=tuple(et.Transition(**edge) for edge in data["transitions"]))
     data["fills"] = _pairs(data.get("fills", []))
     data["global_color"] = _pairs(data.get("global_color", []))
+    data["retro"] = scene_color.retro(dict(data.get("retro", ())))
     data["preferences"] = tuple(et.Priority(**item) for item in data.get("preferences",()))
     data["guides"] = (_pairs(data["guides"]) if "guides" in data else
                       tuple((p.scene,p.start_ms,p.end_ms) for p in placements))
@@ -251,6 +254,13 @@ def _boundaries(switches):
     return playback, by_owner
 
 
+def global_color_revision(edit):
+    # Only these settings are replaced by a global-color command. A finished
+    # provisional render can change the layout revision while the dialog is open.
+    values = (dict(edit.global_color), edit.global_enabled, dict(edit.retro))
+    return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+
+
 def view(paths, saved):
     if not saved:
         return None
@@ -305,6 +315,7 @@ def view(paths, saved):
                    start=et._window(a,b,edit.fps)[0], end=et._window(a,b,edit.fps)[1]) for cid,a,b in edit.guides]
     return dict(revision=revision, policy=policy, cuts=cuts, playback=playback, guides=guides, switches=switches, gaps=gaps,
                 overlaps=overlaps, edge_notes=notes, global_color=dict(edit.global_color), global_enabled=edit.global_enabled,
+                retro=dict(edit.retro), global_color_revision=global_color_revision(edit),
                 inactive_edges=sum(n["reason"]!="shortened" for n in notes),
                 automatic=edit.automatic, latest=edit.latest, lanes=max(lanes.values(),default=-1)+1,
                 undo=saved.undo, redo=saved.redo, total=round(edit.duration * edit.fps),
@@ -325,7 +336,7 @@ def _proposal(s, c, pid, policy):
     saved = load(c)
     if saved:
         edit = replace(edit, placements=tuple(replace(p, color=()) for p in edit.placements), transitions=(), unapplied=(),
-                       global_color=saved.edit.global_color,global_enabled=saved.edit.global_enabled)
+                       global_color=saved.edit.global_color,global_enabled=saved.edit.global_enabled,retro=saved.edit.retro)
     labels = _labels(c,pid,edit)
     token = hashlib.sha256(encode(edit, policy, labels).encode()).hexdigest()
     return Snapshot(token, et.bind_transitions(edit), policy, labels)
@@ -385,7 +396,8 @@ def _color(edit, body):
         enabled = body.get("enabled",True)
         if type(enabled) is not bool or "flip_horizontal" in dict(color):
             raise ValueError("全体カラーを確認してください / Invalid global color")
-        return replace(edit,global_color=color,global_enabled=enabled if color else True)
+        recipe = scene_color.retro(body["retro"]) if "retro" in body else edit.retro
+        return replace(edit,global_color=color,retro=recipe,global_enabled=enabled if color or recipe else True)
     target = next((p for p in edit.placements if p.id == body["cut"]), None)
     if (not target or not target.source.job or target.locked or target.dormant or
             edit.automatic and target.provisional and not target.pinned):
@@ -439,7 +451,12 @@ def operation(s, pid, body, preview=False):
             old = effective(c,pid,ctx.paths,load(c))
             if not old and action!="arrange":
                 old = initial(s,c,pid)
-            check_revision(old, body)
+            if old and action=="global-color" and "global_color_revision" in body:
+                if body["global_color_revision"] != global_color_revision(old.edit):
+                    raise ValueError("全体カラーが別の操作で変更されました。設定を控えてから全体カラーを開き直してください / "
+                                     "Global color changed. Note your settings and reopen Global color.")
+            else:
+                check_revision(old, body)
             if action == "arrange":
                 if old and body.get("replace") is not True:
                     raise ValueError("再配置を確認してください / Confirm rearrangement")
@@ -521,7 +538,7 @@ def output_formats(paths, original):
         if all(n>0 and n%2==0 for n in size):
             duration[size] += end-start
             sizes.setdefault(size,p.id)
-        opts = et._segment_options(p,edit.fps,edit.global_color if edit.global_enabled else ())
+        opts = et._segment_options(p,edit.fps,edit)
         fitted = p.id in touched or "timing_fit" in opts
         if media.copy_issues(info,edit.size,edit.fps,info["frames"] if fitted else end-start):
             can_copy = False
@@ -613,6 +630,12 @@ def preflight(s, c, pid, options, saved):
     if problems:
         return dict(problems=problems, items=[], **diagnostics)
     plan = _delivery(s,c,pid,dict(options,temporary=True),saved,linear)
+    recipe = next((opt["retro"] for opt in plan["segment_options"].values() if opt.get("retro")), None)
+    if recipe:
+        try:
+            media.check_retro(recipe, paths.root)
+        except ValueError as exc:
+            problems.append(str(exc))
     mode, fps = plan["encoding"], Fraction(plan["fps"])
     # Reuse the dialog probes while the file size and timestamp still match.
     # Actual encoding and final muxing still verify their own input and output.
@@ -638,6 +661,8 @@ def preflight(s, c, pid, options, saved):
             reasons.append("color")
         if opt.get("global_color"):
             reasons.append("global_color")
+        if opt.get("retro"):
+            reasons.append("retro")
         if opt.get("effects"):
             reasons.append("effects")
         if effects:

@@ -108,12 +108,20 @@ class SceneColorView {
       ctx.drawImage(src,(iw-sw)*x/100,(ih-sh)*y/100,sw,sh,0,0,w,h);
       src=this.crop;iw=w;ih=h;
     }
-    if(c.master){
+    const retro=c.master?.retro;
+    const direct=retro&&src.tagName==="VIDEO"&&Object.keys(c.master).length===1&&
+      Object.keys(c).every(k=>k==="master"||k==="fade");
+    if(c.master&&!direct){
       this.local??=document.createElement("canvas");
       if(this.local.width!==w||this.local.height!==h){this.local.width=w;this.local.height=h;}
       this.grade(this.local,src,c,iw,ih);
       this.grade(canvas,this.local,c.master,w,h);
-    }else this.grade(canvas,src,c,iw,ih);
+    }else if(!direct)this.grade(canvas,src,c,iw,ih);
+    if(retro){
+      const image=retroFrame(direct?src:canvas,retro,w,h);
+      if(image)canvas.getContext("2d").drawImage(image,0,0,w,h);
+      else if(direct)this.grade(canvas,src,c,iw,ih);
+    }
     if(c.fade){
       const ctx=canvas.getContext("2d");
       ctx.save();ctx.globalAlpha=Math.abs(c.fade)/100;
@@ -198,8 +206,8 @@ class SoftFocus {
   }
 }
 
-function colorSliders(sliders,values,sync,display,readonly,meterRow){
-  for(const [key,ja,enLabel,min,max] of sceneColorControls){
+function colorSliders(sliders,values,sync,display,readonly,meterRow,{controls=sceneColorControls,keepZero=false}={}){
+  for(const [key,ja,enLabel,min,max] of controls){
     const row=el("div","color-control"),name=tr(ja,enLabel),label=el("label","",name);
     const slider=el("input"),number=el("input");
     slider.id="grade-"+key;label.htmlFor=slider.id;
@@ -213,7 +221,7 @@ function colorSliders(sliders,values,sync,display,readonly,meterRow){
     }
     function show(){slider.value=number.value=values[key]||0;}
     function change(n){
-      if(n)values[key]=n;else delete values[key];
+      if(n||keepZero)values[key]=n;else delete values[key];
       slider.value=n;display();
     }
     slider.oninput=()=>{change(slider.valueAsNumber);show();};
@@ -357,6 +365,7 @@ function sceneColorDialog(s,edit=null){
   const bottom=el("div","color-tools");bottom.append(mirrorLabel,reset,copy);sliders.append(bottom);
   if(edit){
     const use=el("label","color-flip");use.append(include,tr("全体カラーを適用する","Apply global color"));
+    if(edit.retro?.version)use.append(tr("（レトロを含む）"," (including Retro)"));
     clipEffectTabs(layout,sliders,use,fx,s.end-s.start-1,display,view.monitor.seek,readonly,meter,edit.cfg.fps);
   }
   replace(original);

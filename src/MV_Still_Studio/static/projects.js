@@ -77,24 +77,33 @@ function importSceneMedia(scene,kind) {
     if(isVideo&&cutinBoard)p.append(el("p","info",tr("動画は元の長さで取り込みます。","Imported clips retain their full length.")));
     const selected=()=>mapping.filter(row=>!folder||row.select.value);
     const summary=el("p","info");p.append(summary);
-    const commit=btn("",async()=>{
+    const submit=async adopt=>{
       const rows=selected();
       const outside=rows.some(row=>row.file.outside);
       const entries=rows.map(({file,select})=>({path:file.path,id:select.value}));
       if(entries.some(e=>!e.id)||new Set(entries.map(e=>e.id)).size!==entries.length)
         throw Error(tr("各ファイルに別々のシーンを指定してください。","Choose a distinct scene for each file."));
-      const result=await act("projects/media-import",{pid:projectId,kind,entries,fit:fit?.value||"hold",copy_outside:outside});
-      closeDlg();await refresh(true);toast(result.count+tr("件の候補を追加"," candidates added"));
-    },"primary");
+      commit.disabled=true;
+      if(choose)choose.disabled=true;
+      try{
+        const result=await act("projects/media-import",{pid:projectId,kind,entries,fit:fit?.value||"hold",copy_outside:outside,adopt});
+        closeDlg();await refresh(true);
+        toast(adopt?result.adopted+tr("件の開始画像を採用"," first frames adopted"):result.count+tr("件の候補を追加"," candidates added"));
+      }finally{update();}
+    };
+    const commit=btn("",()=>submit(false),"primary");
+    const choose=isVideo?null:btn(tr("登録して採用","Register and adopt"),()=>submit(true),"primary");
+    if(choose)choose.title=tr("指定した各シーンの開始画像に採用します。終了画像は変更しません。","Adopt as the first frame of each selected scene. Last frames stay unchanged.");
     const update=()=>{
       const rows=selected(),copies=rows.filter(row=>row.file.outside);
       summary.textContent=rows.length+" / "+files.length+tr(" 件を登録"," files to register")+
         (copies.length?" · "+tr("作品内にコピー ","Copy into project ")+(copies.reduce((n,row)=>n+row.file.bytes,0)/1048576).toFixed(2)+" MiB":"");
       commit.textContent=copies.length?tr("作品外の素材をコピーして登録","Copy outside files and register"):tr("候補に登録","Register candidates");
       commit.disabled=!rows.length;
+      if(choose)choose.disabled=!rows.length;
     };
     mapping.forEach(({select})=>select.onchange=update);update();
-    actions(p,btn(t("cancel"),closeDlg),commit);
+    actions(p,btn(t("cancel"),closeDlg),commit,...(choose?[choose]:[]));
   };
   actions(panel,btn(folder?tr("フォルダーを選ぶ…","Browse folders…"):tr("ファイルを選ぶ…","Browse files…"),async()=>{
     const result=await act("projects/browse",{pid:projectId,kind:folder?"media-folder":kind,language:en?"en":"ja"});

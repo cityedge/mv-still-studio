@@ -75,8 +75,16 @@ function previewPlan(cuts,fps=24) {
   for(let i=1;i<scenes.length;i++) if(scenes[i].start<scenes[i-1].end) invalid.push(scenes[i].id);
   return {scenes,invalid};
 }
+function retroActive(r){
+  return !!(r?.enabled&&r.strength&&((r.tone!=="none"&&r.tone_strength)||
+    r.aberration||r.halation||r.red_bleed||r.tape||r.tube||r.edge));
+}
+function globalGrade(color,retro){
+  if(retroActive(retro))return {...color,retro};
+  return Object.keys(color||{}).length?color:null;
+}
 function activeGlobalColor(edit){
-  return edit?.global_enabled!==false&&Object.keys(edit?.global_color||{}).length?edit.global_color:null;
+  return edit?.global_enabled===false?null:globalGrade(edit?.global_color,edit?.retro);
 }
 function effectLengths(e,span){
   const head=e.mode==="out"?0:e.inFrames,tail=e.mode==="in"?0:e.outFrames;

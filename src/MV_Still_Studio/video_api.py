@@ -161,7 +161,7 @@ def post(s,h,path,query,raw):
             return cut_edit.review(c,s.project(c,pid),body)
     if op in ("plan-confirm","boundary-shift","cut-change"):
         return cut_plan.save(s,pid,body,shift=op=="boundary-shift",structural=op=="cut-change")
-    if op in ("slow-info","slow-create","slow-cancel","slow-retry"):
+    if op in ("slow-info","slow-create","slow-half","slow-cancel","slow-retry"):
         return slow_motion.operation(s,pid,op,body)
     if op in ("edit-plan", "edit-save"):
         import edit_store

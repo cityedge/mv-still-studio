@@ -462,7 +462,7 @@ const editBoundary=(()=>{
         if(!result.isConnected||version!==token)return;
         result.replaceChildren();
         const names={convert:tr("全変換","Convert all"),still:tr("静止画","Still"),black:tr("黒画面","Black"),
-          color:tr("カラー","Color"),global_color:tr("全体カラー","Global color"),effects:tr("エフェクト","Effects"),
+          color:tr("カラー","Color"),global_color:tr("全体カラー","Global color"),retro:tr("レトロ","Retro"),effects:tr("エフェクト","Effects"),
           effect:tr("切替","Transition"),timing:tr("尺調整","Timing"),
           freeze:tr("静止","Hold"),format:tr("形式調整","Format")};
         const copies=data.items.filter(x=>!x.reasons.length).length;

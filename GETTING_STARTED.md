@@ -1,10 +1,10 @@
 # ZIPから最初の1シーンを作る
 
-対象は **MV Still Studio 3.2.1**（Windows 64ビット版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。制作スキルと相談して開始・終了画像を両方使う場合は、初回制作ZIPを読み込んでFLF2Vの手順に進んでください。[FLF2Vの手順](docs/user-manual/04-video.md#開始と終了を描き分けるflf2v) · [T2Vの操作](docs/user-manual/04-video.md) · [開発・検証環境](docs/user-manual/02-environment.md)
+対象は **MV Still Studio 3.3.0**（Windows 64ビット版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。制作スキルと相談して開始・終了画像を両方使う場合は、初回制作ZIPを読み込んでFLF2Vの手順に進んでください。[FLF2Vの手順](docs/user-manual/04-video.md#開始と終了を描き分けるflf2v) · [T2Vの操作](docs/user-manual/04-video.md) · [開発・検証環境](docs/user-manual/02-environment.md)
 
 これからPCを用意する方は、[環境構築　最小構成から標準構成まで](docs/user-manual/00-installation.md)から始めてください。この試運転では、同梱のカット表を使って朝の窓辺をQwen Image 2.1で描き、カーテンが揺れる4秒の動画をLTX 2.5で作ります。第1パスで動きを確認し、第2パスで768×384に仕上げ、音声付きの本番MP4を保存します。RTX 5060 Ti 16GBを基準にしています。
 
-最小構成には制作スキルも含まれます。[3.2.1のRelease](https://github.com/cityedge/mv-still-studio/releases/tag/v3.2.1) から、企画のみなら `plan-music-video.zip`、画像生成も相談したい場合は `mv-still-studio-workflow.zip` を選んでください。企画の初期値は「このチャットで作る」とLTX 2.3です。このガイドのローカル生成を試すときは、静止画にQwen Image 2.1、動画にLTX 2.5を指定します。ChatGPT・Codexそれぞれの追加手順と、最初に曲を渡す依頼例があります。[自分の曲で最初のMVを作る](docs/user-manual/quick-guide.md)
+最小構成には制作スキルも含まれます。[3.3.0のRelease](https://github.com/cityedge/mv-still-studio/releases/tag/v3.3.0) から、企画のみなら `plan-music-video.zip`、画像生成も相談したい場合は `mv-still-studio-workflow.zip` を選んでください。企画の初期値は「このチャットで作る」とLTX 2.3です。このガイドのローカル生成を試すときは、静止画にQwen Image 2.1、動画にLTX 2.5を指定します。ChatGPT・Codexそれぞれの追加手順と、最初に曲を渡す依頼例があります。[自分の曲で最初のMVを作る](docs/user-manual/quick-guide.md)
 
 **GPT Image 2.6で開始画像を作る場合**　手順1のあとに[APIキーを登録](docs/user-manual/00-installation.md#gpt-image-26で静止画を作る)します。手順2～3のうちQwen Image用のモデルと接続確認は省けます。手順4で作品を準備し、手順5の静止画生成では「画像の文・参照」でGPT Image 2.6を選び、[送信内容と料金](docs/user-manual/03-stills-and-preview.md#料金の目安と確認方法)を確認して1枚だけ試します。Studioから動画も生成する場合はLTX用のComfyUI・ノード・モデルが引き続き必要です。
 
@@ -82,6 +82,8 @@ ffprobe -version
 
 [![試運転の本番書き出し画面。「本番MP4 · 完了」の行で再生と保存先を選べる](docs/user-manual/images/final-export.png)](docs/user-manual/images/final-export.png)
 
+**レトロも試す場合**　[GPUとFFmpegを確認](docs/user-manual/02-environment.md#レトロとgpu処理の動作確認)してから、試運転の4秒の動画で [全体カラー → レトロ](docs/user-manual/05-upscale-and-export.md#フィルムやテレビの質感を付けて書き出す) を選び、設定を保存します。2本目は出力元を「保存したMV編集」、結合方法を「変換して結合」に切り替えて書き出し、1本目と見比べてください。
+
 ## 試運転が終わったら
 
 **WQHDや高速処理を使いたい場合**は、任意機能の `Install_EfRLFN.cmd` で既定のComfyUIにノードを追加します。[4倍モデルの配置・導入確認](docs/user-manual/MODEL_INVENTORY.md#efrlfn)を済ませると、シーン単位でも単体動画でもEfRLFNを選べます。
@@ -103,6 +105,8 @@ ffprobe -version
 | VRAM不足 | まず1シーン・候補1つで試します。動画生成設定で小さい本番サイズを選べます。8～12GBで動く範囲はモデル、量子化、尺・解像度に依存します。 |
 
 ## English quick start
+
+**Optional retro looks.** Preview requires WebGL 2. To export, use a Vulkan-capable GPU and driver plus an FFmpeg build with the libplacebo filter and Vulkan support. Choose the saved MV edit as your source and check output segments before exporting. If Retro cannot run, uncheck **Apply retro** and save. Your settings are retained. Standard color adjustments can run on the CPU.
 
 The **minimum setup** includes the planner skill, Studio, FFmpeg/ffprobe, ComfyUI, Qwen Image 2.1, LTX 2.5 (both passes), VideoHelperSuite and the bundled LTX nodes. For optional WQHD upscaling, run Install_EfRLFN.cmd, place the [4× model](docs/user-manual/MODEL_INVENTORY.md#efrlfn) in `models/upscale_models` and restart ComfyUI. The **standard setup** adds MSR, face repair, Demucs and both upscalers (Real-ESRGAN and Kandinsky fast). Other generation models, GGUF alternatives and detailed diagnostics are **optional**. [Installation and model downloads](docs/user-manual/00-installation.md)
 

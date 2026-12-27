@@ -1,5 +1,22 @@
 "use strict";
 
+function firstHalfButton(clip){
+  const b=btn(tr("前半1/2クリップを生成","Slow first half to 0.5×"),async()=>{
+    const owner=pid;
+    await V("slow-half",{job:clip.job,kind:"final"});
+    if(owner!==pid)return;
+    if(b.isConnected)closeDlg();
+    await refresh(true);
+    toast(tr("前半を0.5倍速にした完成候補を予約しました","Queued a half-speed first half as a final candidate"));
+  });
+  b.disabled=!!(state.project?.readonly||clip.stale||clip.short||clip.fps!==state.video.cfg.fps);
+  b.title=state.project?.readonly?tr("読み取り専用です","Read-only project"):
+    b.disabled?tr("現在の尺・音源・FPSで使える2パス完成動画を選んでください。","Choose a two-pass final with current timing, audio and FPS."):
+    tr("映像の前半をコマ補間で0.5倍速にし、同じ尺の完成候補をこのシーンに追加します。音声と採用は変わりません。",
+      "Interpolate the first half at 0.5× as a new final of the same length in this scene. Keeps audio and the current selection.");
+  return b;
+}
+
 function slowButton(clip,kind="final"){
   const b=btn(tr("スロー動画を作成","Create slow motion"),async()=>{
     const source={job:clip.job,kind},owner=pid;
@@ -7,6 +24,7 @@ function slowButton(clip,kind="final"){
     if(owner===pid&&b.isConnected&&$("dialog").open)clipRangeDialog(source,info);
   });
   b.disabled=!!state.project?.readonly;
+  b.title=tr("区間を指定して、別のカットインを作成します。","Select a range to create a separate cut-in.");
   return b;
 }
 
@@ -200,13 +218,16 @@ function clipRangeDialog(source,info,usage=false){
 
 function slowClipDialog(scene,clip){
   const r=clip.slow,p=openDlg(scene.id+" · "+modeName("slow"));
+  const duration=r.first_half?r.frames/r.fps:clip.cutin_ms/1000;
   videoDetailProgress(p,scene,clip,"clips");
   if(clip.status==="done")mediaPlayer(p,videoSrc(clip.job));
   p.append(el("p","info",r.cut+" · "+(r.kind==="upscale"?tr("超解像","Upscaled"):tr("完成動画","Final"))+
-    " · …"+r.job.slice(-8)+" · "+(r.start+1)+"–"+r.end+" f → "+(clip.cutin_ms/1000).toFixed(3)+" s · "+r.fps+" fps"+
+    " · …"+r.job.slice(-8)+" · "+(r.start+1)+"–"+r.end+" f → "+duration.toFixed(3)+" s · "+r.fps+" fps"+
+    (r.first_half?tr(" · 前半1/2・コマ補間"," · First half, interpolated"):"")+
     (r.fit?tr(" · 元のシーン尺"," · Matched scene length"):"")));
   if(clip.status==="done"){
-    actions(p,candidateDeleteButton("video",clip),slowButton(clip),faceRepairButton(scene,clip));return;
+    actions(p,candidateDeleteButton("video",clip),...(r.first_half?[lastFrameButton(scene,clip)]:[]),
+      slowButton(clip),faceRepairButton(scene,clip));return;
   }
   const pending=["queued","running"].includes(clip.status);
   if(!pending)p.append(el("p","warn",clip.detail||t(clip.status)));
