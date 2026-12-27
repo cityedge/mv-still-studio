@@ -38,11 +38,13 @@ function visibleCandidates(scene,mode,sort,filter) {
 }
 function previewSource(scene) {
   if(scene.preview_source)return scene.preview_source;
-  const still=!scene.t2v&&orderedStills(scene).find(x=>x.image&&(x.job===scene.chosen||(x.still_role!=="end"&&x.job!==scene.end_chosen)));
+  const still=!scene.t2v&&orderedStills(scene).find(x=>x.image&&!x.missing_file&&(x.job===scene.chosen||(x.still_role!=="end"&&x.job!==scene.end_chosen)));
   const image=still?"/img/"+still.image:"";
   for(const mode of ["upscale","final","draft","rough"]) {
-    const items=(mode==="upscale"?scene.upscales||[]:(scene.clips||[]).filter(x=>x.mode===mode)).filter(x=>x.status==="done"&&!x.short&&!x.missing_file&&!(x.stale&&(x.external||x.imported_source)));
+    const group=mode==="upscale"?scene.upscales||[]:(scene.clips||[]).filter(x=>x.mode===mode);
     const chosen=scene[mode==="upscale"?"upscaled":mode];
+    if(mode!=="upscale"&&group.some(x=>x.job===chosen&&x.missing_file))continue;
+    const items=group.filter(x=>x.status==="done"&&!x.short&&!x.missing_file&&!(x.stale&&(x.external||x.imported_source)));
     const video=items.find(x=>x.job===chosen)||items[0];
     if(video)return {kind:"video",url:(mode==="upscale"?"/upscaled/":"/videos/")+video.job+".mp4",
       job:video.job,mode,...(video.handles?{handles:video.handles}:{}),...(video.external?{external:video.external}:{}),...(video.timing_fit?{timing_fit:video.timing_fit}:{}),stale:!!video.stale,fallback:image};
@@ -58,7 +60,7 @@ function previewPlan(cuts,fps=24) {
     if(s.f.start_ms==null||s.f.end_ms==null||s.f.start_ms===""||s.f.end_ms===""||!Number.isFinite(a)||!Number.isFinite(b)||a<0||b<=a) {invalid.push(s.id);continue;}
     const start=frame(a)/fps,end=frame(b)/fps;
     if(end<=start) {invalid.push(s.id);continue;}
-    const still=!s.t2v&&orderedStills(s).find(x=>x.image&&(x.job===s.chosen||(x.still_role!=="end"&&x.job!==s.end_chosen)));
+    const still=!s.t2v&&orderedStills(s).find(x=>x.image&&!x.missing_file&&(x.job===s.chosen||(x.still_role!=="end"&&x.job!==s.end_chosen)));
     const source=previewSource(s);
     let thumbnail="";
     if(still) thumbnail="/thumb/"+still.image;

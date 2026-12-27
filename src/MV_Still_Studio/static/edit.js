@@ -223,7 +223,7 @@ function footageEntries(soloJob="",scenes=allScenes()){
     for(const job of soloJob?[soloJob]:[scene.upscaled,scene.final]){
       if(!job)continue;
       const item=videos.find(x=>x.job===job&&x.status==="done"&&!x.missing_file);
-      if(!item)continue;
+      if(!item||(item.kind==="upscale"&&(item.short||item.stale)))continue;
       const up=item.kind==="upscale",mode=up?"upscale":item.mode;
       entries.push({scene,mode,label:modeName(item.slow?"slow":item.generation_method||mode),job,adopted:job===scene[up?"upscaled":mode],
         url:(up?"/upscaled/":"/videos/")+job+".mp4"});

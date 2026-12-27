@@ -13,6 +13,15 @@ import timeline
 import video_format
 
 
+def _stale_fits(c, pid, latest):
+    """Exclude stale baked frames even when the selected job ID hasn't changed."""
+    import postprocess
+    rows = c.execute("""SELECT p.* FROM post_jobs p JOIN cuts s ON s.pid=p.pid AND s.id=p.cut
+        WHERE p.pid=? AND p.kind='clip' AND p.status='done' AND (? OR p.job=s.upscale_pick)
+        AND json_type(p.snap,'$.timeline') IS NOT NULL""",(pid,latest))
+    return {row["job"]:row["source"] for row in rows if not postprocess.valid_result(c,pid,row)}
+
+
 def _candidates(c, pid, latest):
     groups = defaultdict(list)
     for table, mode, test in (
@@ -64,14 +73,13 @@ def _read(c, pid, paths, mode, job, provisional, window, fps, audio):
     external = parent.get("external")
     if not external and (parent.get("audio")!=audio or parent.get("config",{}).get("fps")!=fps):
         return None
-    remap = json.loads(row["timing_fit"]) if "timing_fit" in row.keys() and row["timing_fit"] else None
+    remap = boundary_timing.mapping(row,snap)
     natural = reference = window
     if remap:
         if (remap.get("short") or remap["fps"]!=fps or remap.get("audio",audio)!=audio or tuple(remap["target"])!=window):
             return None
         reference = tuple(remap["origin"])
-        if remap.get("keep_end"):
-            natural=(window[0],reference[1])
+        natural = tuple(boundary_timing.processing_window(remap))
     elif upscale and snap.get("source_window"):
         fitted = snap["source_window"]
         if fitted["fps"]!=fps or tuple(fitted["target"])!=window:
@@ -136,6 +144,10 @@ def read_material(c, pid, paths, edit, job):
         window = et._window(*guide_ms(edit, scene), edit.fps)
     stage = "image" if image else video["mode"] if video else "upscale"
     snap = json.loads(image["snapshot"] if image else row["snap"]) or {}
+    if post and edit.automatic and snap.get("timeline"):
+        import postprocess
+        if not postprocess.valid_result(c,pid,post):
+            raise ValueError("超解像の元動画・タイミングを確認 / Check upscale source and timing")
     if not timing and not image:
         original=snap
         if post and not snap.get("source_window"):
@@ -180,10 +192,26 @@ def adopted(c,pid,scene,src):
 
 def _sleep(p, problem=""):
     empty = et.Source("", "empty", "", None, (), p.source.reference)
-    return replace(p, source=empty, dormant=True, pending=problem, provisional=False)
+    # Dropping the file reference must not forget which take supplied an
+    # already approved hold/loop. Repeated refreshes can sleep the slot again.
+    resume = p.resume_fit_job if p.dormant else (p.source.job if p.source.fit else "")
+    return replace(p, source=empty, dormant=True, pending=problem, provisional=False, resume_fit_job=resume)
 
 
-def _free_choices(c, pid, paths, edit, layers):
+def _replacement_bounds(previous, updated, fps, stale):
+    """A fit change may reuse an existing padded span, never extend another take."""
+    lo, hi = et.bounds(updated,fps)
+    src = updated.source
+    old = previous.source
+    if src.fit and (old.job==src.job or stale.get(old.job)==src.job
+                    or previous.dormant and previous.resume_fit_job==src.job):
+        a,b = et.frames(previous,fps)
+        offset = previous.source_in + old.reference[0] - src.reference[0]
+        lo, hi = min(lo,offset), max(hi,offset+b-a)
+    return lo,hi
+
+
+def _free_choices(c, pid, paths, edit, layers, stale):
     """Keep the timeline window and the source IN, including while no pick exists.
 
     A free placement has no song sync point. Its source may be a cut-in with no
@@ -191,20 +219,22 @@ def _free_choices(c, pid, paths, edit, layers):
     """
     if not any(not p.sync and not p.pinned for p in layers):
         return layers
-    picks = {cid:(up,final) for cid,up,final in c.execute(
-        "SELECT id,upscale_pick,final_pick FROM cuts WHERE pid=?", (pid,))}
+    picks = {cid:(up,final,fit) for cid,up,final,fit in c.execute(
+        """SELECT s.id,s.upscale_pick,s.final_pick,json_extract(v.snap,'$.external.fit')
+        FROM cuts s LEFT JOIN clips v ON v.pid=s.pid AND v.job=s.final_pick WHERE s.pid=?""", (pid,))}
     cache = {}
 
     def follow(p):
         if p.sync or p.pinned:
             return p
-        up, final = picks.get(p.scene,(None,None))
+        up, final, fit = picks.get(p.scene,(None,None,None))
         problem = ""
         for job in (None if p.final_only else up, final):
-            if not job:
+            if not job or job in stale:
                 continue
             if job == p.source.job and not p.dormant and paths.resolve(p.source.path).is_file():
-                return replace(p,pending=problem,provisional=False)
+                source = replace(p.source,fit=fit) if job==final and fit else p.source
+                return replace(p,source=source,pending=problem,provisional=False)
             if job not in cache:
                 try:
                     cache[job] = read_material(c,pid,paths,edit,job)
@@ -215,9 +245,9 @@ def _free_choices(c, pid, paths, edit, layers):
                 problem = "採用素材を確認 / Check adopted footage"
                 continue
             offset = p.source_in + p.source.reference[0] - src.reference[0]
-            updated = replace(p,source=src,source_in=offset,dormant=False,pending=problem,provisional=False)
+            updated = replace(p,source=src,source_in=offset,dormant=False,pending=problem,provisional=False,resume_fit_job="")
             a,b = et.frames(updated,edit.fps)
-            lo,hi = et.bounds(updated,edit.fps)
+            lo,hi = _replacement_bounds(p,updated,edit.fps,stale)
             if lo <= offset and offset+b-a <= hi:
                 return updated
             problem = "尺不足 / Trim outside new source"
@@ -226,7 +256,7 @@ def _free_choices(c, pid, paths, edit, layers):
     return tuple(map(follow,layers))
 
 
-def _follow(p, found, provisional, start, end, fps, total, problem):
+def _follow(p, found, provisional, start, end, fps, total, problem, stale):
     if not found:
         if p.source.job and problem and not p.dormant:
             return replace(p, pending=problem)
@@ -240,7 +270,7 @@ def _follow(p, found, provisional, start, end, fps, total, problem):
     trims = p.trim_ms()
     updated = et.synchronized(p.id,p.scene,src,point,trims,fps,p.color)
     left,right = et.frames(updated,fps)
-    lo,hi = et.bounds(updated,fps)
+    lo,hi = _replacement_bounds(p,updated,fps,stale)
     if (not 0 <= left < right <= total or src.stage!="image" and (
             trims[0] is not None and updated.source_in < lo or
             trims[1] is not None and updated.source_in+right-left > hi)):
@@ -249,7 +279,9 @@ def _follow(p, found, provisional, start, end, fps, total, problem):
                    effects=p.effects, skip_global=p.skip_global, final_only=p.final_only)
 
 
-def resolve(c, pid, paths, guides, placements, fps, audio, duration, latest):
+def resolve(c, pid, paths, guides, placements, fps, audio, duration, latest, *, stale=None):
+    if stale is None:
+        stale = _stale_fits(c,pid,latest)
     by_scene = {p.scene:p for p in placements if p.sync}
     wanted = {}
     total = round(duration*fps)
@@ -265,7 +297,7 @@ def resolve(c, pid, paths, guides, placements, fps, audio, duration, latest):
             wanted[cid] = (start,end,window)
     choices, errors = {}, {}
     for cid, mode, job, provisional in _candidates(c,pid,latest):
-        if cid not in wanted or cid in choices:
+        if cid not in wanted or cid in choices or job in stale:
             continue
         if by_scene[cid].final_only and (mode!="final" or provisional):
             continue
@@ -279,11 +311,11 @@ def resolve(c, pid, paths, guides, placements, fps, audio, duration, latest):
         previous = by_scene[cid]
         if previous.provisional and not latest and not previous.pending:
             previous = _sleep(previous)
-        updated = _follow(previous,found,provisional,start,end,fps,total,errors.get(cid,""))
+        updated = _follow(previous,found,provisional,start,end,fps,total,errors.get(cid,""),stale)
         if updated.pending and updated.source.job:
             # An old take held for comparison is not a fixed reference. It may
             # already be gone when undo restores the previous trim.
-            if not paths.resolve(updated.source.path).is_file():
+            if updated.source.job in stale or not paths.resolve(updated.source.path).is_file():
                 updated = _sleep(updated,updated.pending)
             elif not adopted(c,pid,cid,updated.source):
                 updated = replace(updated,provisional=True)
@@ -304,5 +336,6 @@ def refresh(c, pid, paths, edit):
         return replace(edit,placements=tuple(replace(p,pending="原曲・FPS変更 / Song or FPS changed")
                        if p.sync and not p.pinned else p for p in edit.placements))
     guides = tuple((cue["id"],int(cue["start"]),int(cue["end"])) for cue in timeline.load(c,pid)[0])
-    layers = resolve(c,pid,paths,guides,edit.placements,edit.fps,audio,edit.duration,edit.latest)
-    return replace(edit,guides=guides,placements=_free_choices(c,pid,paths,edit,layers))
+    stale = _stale_fits(c,pid,edit.latest)
+    layers = resolve(c,pid,paths,guides,edit.placements,edit.fps,audio,edit.duration,edit.latest,stale=stale)
+    return replace(edit,guides=guides,placements=_free_choices(c,pid,paths,edit,layers,stale))

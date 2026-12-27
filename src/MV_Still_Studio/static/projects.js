@@ -24,6 +24,10 @@ function folderAssignments(files,scenes) {
     const stem=file.name.replace(/\.[^.]*$/,"").normalize("NFKC").toLowerCase();
     const tokens=stem.split(/[^a-z0-9]+/);
     let matches=scenes.filter(s=>s.id.toLowerCase()===stem||tokens.includes(s.id.toLowerCase()));
+    // After a merge or split a retired ID's digits can be another scene's number.
+    if(tokens.some(token=>/^(?:c|ki)\d+$/.test(token)&&!matches.some(s=>s.id.toLowerCase()===token))){
+      return {id:"",reason:"unmatched"};
+    }
     const numbers=stem.match(/\d+/g)||[];
     const labeled=[...stem.matchAll(/(?:^|[^a-z0-9])(?:scene|cut|c)[_ -]*(\d+)(?![a-z0-9])/g)].map(m=>m[1]);
     const candidates=labeled.length?labeled:numbers;

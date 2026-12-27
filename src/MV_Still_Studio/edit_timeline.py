@@ -62,6 +62,7 @@ class Placement:
     effects: tuple = ()
     effect_window: tuple = ()  # Resolved spans keep the original trimmed interval.
     final_only: bool = False  # Follow the final pick even when an upscale is adopted.
+    resume_fit_job: str = ""  # Dormant import identity only. Never a playable or protected file.
 
     def source_at(self, frame, fps):
         if self.sync:

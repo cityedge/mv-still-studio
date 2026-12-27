@@ -29,7 +29,7 @@ const words = {
   import: ["プロンプトを読み込む", "Import prompts"],
   export: ["採用画像を書き出す", "Export chosen"],
   chooseLatest: ["最新画像をまとめて採用", "Adopt latest images"],
-  latestChosen: ["シーンで最新画像を採用しました", " scenes updated with their latest still"],
+  latestChosen: ["シーンで画像を採用しました", " scenes updated with available stills"],
   empty: ["スキルの制作セットから始める", "Start with the skill's planning ZIP"],
   emptytext: ["ZIPを選ぶとカット表・MV用SRT・シーンの参照画像をまとめて登録できます。", "Load the cut sheet, MV SRT and scene references together."],
   first: ["初回制作ZIPを読み込む", "Import planning ZIP"],
@@ -578,7 +578,7 @@ function draw() {
   $("loaded").hidden = !hasScenes;
   $("refs").disabled = !pid;
   $("export").disabled = !allScenes().some(s=>(!s.f.cutin_ms||s.f.cutin_plan)&&(s.chosen||s.t2v));
-  $("chooseLatest").disabled = !boardScenes().some(s => !s.t2v && s.takes.some(x => x.image && (x.status==="done" || x.external_path || x.cutin_input) &&
+  $("chooseLatest").disabled = !boardScenes().some(s => !s.t2v && s.takes.some(x => x.image && !x.missing_file && (x.status==="done" || x.external_path || x.cutin_input) &&
     (x.still_role==="end" ? s.flf2v && !s.end_chosen && x.job!==s.chosen : !s.chosen && x.job!==s.end_chosen)));
   $("allrun").disabled = !boardScenes().some(s=>!s.t2v);
   if(boardScenes().some(s=>s.t2v)) $("allrun").textContent=tr("画像を使う全シーンを生成","Generate all scenes using stills");
@@ -725,7 +725,9 @@ function tile(s, tk, simple=false) {
   const selected = s.chosen === tk.job,
     box = el("div", "tile still-card " + (selected || s.end_chosen===tk.job ? "chosen " : "") + tk.status);
   const open=()=>inspect(s,tk);
-  if (tk.image) {
+  if (tk.missing_file) {
+    box.append(btn(tr("画像なし · 詳細","Image missing · Details"),open,simple?"candidate-open":"pending"));
+  } else if (tk.image) {
     box.append(candidatePreview(simple,t("fullsize"),open,()=>{
       const im=el("img");
       im.src=mediaURL("/thumb/"+tk.image);
@@ -765,6 +767,10 @@ function tile(s, tk, simple=false) {
     const start=choiceButton(selected,()=>pick(s,tk));
     start.textContent=(selected?"✓ ":"")+tr("開始に採用","Use as first");
     const end=btn((s.end_chosen===tk.job?"✓ ":"")+tr("終了に採用","Use as last"),()=>pick(s,tk,"end"));
+    if(tk.missing_file){
+      start.disabled=!selected;
+      end.disabled=s.end_chosen!==tk.job;
+    }
     if(s.flf2v || s.end_chosen===tk.job)foot.append(start,end);
     else if(tk.still_role==="end")foot.append(end,stillMenu(tr("採用先","Choose role"),[start]));
     else foot.append(start,stillMenu(tr("採用先","Choose role"),[end]));
@@ -775,7 +781,7 @@ function tile(s, tk, simple=false) {
     info.title = text;
     box.append(info);
   }
-  if (tk.image) {
+  if (tk.image&&!tk.missing_file) {
     const actions = el("div", "still-actions");
     actions.append(...draftButtons(s,tk));
     box.append(actions);
@@ -877,7 +883,9 @@ function editStillDialog(s,tk) {
 async function inspect(s, tk) {
   const p = openDlg(s.id + " · " + takeNo(s, tk));
   if(tk.status==="queued")videoDetailProgress(p,s,tk,"takes");
-  if (tk.image) {
+  if (tk.missing_file) {
+    p.append(el("p","warn",tr("画像ファイルが見つかりません","Image file missing")));
+  } else if (tk.image) {
     stillPreview(p,s,tk);
     if(!state.project?.readonly && ["done","imported"].includes(tk.status))
       actions(p,btn(tr("この画像を修正…","Edit this image…"),()=>editStillDialog(s,tk)));
@@ -923,6 +931,7 @@ async function inspect(s, tk) {
     closeDlg();
   }));
   if (tk.image) for (const [role,key,label] of [["start","chosen",tr("開始に採用","Use as first")],["end","end_chosen",tr("終了に採用","Use as last")]]) {
+    if(tk.missing_file&&s[key]!==tk.job)continue;
     buttons.push(btn((s[key]===tk.job?"✓ ":"")+label,async()=>{await pick(s,tk,role);closeDlg();}));
   }
   actions(p, ...buttons);
@@ -1326,7 +1335,10 @@ $("chooseLatest").onclick = () => perform(async () => {
   try {
     const result = await act("choose-latest",cutinBoard?{cutins:true}:{});
     await refresh(true);
-    toast(result.count + t("latestChosen"));
+    const summary=[result.count + t("latestChosen")];
+    if(result.fallback)summary.push(tr("ファイル不足で以前の候補を採用 ","Missing files, used earlier takes ")+result.fallback);
+    if(result.unavailable)summary.push(tr("画像が見つからず未採用 ","No file available, skipped ")+result.unavailable);
+    toast(summary.join(" · "));
   } catch (error) {
     draw();
     throw error;

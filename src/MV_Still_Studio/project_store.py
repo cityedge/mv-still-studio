@@ -187,13 +187,13 @@ class Project:
         temp.write_bytes(data); os.replace(temp, target)
         return self.paths.relative(target)
 
-    def missing(self, c, edit_master=None):
-        result = []
-        from external_media import candidate_path
-        paths = [candidate_path(self.paths,"images",r[0],r[1]) for r in c.execute("SELECT image,snapshot FROM takes WHERE image IS NOT NULL AND status IN ('done','imported')")]
-        paths += [self.paths/"refs"/r[0] for r in c.execute("SELECT blob FROM refs")]
+    def missing(self, c, edit_master=None, candidates=None):
+        if candidates is None:
+            from external_media import missing_candidates
+            candidates = missing_candidates(c, self.paths, self.id)
+        result = [self.paths.relative(p) for p in candidates.values()]
+        paths = [self.paths/"refs"/r[0] for r in c.execute("SELECT blob FROM refs")]
         paths += [self.paths/"audio"/r[0] for r in c.execute("SELECT audio FROM motion_projects WHERE audio != ''")]
-        paths += [candidate_path(self.paths,"videos",r[0]+".mp4",r[1]) for r in c.execute("SELECT job,snap FROM clips WHERE status='done'")]
         paths += [self.paths.resolve(r[0]) for r in c.execute("SELECT cache FROM clips WHERE cache != '' AND status!='deleted'")]
         paths += [self.paths/"upscaled"/(r[0]+".mp4") for r in c.execute("SELECT job FROM post_jobs WHERE status='done'")]
         # Replacing the generation song leaves the editor on its own master.
@@ -498,8 +498,8 @@ class Manager:
         with source.connection() as c, closing(sqlite3.connect(dbpath)) as copy: c.backup(copy)
         new_id=uuid.uuid4().hex
         with closing(sqlite3.connect(dbpath)) as c:
-            for table in ("projects","cuts","refs","takes","motion_projects","timelines","cut_plans","clips","exports","post_jobs","post_config","vocal_stems"):
-                if table=="cut_plans" and not c.execute("SELECT 1 FROM sqlite_master WHERE name='cut_plans'").fetchone():
+            for table in ("projects","cuts","refs","takes","motion_projects","timelines","cut_plans","clips","exports","post_jobs","post_config","vocal_stems","video_queue_policy"):
+                if table in ("cut_plans","video_queue_policy") and not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
                     continue  # Copying a read-only older project without schema setup.
                 column="id" if table=="projects" else "pid"
                 c.execute("UPDATE "+table+" SET "+column+"=? WHERE "+column+"=?",(new_id,source.id))

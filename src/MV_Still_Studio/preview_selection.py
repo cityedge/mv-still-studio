@@ -18,7 +18,7 @@ def ordered(items, pick, latest):
 def source(scene):
     stills=[] if scene.get("t2v") else list(reversed(scene.get("takes",[])))
     stills.sort(key=lambda item:item["job"]!=scene.get("chosen"))
-    still=next((item for item in stills if item.get("image") and (item["job"]==scene.get("chosen") or
+    still=next((item for item in stills if item.get("image") and not item.get("missing_file") and (item["job"]==scene.get("chosen") or
                 (item.get("still_role")!="end" and item["job"]!=scene.get("end_chosen")))),None)
     image="/img/"+still["image"] if still else ""
     # Candidate arrays are newest first. Finish stage outranks creation time;
@@ -27,6 +27,9 @@ def source(scene):
         pick="upscaled" if mode=="upscale" else mode
         prefix="/upscaled/" if mode=="upscale" else "/videos/"
         group=scene.get("upscales",[]) if mode=="upscale" else [v for v in scene.get("clips",[]) if v.get("mode")==mode]
+        # A missing adopted take is not permission to substitute another performance.
+        if mode!="upscale" and any(v["job"]==scene.get(pick) and v.get("missing_file") for v in group):
+            continue
         completed=[item for item in group if item["status"]=="done" and not item.get("missing_file") and not item.get("short")
                    and not (item.get("stale") and (item.get("external") or item.get("imported_source")))]
         video=next(ordered(completed,scene.get(pick),True),None)

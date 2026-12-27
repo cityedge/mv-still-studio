@@ -185,12 +185,23 @@ def timing_changed(parent,settings,fields,cfg,audio):
             current=boundary_timing.window(fields,cfg["fps"])
         except (KeyError,TypeError,ValueError):
             return True
-        if cfg["fps"]!=window["fps"] or current!=window["target"]:return True
+        actual=boundary_timing.processing_window(window)
+        if cfg["fps"]!=window["fps"] or current not in (window["target"],actual):return True
+        if boundary_timing.truncated_extension(settings):return True
         if parent.get("external"):
             return settings["timeline"]["fit"]!=parent["external"]["fit"]
         fields=boundary_timing.origin_fields(fields,window)
     if parent.get("external"):
-        try: return settings.get("timeline")!=import_timing(fields,cfg,parent["external"])
+        try:
+            expected=import_timing(fields,cfg,parent["external"])
+            baked=settings.get("timeline")
+            # A cut-in has no song interval to fill. Its own length limits the
+            # default range on insertion. Existing placements check their trims.
+            if "cutin_ms" in fields and isinstance(baked,dict):
+                frames=baked.get("frames")
+                if type(frames) is int and 0<frames<expected["frames"]:
+                    expected["frames"]=frames
+            return baked!=expected
         except (ValueError,KeyError,TypeError): return True
     return motion.stale(parent,fields,cfg,audio)
 
@@ -249,8 +260,11 @@ def enqueue(s,c,pid,entries):
         path=external_media.candidate_path(s.DATA,"videos",source+".mp4",parent)
         asset=parent.get("external")
         if asset or fit:
-            timing=(dict(frames=fit["target"][1]-fit["target"][0],fps=cfg["fps"],fit=asset["fit"] if asset else "hold")
-                    if fit else import_timing(fields,cfg,asset))
+            if fit:
+                a,b=boundary_timing.processing_window(fit)
+                timing=dict(frames=b-a,fps=cfg["fps"],fit=asset["fit"] if asset else "hold")
+            else:
+                timing=import_timing(fields,cfg,asset)
             info=media.video_info(path)
             w,h=media.display_size(info)
             fitted={**info,"width":w,"height":h,"side_data_list":[],"sample_aspect_ratio":"1:1",
@@ -317,8 +331,8 @@ def render(s,row):
                                       snap.get("source_window"),handles=snap.get("source_handles"))
             audio_args=["-an"]
             if snap.get("song"):
-                a,b=snap["source_window"]["target"]
-                media.ltx_audio(s.DATA/"audio"/snap["song"],work,a,b,timing["fps"],0,0,playback_only=True)
+                a=snap["source_window"]["target"][0]
+                media.ltx_audio(s.DATA/"audio"/snap["song"],work,a,a+timing["frames"],timing["fps"],0,0,playback_only=True)
                 inputs.extend(["-i",work/"scene.wav"])
                 audio_args=["-map","1:a:0","-c:a","aac"]
             fitted=work/"timeline.mp4"
@@ -390,7 +404,7 @@ def decorate(c,pid,cuts,root):
             "detail":row["detail"],"elapsed_ms":row["elapsed_ms"],"size":snap["size"],"model":snap.get("model",upscale.MODEL),
             "framing":upscale.job_framing(snap),
             "quality":snap.get("quality",DEFAULT_QUALITY),
-            "missing_file":missing_file,"short":boundary_timing.insufficient(row),
+            "missing_file":missing_file,"short":boundary_timing.insufficient(row) or boundary_timing.truncated_extension(snap),
             "stale":missing_file or boundary_timing.insufficient(row) or not parent or timing_changed(parent,snap,original,cfg,audio)})
     for cut in cuts:
         record=c.execute('SELECT * FROM cuts WHERE pid=? AND id=?',(pid,cut['id'])).fetchone()

@@ -21,10 +21,38 @@ def window(fields,fps):
     return [time_to_frame(fields[k],fps) for k in ("start_ms","end_ms")]
 
 
+def processing_window(mapping):
+    """Use the shifted IN, but keep an explicitly retained take's actual OUT."""
+    start,end=mapping["target"]
+    return [start,mapping["origin"][1] if mapping.get("keep_end") else end]
+
+
+def truncated_extension(snap):
+    """An older fitted upscale may have baked only the guide, losing the tail."""
+    window=snap.get("source_window")
+    if not window or not window.get("keep_end"):
+        return False
+    start,end=processing_window(window)
+    return snap["timeline"]["frames"]!=end-start
+
+
+def mapping(row,snap=None):
+    if "timing_fit" in row.keys() and row["timing_fit"]:
+        return json.loads(row["timing_fit"])
+    # A fitted upscale starts at the baked IN. Its parent's IN must not be
+    # applied a second time. Keep the guide separate for direct scene joins.
+    if "kind" in row.keys() and row["kind"]=="clip" and "snap" in row.keys():
+        snap=snap or json.loads(row["snap"])
+        window=snap.get("source_window")
+        if window and window.get("keep_end") and not truncated_extension(snap):
+            return {**window,"origin":processing_window(window)}
+    return None
+
+
 def fit(row,fields,cfg,audio):
-    if "timing_fit" not in row.keys() or not row["timing_fit"]:
+    saved=mapping(row)
+    if not saved:
         return None
-    saved=json.loads(row["timing_fit"])
     try:
         target=window(fields,cfg["fps"])
     except (KeyError,ValueError,TypeError):
@@ -53,9 +81,10 @@ def remaps(c,pid,cid,fields,target,cfg,audio,*,merge=False,keep=None):
             parent=snap if table=="clips" else postprocess.source_snapshot(c,pid,row)
             if not parent:continue
             previous=fit(row,fields,cfg,audio)
-            full=not parent.get("external") and not snap.get("source_window")
+            baked=snap.get("source_window")
+            full=not parent.get("external") and (not baked or baked.get("keep_end"))
             origin=previous["origin"] if previous else current
-            if not previous and full and "a" in parent and "b" in parent:
+            if not previous and full and not baked and "a" in parent and "b" in parent:
                 origin=[parent["a"],parent["b"]]
             check_fields=origin_fields(fields,previous)
             if table=="post_jobs":

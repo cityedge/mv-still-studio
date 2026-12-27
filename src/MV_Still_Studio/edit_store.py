@@ -47,6 +47,8 @@ def encode(edit, policy, labels):
         if p.fill or not p.id or p.id in timing or "~" in p.id or p.id.startswith("gap-"):
             raise ValueError("編集用の配置IDを確認 / Invalid persistent placement ID")
         timing[p.id] = dict(source=asdict(p.source), sync=asdict(p.sync) if p.sync else None)
+        if p.dormant and p.resume_fit_job:
+            timing[p.id]["resume_fit_job"] = p.resume_fit_job
         item = dict(id=p.id, scene=p.scene, color=p.color)
         if p.effects:
             item["effects"] = {k:dict(v) for k,v in p.effects}
@@ -102,6 +104,8 @@ def _placements(data, version):
         source, sync = _source(record["source"]), record["sync"]
         color = _pairs(item["color"])
         flags = {field:item[field] for field in FLAGS if field in item}
+        if flags.get("dormant"):
+            flags["resume_fit_job"] = record.get("resume_fit_job","")
         flags["effects"] = scene_color.effects(item.get("effects",{}))
         if item["mode"] == "free" and sync is None:
             yield et.Placement(key, item["scene"], source, item["start_ms"], item["end_ms"], item["source_in"], color, **flags)

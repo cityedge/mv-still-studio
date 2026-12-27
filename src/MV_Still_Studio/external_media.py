@@ -27,6 +27,20 @@ def candidate_path(root, folder, filename, snapshot):
     return root / folder / filename
 
 
+def missing_candidates(c, root, pid):
+    """Share one file check between the board, preview selection and missing-assets list."""
+    missing = {}
+    for folder, query in (
+        ("images", "SELECT job,image,snapshot FROM takes WHERE pid=? AND image IS NOT NULL AND status IN ('done','imported')"),
+        ("videos", "SELECT job,job||'.mp4',snap FROM clips WHERE pid=? AND status='done'"),
+    ):
+        for job, name, snapshot in c.execute(query, (pid,)):
+            path = candidate_path(root, folder, name, snapshot)
+            if not path.is_file():
+                missing[folder, job] = path
+    return missing
+
+
 def frame_guide(root, snap, key, draft_job=None):
     relative = snap.get(key + "_external")
     if not relative:

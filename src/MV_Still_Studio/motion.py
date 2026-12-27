@@ -505,7 +505,7 @@ def queue_policy(c,pid):
     return "auto"
 
 
-def decorate(c,pid,cuts,root):
+def decorate(c,pid,cuts,root,missing_candidates):
     cfg,audio,name=project(c,pid)
     stem_state=vocal_stems.status(c,pid,audio,root)
     cues,path,rev,undo=timeline.load(c,pid)
@@ -537,6 +537,8 @@ def decorate(c,pid,cuts,root):
         snap=json.loads(r["snap"])
         s=by_id[r["cut"]]
         card={"job":r["job"],"mode":r["mode"],"status":r["status"],"created_us":(r["created"] or 0)//1000}
+        if ("videos",r["job"]) in missing_candidates:
+            card["missing_file"]=True
         if "cutin_ms" in snap:
             card.update(cutin_ms=snap["cutin_ms"],length_changed=length_changed(snap,s["f"],cfg))
         fit=boundary_timing.fit(r,s["f"],cfg,audio)
@@ -565,7 +567,7 @@ def decorate(c,pid,cuts,root):
         if "external" in snap:
             asset=snap["external"]
             s["clips"].append({**card,"external":asset,
-                               "size":[asset["width"],asset["height"]],"stale":not external_media.material_path(root,asset["path"],"video").is_file()})
+                               "size":[asset["width"],asset["height"]],"stale":bool(card.get("missing_file"))})
             continue
         stage=snap.get("generation_method",r["mode"])
         reference=video_reference.clip_reference(snap,stage)

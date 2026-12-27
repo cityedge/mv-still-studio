@@ -455,6 +455,7 @@ def state(c,pid):
                      "flf2v":motion.first_last(r), "end_settings":prompt_enhancer.scene_value(r,"end_settings"),
                      "refs":bindings if bindings is not None else guess_bindings(f,refs),"takes":[]})
     by_id={s["id"]:s for s in cuts}
+    missing_candidates=external_media.missing_candidates(c,DATA,pid)
     # A project locked by another Studio may be opened read-only before its schema is upgraded.
     elapsed = "elapsed_ms" if any(r["name"] == "elapsed_ms" for r in c.execute("PRAGMA table_info(takes)")) else "NULL"
     for r in c.execute(f"""SELECT n,cut,job,status,seed,editseed,image,detail,started_at,{elapsed} AS elapsed_ms,
@@ -476,9 +477,12 @@ def state(c,pid):
                  WHEN json_extract(snapshot,'$.f.image_method')='direct' THEN 0 END AS ref_count,
             json_extract(snapshot,'$.config.still_size[0]') AS width, json_extract(snapshot,'$.config.still_size[1]') AS height
         FROM takes WHERE pid=? AND status!='deleted' ORDER BY n""",(comfy.QWEN21,pid)):
-        by_id[r["cut"]]["takes"].append(dict(r))
+        take=dict(r)
+        if ("images",r["job"]) in missing_candidates:
+            take["missing_file"]=True
+        by_id[r["cut"]]["takes"].append(take)
     configs = {p:render_config(c,p) for p in CONFIG_IDS}
-    video=motion.decorate(c,pid,cuts,DATA)
+    video=motion.decorate(c,pid,cuts,DATA,missing_candidates)
     cutins=[cut for cut in cuts if "cutin_ms" in cut["f"]]
     cuts=[cut for cut in cuts if "cutin_ms" not in cut["f"]]
     workflow_sizes = {p: [cfg.get("workflow_settings", {}).get("values", {}).get("6." + axis,
@@ -509,7 +513,7 @@ def state(c,pid):
             if not ctx.id:result['home']={'recent':project_home.cards(manager)}
             result["recent"]=manager.runtime.get("recent",[])
         result.update(projects=projects,
-                      project=ctx.details(c) if ctx.id else None,missing=ctx.missing(c, saved_edit.edit.master if saved_edit else "") if ctx.id else [])
+                      project=ctx.details(c) if ctx.id else None,missing=ctx.missing(c, saved_edit.edit.master if saved_edit else "",missing_candidates) if ctx.id else [])
     return result
 
 
@@ -992,11 +996,11 @@ def choose_take(c,pid,job,clear=False,role=None):
         c.execute("UPDATE cuts SET chosen=?,t2v=0 WHERE pid=? AND id=?",(job,pid,tk["cut"]))
 
 
-def choose_latest(c,pid,cutins=False):
+def choose_latest(c,pid,cutins=False,*,report=None):
     project(c,pid)
     rows = c.execute("""
-        SELECT takes.job, latest.cut, latest.role FROM (
-            SELECT t.cut, COALESCE(json_extract(t.snapshot,'$.still_role'),'start') AS role, MAX(t.n) AS n FROM takes t
+        SELECT t.job,t.cut,t.image,t.snapshot,COALESCE(json_extract(t.snapshot,'$.still_role'),'start') AS role
+            FROM takes t
             JOIN cuts s ON s.pid=t.pid AND s.id=t.cut
             WHERE t.pid=? AND s.archived=0 AND s.t2v=0
               AND (json_extract(s.fields,'$.cutin_ms') IS NOT NULL)=? AND t.image IS NOT NULL
@@ -1004,13 +1008,24 @@ def choose_latest(c,pid,cutins=False):
                    OR json_extract(t.snapshot,'$.cutin_input')=1)))
               AND ((role='start' AND s.chosen IS NULL AND t.job IS NOT s.end_chosen)
                 OR (role='end' AND s.flf2v=1 AND s.end_chosen IS NULL AND t.job IS NOT s.chosen))
-            GROUP BY t.cut,role
-        ) AS latest JOIN takes ON takes.n=latest.n
-    """, (pid,int(cutins))).fetchall()
+            ORDER BY t.n DESC
+    """, (pid,int(cutins)))
+    selected={}
+    skipped=set()
+    for r in rows:
+        key=(r["cut"],r["role"])
+        if key in selected:
+            continue
+        if external_media.candidate_path(DATA,"images",r["image"],r["snapshot"]).is_file():
+            selected[key]=r["job"]
+        else:
+            skipped.add(key)
     for role,column in (("start","chosen"),("end","end_chosen")):
         c.executemany(f"UPDATE cuts SET {column}=? WHERE pid=? AND id=? AND {column} IS NULL",
-                      ((r["job"],pid,r["cut"]) for r in rows if r["role"]==role))
-    return len({r["cut"] for r in rows})
+                      ((job,pid,cut) for (cut,side),job in selected.items() if side==role))
+    if report is not None:
+        report.update(fallback=len(skipped & selected.keys()),unavailable=len(skipped - selected.keys()))
+    return len({cut for cut,side in selected})
 
 
 def export_project(c,pid):
@@ -1119,6 +1134,15 @@ class Handler(BaseHTTPRequestHandler):
         if getattr(self,"path","").startswith("/api/state"):return
         super().log_message(fmt,*args)
 
+    def write_client(self,write,*args):
+        """Only handle disconnects at the socket. File reads must still report errors."""
+        try:
+            write(*args)
+            return True
+        except (ConnectionAbortedError,ConnectionResetError,BrokenPipeError):
+            self.close_connection=True
+            return False
+
     def send_bytes(self,data,ctype,status=200,extra=()):
         self.send_response(status)
         self.send_header("Content-Type",ctype)
@@ -1126,7 +1150,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Cache-Control","private, max-age=86400" if status==200 and self.path.startswith(("/img/","/thumb/")) else "no-store")
         for k,v in extra:self.send_header(k,v)
-        self.end_headers();self.wfile.write(data)
+        if self.write_client(self.end_headers):
+            self.write_client(self.wfile.write,data)
 
     def answer(self,value,status=200):
         self.send_bytes(dump(value).encode(),"application/json; charset=utf-8",status)
@@ -1277,7 +1302,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_bytes(page, "text/html; charset=utf-8")
             if path == "/favicon.ico":
                 self.send_response(204)
-                self.end_headers()
+                self.write_client(self.end_headers)
                 return
             if path in ("/style.css","/ui.js"):
                 name,kind={"/style.css":("style.css","text/css"),"/ui.js":("ui.js","application/javascript")}[path]
@@ -1329,7 +1354,7 @@ class Handler(BaseHTTPRequestHandler):
                 manager.prepare_shutdown(urls)
                 try:
                     self.answer({"ok":True,"stopping":True})
-                    self.wfile.flush()
+                    self.write_client(self.wfile.flush)
                 finally:
                     # shutdown must run outside serve_forever's thread, after the reply.
                     threading.Thread(target=self.server.shutdown,daemon=True).start()
@@ -1528,7 +1553,8 @@ class Handler(BaseHTTPRequestHandler):
                         save_end_settings(c,body["pid"],body["end_update"])
                     res={"count":enqueue(c,body,verified_configs)}
                 elif u.path=="/api/choose-latest":
-                    res={"count":choose_latest(c,body["pid"],body.get("cutins") is True)}
+                    res={}
+                    res["count"]=choose_latest(c,body["pid"],body.get("cutins") is True,report=res)
                 elif u.path=="/api/choose":
                     choose_take(c,body["pid"],body["job"],body.get("clear",False),body.get("role"))
                 elif u.path=="/api/stop":

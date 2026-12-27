@@ -26,7 +26,7 @@ function repairedClipDialog(scene, clip) {
   const p = openDlg(scene.id + " · " + tr("顔補修", "Face repair"));
   const r = clip.repair;
   videoDetailProgress(p,scene,clip,"clips");
-  if (clip.status === "done") {
+  if (clip.status === "done" && !clip.missing_file) {
     mediaPlayer(p, videoSrc(clip.job));
     actions(p, lastFrameButton(scene, clip), slowButton(clip));
   }
@@ -43,7 +43,7 @@ function repairedClipDialog(scene, clip) {
     p.append(el("p", clip.status === "failed" ? "warn" : "info", clip.detail));
   const source = scene.clips.find(c => c.job === r.source);
   const buttons = [candidateDeleteButton("video", clip)];
-  if (source?.status === "done" && !state.project?.readonly)
+  if (source?.status === "done" && !source.missing_file && !state.project?.readonly)
     buttons.push(btn(tr("元動画から再調整", "Adjust again from source"), () => faceRepairDialog(scene, source, r)));
   actions(p, ...buttons);
 }

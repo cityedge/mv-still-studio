@@ -61,7 +61,8 @@ def file_response(h,path,download=False,download_name=None,content_type="video/m
     if download:
         name=download_name or ('MV_'+path.name)
         h.send_header("Content-Disposition",'attachment; filename="MV_'+path.name+'"; filename*=UTF-8\'\''+urllib.parse.quote(name))
-    h.end_headers()
+    if not h.write_client(h.end_headers):
+        return
     with path.open("rb") as stream:
         stream.seek(start)
         remaining=end-start+1
@@ -69,9 +70,7 @@ def file_response(h,path,download=False,download_name=None,content_type="video/m
             data=stream.read(min(1024*1024,remaining))
             if not data:
                 break
-            try:
-                h.wfile.write(data)
-            except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
+            if not h.write_client(h.wfile.write,data):
                 break
             remaining-=len(data)
 
@@ -95,11 +94,10 @@ def scene_audio_download(s, h, raw):
         h.send_header("Content-Disposition", 'attachment; filename="MV_scene_audio.zip"')
         h.send_header("Content-Length", str(size))
         h.send_header("Cache-Control", "no-store")
-        h.end_headers()
-        try:
-            shutil.copyfileobj(output, h.wfile, 256 * 1024)
-        except (BrokenPipeError, ConnectionResetError):
-            return
+        if h.write_client(h.end_headers):
+            for chunk in iter(lambda: output.read(256*1024), b""):
+                if not h.write_client(h.wfile.write,chunk):
+                    break
 
 
 def post(s,h,path,query,raw):

@@ -509,7 +509,7 @@ def _change(s, c, pid, edit, policy, body):
             elif src.stage == "image":
                 offset = 0
             selected = replace(target, scene=scene, source=src, source_in=offset, sync=sync, dormant=False,
-                               pinned=bool(edit.automatic and sync),pending="",provisional=False,
+                               pinned=bool(edit.automatic and sync),pending="",provisional=False,resume_fit_job="",
                                final_only=_prefer_final(c,pid,edit,scene,src))
             if selected.pinned:
                 warnings.append("差し替え先のテイクを固定します / Pin the replacement take")

@@ -140,7 +140,7 @@ def recipe(s, c, pid, body):
             a,b = fit["origin"] if fit else motion.interval(fields,cfg)
     else:
         a,b,audio,cfg["fps"] = parent["a"],parent["b"],parent["audio"],parent["config"]["fps"]
-    if fit:a,b=fit["target"]
+    if fit:a,b=motion.boundary_timing.processing_window(fit)
     if project_store.MANAGER:
         cfg.pop("url",None)
     repair = {"method": METHODS[model], "source": row["job"], "source_sha256": project_store.digest(source), **settings(body)}
@@ -159,7 +159,9 @@ def recipe(s, c, pid, body):
         repair["source_window"]=fit
         if parent.get("handles"):repair["source_handles"]=parent["handles"]
     result = {"face_repair":repair,"a":a,"b":b,"audio":audio,"config":cfg}
-    if not fit and parent.get("guide_window"):
+    if fit and fit.get("keep_end"):
+        result["guide_window"]=fit["target"]
+    elif not fit and parent.get("guide_window"):
         result["guide_window"]=parent["guide_window"]
     if "cutin_ms" in fields:
         result["cutin_ms"]=round((b-a)*1000/cfg["fps"])

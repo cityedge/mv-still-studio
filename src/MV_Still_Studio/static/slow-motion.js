@@ -220,12 +220,13 @@ function slowClipDialog(scene,clip){
   const r=clip.slow,p=openDlg(scene.id+" · "+modeName("slow"));
   const duration=r.first_half?r.frames/r.fps:clip.cutin_ms/1000;
   videoDetailProgress(p,scene,clip,"clips");
-  if(clip.status==="done")mediaPlayer(p,videoSrc(clip.job));
+  if(clip.status==="done"&&!clip.missing_file)mediaPlayer(p,videoSrc(clip.job));
   p.append(el("p","info",r.cut+" · "+(r.kind==="upscale"?tr("超解像","Upscaled"):tr("完成動画","Final"))+
     " · …"+r.job.slice(-8)+" · "+(r.start+1)+"–"+r.end+" f → "+duration.toFixed(3)+" s · "+r.fps+" fps"+
     (r.first_half?tr(" · 前半1/2・コマ補間"," · First half, interpolated"):"")+
     (r.fit?tr(" · 元のシーン尺"," · Matched scene length"):"")));
   if(clip.status==="done"){
+    if(clip.missing_file){actions(p,candidateDeleteButton("video",clip));return;}
     actions(p,candidateDeleteButton("video",clip),...(r.first_half?[lastFrameButton(scene,clip)]:[]),
       slowButton(clip),faceRepairButton(scene,clip));return;
   }

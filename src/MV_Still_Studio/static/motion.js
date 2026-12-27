@@ -1164,6 +1164,7 @@ function videoProgressContent(parent, job) {
 }
 
 function videoDetailProgress(panel, scene, job, kind) {
+  if(kind==="clips"&&job.missing_file)panel.append(el("p","warn",tr("動画ファイルが見つかりません","Video file missing")));
   if (!["queued", "running"].includes(job.status)) return;
   const line = el("div", "video-job-detail");
   Object.assign(line.dataset, {owner:pid, cut:scene.id, job:job.job, kind, status:job.status});
@@ -1225,8 +1226,9 @@ function clipDialog(s,x) {
   const p=openDlg(s.id+" · "+(x.external?tr("取り込み動画","Imported video"):"LTX "+(x.model||"2.3")+" · "+modeName(x.generation_method||x.mode)));
   videoDetailProgress(p,s,x,"clips");
   if(x.external) {
-    mediaPlayer(p,videoSrc(x.job));
+    if(!x.missing_file)mediaPlayer(p,videoSrc(x.job));
     p.append(el("p","info",x.external.path+" · "+x.external.duration.toFixed(2)+" s"));
+    if(x.missing_file){actions(p,candidateDeleteButton("video",x));return;}
     if(s.f.cutin_ms){
       p.append(el("p","info",tr("取り込んだ動画の長さは保持します。採用後に「使用範囲」で新規配置の初期値を指定し、MV編集で個別に調整できます。",
         "The original duration is kept. After adoption, set the default Range for new placements and adjust each placement in MV edit.")));
@@ -1241,7 +1243,7 @@ function clipDialog(s,x) {
     fit.onchange=()=>{frame.disabled=fit.value!==x.external.fit||!s.frame_window||!!state.project?.readonly;};
     actions(p,candidateDeleteButton("video",x),frame,slowButton(x),faceRepairButton(s,x),save);return;
   }
-  if(x.status==="done") {
+  if(x.status==="done"&&!x.missing_file) {
     mediaPlayer(p,videoSrc(x.job));
     const buttons=[lastFrameButton(s,x)];
     if(x.mode==="final"&&x.generation_method!=="direct")buttons.push(firstHalfButton(x));
@@ -1298,7 +1300,7 @@ function clipDialog(s,x) {
 }
 function latestClipCandidates(mode) {
   if(mode==="upscale")return boardScenes().filter(s=>!s.upscaled&&s.upscales?.some(x=>x.status==="done"&&!x.stale));
-  return boardScenes().filter(s=>!s[mode]&&s.clips.some(x=>x.mode===mode&&x.status==="done"&&!x.stale));
+  return boardScenes().filter(s=>!s[mode]&&s.clips.some(x=>x.mode===mode&&x.status==="done"&&!x.stale&&!x.missing_file));
 }
 function chooseLatestVideos(mode) {
   const p=openDlg((mode==="final"?tr("完成動画","Final clips"):modeName(mode))+" · "+tr("最新の未採用を一括採用","Adopt latest where undecided"));
@@ -1326,11 +1328,12 @@ function videoStrip(s,strip,candidates) {
     const box=el("div","tile vcard"+(chosen?" chosen":""));
     const open=()=>{const scene=boardScenes().find(c=>c.id===s.id)||s;return clipDialog(scene,scene.clips.find(c=>c.job===x.job)||x);};
     if(x.status==="done") {
-      box.append(videoCandidatePreview(simple,videoSrc(x.job),tr("再生","Play"),open));
+      if(x.missing_file)box.append(btn(tr("動画なし · 詳細","Video missing · Details"),open,simple?"candidate-open":"pending"));
+      else box.append(videoCandidatePreview(simple,videoSrc(x.job),tr("再生","Play"),open));
       const choice=choiceButton(chosen,async()=>{await V("pick",{job:x.job,clear:chosen});await refresh();toast(t(chosen?"unchosen":"restored"));});
-      if(x.short&&!chosen)choice.disabled=true;
+      if((x.short||x.missing_file)&&!chosen)choice.disabled=true;
       choice.title=x.mode==="final"?tr("完成MVに使う候補","Candidate for the final MV"):tr("この描写を次の生成へ引き継ぐ","Use this depiction for the next generation");box.append(choice);
-      if(x.mode==="final"&&!x.stale) box.append(btn(tr("この動画を超解像","Upscale this clip"),()=>upscaleDialog([{id:s.id,source:x.job}])));
+      if(x.mode==="final"&&!x.stale&&!x.missing_file) box.append(btn(tr("この動画を超解像","Upscale this clip"),()=>upscaleDialog([{id:s.id,source:x.job}])));
       if(x.mode==="draft"&&x.cached&&!x.stale) box.append(quickVideoButton(tr("この1パスを仕上げる","Finish this pass 1"),"final",{id:s.id,draft:x.job}));
       if(x.mode==="rough") {
         const hint=x.t2v?tr("このラフのモデル・Seedを使い、現在の動画プロンプトでT2Vを生成","Use this rough's model and seed for T2V with the current prompt"):tr("このラフのモデル・画像・Seedと、現在の動画プロンプト・モデル設定を使用","Use this rough's model, still and seed with the current prompt and model settings");
@@ -1353,7 +1356,8 @@ function videoStrip(s,strip,candidates) {
     if(x.elapsed_ms!=null) stats.push(tr("生成 ","Render ")+(x.elapsed_ms/1000).toFixed(1)+tr("秒"," s"));
     if(stats.length) box.append(el("small","",stats.join(" · ")));
     if(x.extended_frames)box.append(el("small","",tr("長尺 ","Extended ")+(x.extended_frames/(x.fps||state.video.cfg.fps)).toFixed(3)+" s"));
-    if(x.short)box.append(el("small","warn",tr("尺不足・要再生成","Too short · regenerate")));
+    if(x.missing_file)box.append(el("small","warn",chosen?tr("採用動画が見つかりません","Adopted video missing"):tr("動画ファイルが見つかりません","Video file missing")));
+    else if(x.short)box.append(el("small","warn",tr("尺不足・要再生成","Too short · regenerate")));
     else if(x.stale) box.append(el("small","warn",tr("旧タイミング・音源","Old timing or audio")));
     if(x.timing_fit&&!x.short) box.append(el("small","",x.timing_fit.keep_end?tr("同期配置で長尺を維持","Extension kept in sync track"):timingFitText(x.timing_fit,x)));
     if(!x.external && !x.repair && !x.slow && (!!x.t2v!==!!s.t2v||!!x.end_still!==!!s.flf2v)) box.append(el("small","warn",tr("入力方式を変更済み","Input mode changed")));
