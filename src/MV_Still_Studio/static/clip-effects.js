@@ -15,9 +15,13 @@ function clipMonitor(cut,fps,stage,controls,show,resetMeter){
     if(index===last)index=0;
     resetMeter();playing=true;anchor=performance.now()-index*1000/fps;tick(performance.now(),true);
   });
-  function pause(){
+  function pause(redraw=true){
+    const wasPlaying=playing;
     playing=false;cancelAnimationFrame(request);media?.pause?.();
     play.textContent=tr("▶ 再生","▶ Play");
+    // Repaint the paused frame at full resolution without starting a seek
+    // just before a PNG capture or a white-balance measurement.
+    if(redraw&&wasPlaying)show(media,index,false);
   }
   function dispose(){
     if(!media)return;
@@ -42,12 +46,12 @@ function clipMonitor(cut,fps,stage,controls,show,resetMeter){
       if(run&&media.paused)media.play().catch(()=>{});
     }
     slider.value=index;time.textContent=(index+1)+" / "+(last+1)+" f";
-    show(media,index);
+    show(media,index,playing);
   }
   function tick(now,initial=false){
     const previous=index;
     index=Math.min(last,Math.max(0,Math.floor((now-anchor)*fps/1000)));
-    if(index===last)pause();
+    if(index===last)pause(false);
     else{
       play.textContent=tr("Ⅱ 停止","Ⅱ Pause");
       request=requestAnimationFrame(tick);
@@ -55,30 +59,36 @@ function clipMonitor(cut,fps,stage,controls,show,resetMeter){
     if(initial||index!==previous||!playing)render();
   }
   function seek(n){
-    pause();resetMeter();index=Math.max(0,Math.min(last,n));render();
+    pause(false);resetMeter();index=Math.max(0,Math.min(last,n));render();
   }
   slider.oninput=()=>seek(slider.valueAsNumber);
   controls.append(slider,btn("◀ 1f",()=>seek(index-1)),play,btn("1f ▶",()=>seek(index+1)),time);
   pause();render();
-  return {pause,seek,close(){pause();dispose();}};
+  return {pause,seek,close(){pause(false);dispose();}};
 }
 
-function clipEffectTabs(layout,sliders,use,fx,span,display,seek,readonly,meter,fps){
+function clipEffectTabs(layout,sliders,use,fx,span,display,seek,readonly,meter,fps,edit,cut){
   const settings=el("div","look-settings"),tabs=el("div","look-tabs"),editor=el("div","fx-editor");
-  const color=btn(tr("カラー","Color"),()=>select(false));
-  const effects=btn(tr("エフェクト","Effects"),()=>select(true));
-  color.id="colorTab";effects.id="effectsTab";
+  const color=btn(tr("カラー","Color"),()=>select(0));
+  const look=btn(tr("映像プリセット","Video presets"),()=>select(1));
+  const effects=btn(tr("エフェクト","Effects"),()=>select(2));
+  color.id="colorTab";look.id="clipPresetTab";effects.id="effectsTab";
+  const presetsUI=presetPanel(look,cut.preset_override,display,edit,readonly);
+  const buttons=[color,look,effects],panels=[sliders,presetsUI.panel,editor];
   function select(active){
     meter.mode(false);
-    color.setAttribute("aria-pressed",!active);effects.setAttribute("aria-pressed",active);
-    sliders.hidden=active;editor.hidden=!active;
+    buttons.forEach((button,i)=>{
+      button.setAttribute("aria-pressed",i===active);
+      panels[i].hidden=i!==active;
+    });
   }
   tabs.onkeydown=event=>{
     if(!["ArrowLeft","ArrowRight"].includes(event.key))return;
     event.preventDefault();event.stopPropagation();
-    const active=event.target===color;select(active);(active?effects:color).focus();
+    const active=(buttons.indexOf(event.target)+(event.key==="ArrowRight"?1:2))%3;
+    select(active);buttons[active].focus();
   };
-  tabs.append(color,effects);settings.append(tabs,sliders,editor,use);layout.append(settings);select(false);
+  tabs.append(...buttons);settings.append(tabs,...panels,use);layout.append(settings);select(0);
   const modes={none:tr("なし","None"),in:tr("先頭","Start"),out:tr("末尾","End"),
     both:tr("先頭 ＋ 末尾","Both ends"),full:tr("全体","Full clip")};
   const names={brightness:tr("明るさ","Brightness"),soft:tr("ソフト","Soft focus"),saturation:tr("彩度","Saturation")};
@@ -211,6 +221,7 @@ function clipEffectTabs(layout,sliders,use,fx,span,display,seek,readonly,meter,f
     editor.append(reset);
   }
   draw();drawBands();
+  return presetsUI;
 }
 
 function globalColorCommand(edit,changes){
@@ -220,10 +231,10 @@ function globalColorCommand(edit,changes){
 
 function globalColorButton(edit,readonly){
   const group=el("div","global-color-control"),toggle=el("input");
-  const configured=!!globalGrade(edit.global_color,edit.retro);
+  const configured=!!activeGlobalColor({...edit,global_enabled:true});
   toggle.id="globalColorEnabled";toggle.type="checkbox";toggle.checked=!!activeGlobalColor(edit);
   toggle.disabled=readonly||!configured;
-  toggle.title=tr("設定を残して全体カラーを切り替え","Toggle global color without clearing settings");
+  toggle.title=tr("全体の基本カラーと映像プリセットを切り替えます。クリップ単位の指定は残ります。","Toggle global color and presets. Clip presets remain active.");
   toggle.setAttribute("aria-label",toggle.title);
   toggle.onchange=()=>perform(async()=>{
     const enabled=toggle.checked;toggle.checked=!enabled;toggle.disabled=true;
@@ -243,20 +254,29 @@ function globalColorDialog(edit){
   const visual=el("div","color-visual"),sliders=el("div","color-sliders"),tools=el("div","color-tools");
   const current=el("div","global-current"),status=el("span"),label=el("span");
   const values={...edit.global_color},sync=[];
+  const basic=el("input"),useBasic=el("label","color-flip");
+  basic.id="globalBasicEnabled";basic.type="checkbox";basic.checked=edit.basic_enabled!==false;
+  basic.onchange=()=>change();
+  useBasic.append(basic,tr("基本カラーを適用","Apply basic color"));
   let before=false;
   const preview={master:null,label(scene,text){
     label.textContent=text;
-    const missing=!scene?.skipGlobal&&preview.master?.retro&&retroFrame.unavailable;
-    status.textContent=scene?.skipGlobal?tr("この配置は適用外","Excluded"):
-      missing?tr("WebGL 2が使えないためレトロを省略","Retro skipped · WebGL 2 unavailable"):
-      before?tr("全体カラーなし","Global color off"):tr("調整中","Preview");
-    status.classList.toggle("warn",!!(scene?.skipGlobal||missing));
+    const override=scene?.presetOverride;
+    const missing=placementGrade(preview.master,scene?.skipGlobal,override)?.retro&&retroFrame.unavailable;
+    const notes=[];
+    if(before)notes.push(tr("全体カラーなし","Global color off"));
+    else if(scene?.skipGlobal)notes.push(tr("基本カラー除外","Basic color excluded"));
+    if(missing)notes.push(tr("WebGL 2が使えないため映像プリセットを省略","Preset skipped · WebGL 2 unavailable"));
+    else if(override!==undefined&&override!=="inherit")
+      notes.push(retroActive(override)?tr("個別 · ","Clip · ")+presetTitle(override):tr("プリセットなし","No preset"));
+    status.textContent=notes.join(" · ")||tr("調整中","Preview");
+    status.classList.toggle("warn",!!(notes.length&&!before||missing));
   }};
   p.gradePreview=preview;
   current.append(status,label);visual.append(current,p.body,tools);
   layout.append(visual);panel.append(layout);
   function redraw(){
-    preview.master=before?null:globalGrade({...values},retro.settings());
+    preview.master=before?null:globalGrade(basic.checked?{...values}:null,retro.settings());
     p.transitions.master=preview.master;
     p.display(true,false);p.paint();
   }
@@ -282,17 +302,18 @@ function globalColorDialog(edit){
   tools.append(btn(tr("前のカット","Previous cut"),()=>jump(-1)),btn(tr("次のカット","Next cut"),()=>jump(1)),compare);
   function change(){before=false;showCompare();redraw();}
   const retro=globalColorTabs(layout,sliders,edit.retro,change);
+  sliders.append(useBasic);
   colorSliders(sliders,values,sync,change,false);
   sliders.append(btn(tr("リセット","Reset"),()=>{
     for(const k of Object.keys(values))delete values[k];
-    for(const show of sync)show();before=false;showCompare();redraw();
+    for(const show of sync)show();basic.checked=true;change();
   }));
   const controller=dialogColorView;
   const save=btn(tr("適用して保存","Apply and save"),async()=>{
     p.pause();layout.inert=true;
     try{
       if(pid!==owner||!await saveEditChange(globalColorCommand(edit,{
-        color:values,retro:retro.settings(),enabled:true})))return;
+        color:values,basic_enabled:basic.checked,retro:retro.settings(),enabled:true})))return;
       if(dialogColorView===controller)closeDlg();
       if(pid===owner)await refresh(true);
     }finally{layout.inert=false;}

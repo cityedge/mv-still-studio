@@ -147,10 +147,11 @@ function audioDeliveryFields(panel,cfg={},standalone=false) {
   mode.onchange=update;update();
   return ()=>({audio_mode:mode.value,audio_kbps:Number(kbps.value)});
 }
-function upscaleDialog(entries=null) {
+function upscaleDialog(entries=null,adoptedOnly=false) {
   const cfg=state.video.postprocess;
   const p=openDlg(tr("動画の超解像","Video upscaling"));
-  p.append(el("p","info",tr("完成動画・取り込み動画を超解像します。各シーンの採用済み完成動画を優先し、未採用なら最新の完成候補を使います。",
+  p.append(el("p","info",adoptedOnly?tr("採用した完成動画・取り込み動画のうち、未処理のものだけを超解像します。","Upscale only adopted final or imported clips without an upscale."):
+    tr("完成動画・取り込み動画を超解像します。各シーンの採用済み完成動画を優先し、未採用なら最新の完成候補を使います。",
     "Upscale final or imported clips. Each scene uses its adopted final clip or its latest completed candidate.")));
   const model=upscaleModelField(p,cfg);
   p.append(el("p","info","H.264 · "+state.video.cfg.fps+" fps"));
@@ -190,7 +191,10 @@ function upscaleDetails(s,x) {
   if(x.size)p.append(el("p","info",[x.model,x.size.join("×"),framingLabel(x.framing),qualitySummary(x.quality)].join(" · ")));
   if(x.status==="done") {
       if(x.missing_file) p.append(el("p","warn",tr("超解像MP4が見つかりません。","The upscaled MP4 is missing.")));
-      else {p.append(el("h3","",tr("超解像","Upscaled")));mediaPlayer(p,upscaleSrc(x.job));}
+      else {
+        p.append(el("h3","",tr("超解像","Upscaled")));mediaPlayer(p,upscaleSrc(x.job));
+        actions(p,videoChoice(s,x,{upscale:true,detail:true}));
+      }
       if(x.source_available!==false){p.append(el("h3","",tr("元動画","Original")));mediaPlayer(p,videoSrc(x.source),false);}
       else p.append(el("p","info",tr("元動画のファイルが見つかりません。","The source video file is missing.")));
       if(!x.missing_file) {
@@ -205,12 +209,14 @@ function upscaleCard(s,x,strip,simple=false) {
   const chosen=s.upscaled===x.job;
   const box=el("div","tile vcard"+(chosen?" chosen":""));
   // Look up current progress when opening a card retained across polling updates.
-  const inspect=()=>upscaleDetails(s,boardScenes().find(c=>c.id===s.id)?.upscales.find(c=>c.job===x.job)||x);
+  const inspect=()=>{
+    const scene=boardScenes().find(c=>c.id===s.id)||s;
+    return upscaleDetails(scene,scene.upscales.find(c=>c.job===x.job)||x);
+  };
   if(x.status==="done") {
     if(x.missing_file) box.append(btn(tr("詳細","Details"),inspect));
     else box.append(videoCandidatePreview(simple,upscaleSrc(x.job),tr("超解像を再生・比較","Play and compare upscale"),inspect));
-    const pick=choiceButton(chosen,async()=>{await V("post-pick",{job:x.job,clear:chosen});await refresh();toast(t(chosen?"unchosen":"restored"));});
-    pick.disabled=x.stale&&!chosen;box.append(pick);
+    box.append(videoChoice(s,x,{upscale:true}));
   } else if (x.status==="running"||x.status==="queued") {
     const pending=btn("",inspect,"pending video-pending");videoProgressContent(pending,x);box.append(pending);
   } else box.append(el("p",x.status==="failed"?"warn":"info",x.detail||t(x.status)));

@@ -28,8 +28,12 @@ def normalize(values):
     return result
 
 
-RETRO_LOOKS = ("none", "kodacolor", "agfacolor", "showa", "cinema", "vhs", "heisei", "crt", "show")
+RETRO_LOOKS = ("none", "kodacolor", "agfacolor", "showa", "cinema", "vhs", "heisei", "crt", "show",
+               "archive", "mono_tv", "classic",
+               "teal", "silver", "slate", "pastel", "amber", "moon", "neon", "aqua", "rose", "scarlet", "ink")
+RETRO_PRESETS = (*RETRO_LOOKS, "old_lens", "halation")
 RETRO_EFFECTS = ("aberration", "halation", "red_bleed", "tape", "tube", "edge")
+RETRO_EXTRA_OPTICS = ("lens_soft", "lens_shade", "flare")
 
 
 def retro(values):
@@ -37,20 +41,22 @@ def retro(values):
     if values == {}:
         return ()
     knobs = ("strength", "tone_strength", *RETRO_EFFECTS)
-    if (not isinstance(values, dict) or len(values) != len(knobs) + 4
+    if (not isinstance(values, dict)
+            or set(values).difference(RETRO_EXTRA_OPTICS) != {"version", "enabled", "preset", "tone", *knobs}
             or type(values.get("version")) is not int or values["version"] != 1
             or type(values.get("enabled")) is not bool
-            or values.get("preset") not in RETRO_LOOKS or values.get("tone") not in RETRO_LOOKS
-            or any(type(values.get(k)) is not int or not 0 <= values[k] <= (150 if k == "strength" else 100)
-                   for k in knobs)):
-        raise ValueError("レトロの設定値を確認してください / Invalid retro settings")
+            or values.get("preset") not in RETRO_PRESETS or values.get("tone") not in RETRO_LOOKS
+            or any(type(values.get(k, 0)) is not int or not 0 <= values.get(k, 0) <= (150 if k == "strength" else 100)
+                   for k in (*knobs, *RETRO_EXTRA_OPTICS))):
+        raise ValueError("映像プリセットの設定値を確認してください / Invalid retro settings (video preset)")
     return tuple(sorted(values.items()))
 
 
 def retro_active(recipe):
     r = dict(recipe)
     return bool(r and r["enabled"] and r["strength"] and
-                ((r["tone"] != "none" and r["tone_strength"]) or any(r[k] for k in RETRO_EFFECTS)))
+                ((r["tone"] != "none" and r["tone_strength"]) or
+                 any(r.get(k) for k in (*RETRO_EFFECTS, *RETRO_EXTRA_OPTICS))))
 
 
 def effects(values):
@@ -226,7 +232,7 @@ def graph(values, width, height, temporal, size, fps, sar, matrix, color_range, 
     camera,curves = _animation(options,fps,lead)
     delivery=frame_output(width,height,size,sar)+","+frame_tags+"[v]"
     if options.get("retro") and not (retro_filter or gpu_filter):
-        raise ValueError("レトロの描画処理がありません / Missing retro filter")
+        raise ValueError("映像プリセットの描画処理がありません / Missing video preset filter")
     rgb=f"[0:v]{temporal},scale={width}:{height}:flags=lanczos:out_range=pc{camera},format=gbrp16le"
     yuv=f"scale=out_color_matrix={matrix}:in_range=pc:out_range={color_range},format={pix_fmt},{delivery}"
     if gpu_filter:

@@ -63,6 +63,7 @@ class Placement:
     effect_window: tuple = ()  # Resolved spans keep the original trimmed interval.
     final_only: bool = False  # Follow the final pick even when an upscale is adopted.
     resume_fit_job: str = ""  # Dormant import identity only. Never a playable or protected file.
+    preset_override: tuple | None = None  # None inherits. An empty tuple explicitly disables the preset.
 
     def source_at(self, frame, fps):
         if self.sync:
@@ -124,6 +125,7 @@ class Edit:
     global_color: tuple = ()
     global_enabled: bool = True
     retro: tuple = ()
+    basic_enabled: bool = True
 
 
 def _window(start_ms, end_ms, fps):
@@ -591,11 +593,14 @@ def _segment_options(p, fps, master=None):
         result["cut"] = p.scene  # Human-readable source when a placement is split or reused.
     if p.color:
         result["color"] = dict(p.color)
-    if master and master.global_enabled and not p.skip_global and p.source.stage not in ("black","empty"):
-        if master.global_color:
+    if master and p.source.stage not in ("black","empty"):
+        if master.global_enabled and master.basic_enabled and not p.skip_global and master.global_color:
             result["global_color"] = dict(master.global_color)
-        if scene_color.retro_active(master.retro):
-            result["retro"] = dict(master.retro)
+        recipe = p.preset_override
+        if recipe is None:
+            recipe = master.retro if master.global_enabled else ()
+        if scene_color.retro_active(recipe):
+            result["retro"] = dict(recipe)
     if p.effects:
         result["effects"] = {k:dict(v) for k,v in p.effects}
         start,end = p.effect_window or frames(p,fps)

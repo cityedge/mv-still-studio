@@ -8,10 +8,10 @@ import scene_color
 
 
 DEVICE = ("-init_hw_device", "vulkan=retro", "-filter_hw_device", "retro")
-REQUIREMENTS = ("レトロの描画にはlibplacebo対応のFFmpegとVulkan対応のGPU・ドライバーが必要です。"
-                "全体カラーでレトロだけをオフにして保存すると、通常の書き出しができます。"
-                " / Retro requires FFmpeg with libplacebo and a Vulkan GPU driver. "
-                "Turn off Retro in Global color and save to export without it.")
+REQUIREMENTS = ("映像プリセットの描画にはlibplacebo対応のFFmpegとVulkan対応のGPU・ドライバーが必要です。"
+                "通常の書き出しに戻すには、全体と各クリップの映像プリセットをオフにして保存してください。"
+                " / Video presets require FFmpeg with libplacebo and a Vulkan GPU driver. "
+                "Disable both global and clip presets to export without them.")
 
 
 @lru_cache(maxsize=1)
@@ -20,8 +20,8 @@ def _blocks():
     # never shader text, texture bindings or paths.
     text = (Path(__file__).parent / "static" / "retro-gl.js").read_text(encoding="utf-8")
     parts = dict(re.findall(r"^// STUDIO (\w+)\n(.*?)^// END STUDIO$", text, re.M | re.S))
-    if set(parts) != {"common", "optics", "videotape", "signal", "chroma", "finish"}:
-        raise ValueError("レトロの描画ファイルを確認してください / Missing retro shader blocks")
+    if set(parts) != {"common", "optics", "stock", "videotape", "signal", "chroma", "finish"}:
+        raise ValueError("映像プリセットの描画ファイルを確認してください / Missing video preset shader blocks")
     return parts
 
 
@@ -29,8 +29,8 @@ def shader(values, portrait):
     r = dict(scene_color.retro(values))
     look = scene_color.RETRO_LOOKS.index(r["tone"])
     parameters = ["const int look=%d;" % look]
-    for key in ("strength", "tone_strength", *scene_color.RETRO_EFFECTS):
-        parameters.append(f"const float {key}={r[key]/100:.2f};")
+    for key in ("strength", "tone_strength", *scene_color.RETRO_EFFECTS, *scene_color.RETRO_EXTRA_OPTICS):
+        parameters.append(f"const float {key}={r.get(key, 0)/100:.2f};")
     blocks = _blocks()
     passes = []
 
@@ -45,6 +45,8 @@ def shader(values, portrait):
         if size:
             lines.extend([f"//!WIDTH {size[0]}", f"//!HEIGHT {size[1]}"])
         lines.extend(parameters)
+        if name == "optics" and r.get("flare"):
+            lines.append("#define STUDIO_WIDE_GLOW")
         if size:
             lines.append(f"const vec2 destination=vec2({size[0]},{size[1]});")
         lines.extend([f"vec2 pictureSize(){{return {source}_size;}}",
@@ -61,8 +63,11 @@ def shader(values, portrait):
 
     current = "HOOKED"
     if (1 <= look <= 4 or r["aberration"] or r["red_bleed"]
-            or r["halation"] and (look < 6 or r["tone_strength"] < 100)):
+            or any(r.get(k) for k in scene_color.RETRO_EXTRA_OPTICS)
+            or r["halation"] and (not 6 <= look <= 8 or r["tone_strength"] < 100)):
         current = stage("optics", current, "LENS")
+    if look >= 9 and r["tone_strength"]:
+        current = stage("stock", current, "STOCK")
     if r["tape"] or look == 5:
         current = stage("videotape", current, "TAPE")
     if r["tube"]:

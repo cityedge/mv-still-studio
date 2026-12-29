@@ -33,6 +33,23 @@ class Snapshot(NamedTuple):
     redo: int = 0
 
 
+def _preset_fields(p):
+    if p.preset_override is None:
+        # With the old combined opt-out, a missing key meant "exclude both".
+        return {"preset_override":"inherit"} if p.skip_global else {}
+    return {"preset_override":dict(p.preset_override) if p.preset_override else None}
+
+
+def _override(value):
+    if value == "inherit":
+        return None
+    if value is None:
+        return ()
+    if not value:
+        raise ValueError("映像プリセットの指定を確認 / Invalid preset override")
+    return scene_color.retro(value)
+
+
 def encode(edit, policy, labels):
     """Keep take timing separate from the back-to-front list of user edits."""
     data = asdict(replace(edit, placements=()))
@@ -42,6 +59,8 @@ def encode(edit, policy, labels):
         data.pop("retro")
     if edit.global_enabled:
         data.pop("global_enabled")
+    if edit.basic_enabled:
+        data.pop("basic_enabled")
     timing, placements = {}, []
     for p in edit.placements:
         if p.fill or not p.id or p.id in timing or "~" in p.id or p.id.startswith("gap-"):
@@ -49,7 +68,7 @@ def encode(edit, policy, labels):
         timing[p.id] = dict(source=asdict(p.source), sync=asdict(p.sync) if p.sync else None)
         if p.dormant and p.resume_fit_job:
             timing[p.id]["resume_fit_job"] = p.resume_fit_job
-        item = dict(id=p.id, scene=p.scene, color=p.color)
+        item = dict(id=p.id, scene=p.scene, color=p.color, **_preset_fields(p))
         if p.effects:
             item["effects"] = {k:dict(v) for k,v in p.effects}
         item.update({key:getattr(p,key) for key in FLAGS if getattr(p,key)})
@@ -104,6 +123,7 @@ def _placements(data, version):
         source, sync = _source(record["source"]), record["sync"]
         color = _pairs(item["color"])
         flags = {field:item[field] for field in FLAGS if field in item}
+        flags["preset_override"] = _override(item.get("preset_override", None if flags.get("skip_global") else "inherit"))
         if flags.get("dormant"):
             flags["resume_fit_job"] = record.get("resume_fit_job","")
         flags["effects"] = scene_color.effects(item.get("effects",{}))
@@ -127,6 +147,8 @@ def _decode(revision, document, counts=None):
     counts = counts or {}
     doc = json.loads(document)
     data = doc["edit"]
+    if type(data.get("basic_enabled", True)) is not bool:
+        raise ValueError("全体の基本カラーの設定を確認 / Invalid basic color switch")
     placements = tuple(_placements(data, doc["version"]))
     data.update(unapplied=_pairs(data.get("unapplied", [])), duration=Fraction(data["duration"]), size=tuple(data["size"]),
                 quality=_pairs(data["quality"]), placements=placements,
@@ -261,7 +283,7 @@ def _boundaries(switches):
 def global_color_revision(edit):
     # Only these settings are replaced by a global-color command. A finished
     # provisional render can change the layout revision while the dialog is open.
-    values = (dict(edit.global_color), edit.global_enabled, dict(edit.retro))
+    values = (dict(edit.global_color), edit.global_enabled, dict(edit.retro), edit.basic_enabled)
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
@@ -303,6 +325,7 @@ def view(paths, saved):
                     lane=lanes.get(et.owner(p)), sync=bool(p.sync), **{k:getattr(p,k) for k in FLAGS},
                     track_number=tracks.index(p.track)+1 if p.track else None,
                     color=dict(p.color), effects=info.get("effects",{}), effect_window=info.get("effect_window"),
+                    **_preset_fields(p),
                     boundary=boundaries.get(p.id), preview_source=preview,
                     missing=missing, temporary=p.provisional or src.stage in ("image", "rough", "draft"),
                     f=dict(start_ms=p.start_ms, end_ms=p.end_ms, lyric=labels.get(p.scene, "")))
@@ -319,7 +342,7 @@ def view(paths, saved):
                    start=et._window(a,b,edit.fps)[0], end=et._window(a,b,edit.fps)[1]) for cid,a,b in edit.guides]
     return dict(revision=revision, policy=policy, cuts=cuts, playback=playback, guides=guides, switches=switches, gaps=gaps,
                 overlaps=overlaps, edge_notes=notes, global_color=dict(edit.global_color), global_enabled=edit.global_enabled,
-                retro=dict(edit.retro), global_color_revision=global_color_revision(edit),
+                retro=dict(edit.retro), basic_enabled=edit.basic_enabled, global_color_revision=global_color_revision(edit),
                 inactive_edges=sum(n["reason"]!="shortened" for n in notes),
                 automatic=edit.automatic, latest=edit.latest, lanes=max(lanes.values(),default=-1)+1,
                 undo=saved.undo, redo=saved.redo, total=round(edit.duration * edit.fps),
@@ -340,7 +363,8 @@ def _proposal(s, c, pid, policy):
     saved = load(c)
     if saved:
         edit = replace(edit, placements=tuple(replace(p, color=()) for p in edit.placements), transitions=(), unapplied=(),
-                       global_color=saved.edit.global_color,global_enabled=saved.edit.global_enabled,retro=saved.edit.retro)
+                       global_color=saved.edit.global_color,global_enabled=saved.edit.global_enabled,
+                       basic_enabled=saved.edit.basic_enabled,retro=saved.edit.retro)
     labels = _labels(c,pid,edit)
     token = hashlib.sha256(encode(edit, policy, labels).encode()).hexdigest()
     return Snapshot(token, et.bind_transitions(edit), policy, labels)
@@ -398,10 +422,11 @@ def _color(edit, body):
     color = tuple(scene_color.normalize(body["color"]).items())
     if body["action"]=="global-color":
         enabled = body.get("enabled",True)
-        if type(enabled) is not bool or "flip_horizontal" in dict(color):
+        basic = body.get("basic_enabled", edit.basic_enabled)
+        if type(enabled) is not bool or type(basic) is not bool or "flip_horizontal" in dict(color):
             raise ValueError("全体カラーを確認してください / Invalid global color")
         recipe = scene_color.retro(body["retro"]) if "retro" in body else edit.retro
-        return replace(edit,global_color=color,retro=recipe,global_enabled=enabled if color or recipe else True)
+        return replace(edit,global_color=color,retro=recipe,basic_enabled=basic,global_enabled=enabled if color or recipe else True)
     target = next((p for p in edit.placements if p.id == body["cut"]), None)
     if (not target or not target.source.job or target.locked or target.dormant or
             edit.automatic and target.provisional and not target.pinned):
@@ -410,7 +435,13 @@ def _color(edit, body):
     if type(skip) is not bool:
         raise ValueError("全体カラーの適用設定を確認 / Invalid global color override")
     fx = scene_color.effects(body["effects"]) if "effects" in body else target.effects
-    updated = replace(target,color=color,effects=fx,skip_global=skip)
+    override = target.preset_override
+    if "preset_override" in body:
+        override = _override(body["preset_override"])
+    elif skip != target.skip_global and not override:
+        # A client that sends only the combined switch expects both to change.
+        override = () if skip else None
+    updated = replace(target,color=color,effects=fx,skip_global=skip,preset_override=override)
     return replace(edit, placements=tuple(updated if p is target else p for p in edit.placements))
 
 
@@ -634,12 +665,22 @@ def preflight(s, c, pid, options, saved):
     if problems:
         return dict(problems=problems, items=[], **diagnostics)
     plan = _delivery(s,c,pid,dict(options,temporary=True),saved,linear)
-    recipe = next((opt["retro"] for opt in plan["segment_options"].values() if opt.get("retro")), None)
-    if recipe:
+    # Different shots can compile different shader passes. Probe each
+    # distinct effective recipe once, including clip-only looks.
+    checked = set()
+    for opt in plan["segment_options"].values():
+        recipe = opt.get("retro")
+        if not recipe:
+            continue
+        key = tuple(sorted(recipe.items()))
+        if key in checked:
+            continue
+        checked.add(key)
         try:
             media.check_retro(recipe, paths.root)
         except ValueError as exc:
             problems.append(str(exc))
+            break
     mode, fps = plan["encoding"], Fraction(plan["fps"])
     # Reuse the dialog probes while the file size and timestamp still match.
     # Actual encoding and final muxing still verify their own input and output.

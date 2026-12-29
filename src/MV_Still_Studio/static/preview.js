@@ -11,9 +11,98 @@ function updatePreview() {
   if(!timelinePreview)timelinePreview=new TimelinePreview($("preview"));
   if(!manualEdit.dragging)timelinePreview.update(previewWorkspace(state));
 }
+// One preference per browser. Every player measures only its own playback.
+const previewQualityKey="studio:preview-quality";
+let previewQualityMode="auto";
+try{
+  const value=localStorage.getItem(previewQualityKey);
+  if(["high","light"].includes(value))previewQualityMode=value;
+}catch{}
+class PreviewQuality extends PreviewBudget {
+  constructor(stage){
+    super();
+    this.stage=stage;this.playing=false;
+    this.control=el("label","preview-quality-control");
+    this.caption=el("span");
+    this.select=el("select","preview-quality");
+    this.select.append(option("auto",""),option("high",""),option("light",""));
+    this.control.append(this.caption,this.select);
+    this.badge=el("span","preview-quality-status");this.badge.hidden=true;
+    stage.append(this.badge);
+    this.select.onchange=()=>{
+      previewQualityMode=this.select.value;
+      try{localStorage.setItem(previewQualityKey,previewQualityMode);}catch{}
+      for(const item of document.querySelectorAll("select.preview-quality"))item.value=previewQualityMode;
+    };
+    this.labels();
+  }
+  labels(){
+    this.caption.textContent=tr("画質","Quality");
+    this.select.setAttribute("aria-label",tr("プレビュー画質","Preview quality"));
+    this.control.title=tr("再生中の表示だけを調整します。停止時は原寸で描画し、MP4の画質は変わりません。",
+      "Affects playback only. Paused frames use full resolution. MP4 output is unchanged.");
+    const [auto,high,light]=this.select.options;
+    auto.textContent=tr("自動","Auto");high.textContent=tr("高画質","High");light.textContent=tr("軽量","Light");
+    this.select.value=previewQualityMode;
+  }
+  follow(video){
+    if(video===this.video)return;
+    if(this.callback!=null)this.video.cancelVideoFrameCallback(this.callback);
+    this.video=video;this.callback=this.mediaTime=null;
+    // A cut restarts media timestamps but the load measurement must span
+    // consecutive short shots so quality can recover after a heavy sequence.
+    this.slot=null;
+    if(!video)return;
+    const presented=(_,metadata)=>{
+      if(video!==this.video)return;
+      this.mediaTime=metadata.mediaTime;
+      this.callback=video.requestVideoFrameCallback(presented);
+    };
+    this.callback=video.requestVideoFrameCallback(presented);
+  }
+  begin(frame,fps,playing,force=false,video=null){
+    this.fps=fps;
+    if(this.playing!==playing||this.mode!==previewQualityMode){
+      this.playing=playing;this.reset(previewQualityMode);
+      this.badge.hidden=true;
+    }
+    // A decoded video frame can arrive just after a song-clock tick. Outside
+    // blends, prefer the new picture to painting the previous one twice.
+    this.follow(playing&&video?.requestVideoFrameCallback?video:null);
+    if(this.mediaTime!=null&&Math.abs(video.currentTime-this.mediaTime)<.15)
+      frame=Math.round(this.mediaTime*fps);
+    this.sampleFrame=frame;
+    this.started=performance.now();
+    return !playing||this.accept(frame,this.started,force);
+  }
+  ratio(w,h){
+    if(!this.playing||this.mode==="high")return 1;
+    const stage=this.stage,native=stage.classList.contains("native-size");
+    const fit=native?1:Math.min(devicePixelRatio*stage.clientWidth/w,devicePixelRatio*stage.clientHeight/h);
+    return this.scale(w,h,fit,!!stage.closest(".expanded-preview"));
+  }
+  finish(canvas){
+    if(!this.playing)return;
+    const full=!canvas||canvas.hidden||this.mode==="high";
+    const reduced=!full&&(this.stride>1||canvas.dataset.reduced==="1");
+    if(this.badge.hidden!==!reduced)this.badge.hidden=!reduced;
+    if(reduced){
+      const rate=this.stride>1?" · "+Number((this.fps/this.stride).toFixed(1))+" fps":"";
+      const text=tr("軽量表示","Reduced")+rate;
+      if(this.badge.textContent!==text)this.badge.textContent=text;
+      const size=canvas.width+" × "+canvas.height+tr("（fpsは描画目標）"," (fps is a target)");
+      if(this.badge.title!==size)this.badge.title=size;
+    }
+    const now=performance.now(),stride=this.stride;
+    this.sample(now-this.started,now,this.fps);
+    if(stride!==this.stride)this.slot=Math.floor(this.sampleFrame/this.stride);
+  }
+}
+
 // Neighbouring footage has independent players so a seek cannot move the main video.
 class BoundaryPreview {
-  constructor(stage){
+  constructor(stage,quality){
+    this.quality=quality;
     this.stage=stage;this.canvas=el("canvas","scene-color-layer boundary-layer");
     this.canvas.hidden=true;stage.append(this.canvas);
     this.foreground=document.createElement("canvas");this.edges=[];
@@ -48,8 +137,8 @@ class BoundaryPreview {
         previous.onloadedmetadata=previous.onerror=null;previous.pause();previous.removeAttribute("src");previous.load();
       }
       const m=plate.media=el(kind==="video"?"video":"img");
-      if(Object.keys(scene.color).length||scene.window||this.master){
-        plate.grade??=new SceneColorView(this.stage);
+      if(Object.keys(scene.color).length||scene.window||this.master||retroActive(scene.presetOverride)){
+        plate.grade??=new SceneColorView(this.stage,this.quality);
         plate.grade.canvas.remove();
       }
       if(kind==="video"){
@@ -68,14 +157,17 @@ class BoundaryPreview {
       }
       const m=plate.media;
       if(m&&this.master&&!plate.grade){
-        plate.grade=new SceneColorView(this.stage);plate.grade.canvas.remove();
+        plate.grade=new SceneColorView(this.stage,this.quality);plate.grade.canvas.remove();
       }
       plate.grade?.setFrame(m,scene,Math.floor(songTime*this.fps+1e-8),this.master);
       if(!m||m.tagName!=="VIDEO"||m.readyState<1)return;
       const play=running&&!sample.hold;
       if(!play)m.pause();
-      if(!m.seeking&&Math.abs(m.currentTime-sample.time)>(play&&!m.paused?1.5:.45)/this.fps)m.currentTime=sample.time;
-      if(play&&m.paused&&m.readyState>=2)m.play().catch(()=>{});
+      const tolerance=play&&!m.paused?Math.max(.14,1.5/this.fps):.45/this.fps;
+      if(!m.seeking&&Math.abs(m.currentTime-sample.time)>tolerance)m.currentTime=sample.time;
+      // A seek can synchronously drop readyState below HAVE_CURRENT_DATA.
+      // Queue play now, or slow draws keep seeking a paused plate forever.
+      if(play&&m.paused)m.play().catch(()=>{});
     };
     return plate;
   }
@@ -110,10 +202,11 @@ class BoundaryPreview {
     const still=plate?.grade&&!plate.grade.canvas.hidden?plate.grade.canvas:m;
     const moving=player.colorView.canvas.hidden?live:player.colorView.canvas;
     const native=this.stage.classList.contains("native-size");
-    const scale=native?Math.min((live?.videoWidth||live?.naturalWidth||this.width)/this.width,
-      (live?.videoHeight||live?.naturalHeight||this.height)/this.height):
-      Math.min(1,devicePixelRatio*this.stage.clientWidth/this.width,devicePixelRatio*this.stage.clientHeight/this.height);
-    const w=Math.max(1,Math.round(this.width*scale)),h=Math.max(1,Math.round(this.height*scale));
+    const zoom=native?Math.min((live?.videoWidth||live?.naturalWidth||this.width)/this.width,
+      (live?.videoHeight||live?.naturalHeight||this.height)/this.height):1;
+    const fullW=Math.round(this.width*zoom),fullH=Math.round(this.height*zoom);
+    const scale=this.quality.ratio(fullW,fullH);
+    const w=Math.max(1,Math.round(fullW*scale)),h=Math.max(1,Math.round(fullH*scale));
     if(!scale)return;
     if((m&&!m.error&&(m.seeking||m.readyState<2||m.tagName==="IMG"&&!m.naturalWidth))||
        (live&&!live.error&&(live.seeking||live.readyState<2||live.tagName==="IMG"&&!live.naturalWidth))){
@@ -124,8 +217,9 @@ class BoundaryPreview {
     if(key===this.lastKey&&!this.canvas.hidden)return;
     this.lastKey=key;
     if(native){
-      Object.assign(this.canvas.style,{width:w+"px",height:h+"px",left:(live?.offsetLeft||0)+"px",top:(live?.offsetTop||0)+"px"});
+      Object.assign(this.canvas.style,{width:fullW+"px",height:fullH+"px",left:(live?.offsetLeft||0)+"px",top:(live?.offsetTop||0)+"px"});
     }else if(this.canvas.style.width)this.canvas.removeAttribute("style");
+    this.canvas.dataset.reduced=scale<1?"1":"0";
     for(const c of [this.canvas,this.foreground]){if(c.width!==w)c.width=w;if(c.height!==h)c.height=h;}
     const ctx=this.canvas.getContext("2d"),p=(frame-edge.start+.5)/(edge.end-edge.start);
     const peak=outgoing?(frame-edge.start+.5)/(edge.at-edge.start+.5):1-(frame-edge.at)/(edge.end-edge.at-.5);
@@ -186,8 +280,9 @@ class TimelinePreview {
       v.onerror=()=>{v.dataset.failed="1";if(v===this.active) this.videoError();};
       this.stage.append(v);return v;
     });
-    this.colorView=new SceneColorView(this.stage);
-    this.transitions=new BoundaryPreview(this.stage);
+    this.quality=new PreviewQuality(this.stage);
+    this.colorView=new SceneColorView(this.stage,this.quality);
+    this.transitions=new BoundaryPreview(this.stage,this.quality);
     this.audio=el("audio");this.audio.preload="auto";
     this.audio.onloadedmetadata=()=>{
       if(!this.latest)return;
@@ -203,7 +298,7 @@ class TimelinePreview {
     this.seekbar=el("input","preview-seek");this.seekbar.id="previewSeek";this.seekbar.type="range";this.seekbar.min=0;this.seekbar.step=.001;
     this.seekbar.oninput=()=>this.seek(Number(this.seekbar.value));
     this.mute=btn("",()=>{this.audio.muted=!this.audio.muted;this.labels();});
-    controls.append(this.playButton,this.expand,this.prev,this.next,this.time,this.seekbar,this.mute);
+    controls.append(this.playButton,this.expand,this.prev,this.next,this.time,this.seekbar,this.mute,this.quality.control);
     this.follow=el("input");this.follow.type="checkbox";this.follow.checked=true;
     this.follow.onchange=()=>{if(this.follow.checked)this.mark(true);};
     this.followText=el("span");const followLabel=el("label","selection");followLabel.append(this.follow,this.followText);
@@ -227,6 +322,7 @@ class TimelinePreview {
     this.clear();this.colorView.close();
   }
   labels() {
+    this.quality.labels();
     this.edited.textContent=tr("編集結果","MV edit");
     this.raw.textContent=tr("生成素材","Generated");
     this.edited.setAttribute("aria-pressed",String(!rawPreview));
@@ -251,6 +347,7 @@ class TimelinePreview {
   }
   clear(){
     if(this.expanded)this.expander.close(false);
+    this.quality.begin(0,24,false);
     this.colorView.set(null);this.transitions.reset();
     this.running=false;this.buffering=false;this.audio.pause();
     for(const node of [this.audio,...this.videos]){
@@ -357,8 +454,10 @@ class TimelinePreview {
     this.resumeAudio();this.display(true);this.syncVideo(true);
   }
   pause() {
+    const redraw=this.running;
     if(this.hasAudio&&!this.audio.paused&&!this.audioDone) this.position=this.audio.currentTime;
     this.running=false;this.audio.pause();this.videos.forEach(v=>v.pause());this.buffering=false;
+    if(redraw)this.display(true,false);
     this.labels();
   }
   resumeAudio() {
@@ -400,8 +499,8 @@ class TimelinePreview {
   display(force=false,follow=true) {
     const scene=previewSceneAt(this.scenes,this.position),source=scene?.source;
     const url=scene?previewSample(scene,this.position).url:"";
-    const key=(scene?.id||"gap")+"/"+url;this.scene=scene;
-    if(key!==this.mediaKey) {
+    const key=(scene?.id||"gap")+"/"+url,changed=key!==this.mediaKey;this.scene=scene;
+    if(changed) {
       this.mediaKey=key;this.mediaError=false;this.imageError=false;this.shortClip=false;
       this.videos.forEach(v=>{v.pause();v.hidden=true;});this.active=null;this.image.hidden=true;this.blank.hidden=true;
       if(source?.kind==="video") {
@@ -417,9 +516,16 @@ class TimelinePreview {
       }
       this.mark(follow,true);this.paint();
     }
-    this.applyColor();
     this.syncVideo(force);
+    const fps=this.transitions.fps,frame=Math.floor(this.position*fps+1e-8);
+    const edge=this.transitions.edge;
+    const blending=edge&&frame>=edge.start&&frame<edge.end;
+    const live=!scene?.window&&!this.shortClip&&!blending?this.active:null;
+    if(changed)this.quality.slot=null;
+    if(!this.quality.begin(frame,fps,this.running,force,live))return;
+    this.applyColor();
     this.transitions.draw(this);
+    this.quality.finish(this.transitions.canvas.hidden?this.colorView.canvas:this.transitions.canvas);
   }
   videoError() {
     this.mediaError=true;this.active.hidden=true;this.active.pause();this.setBuffer(false);

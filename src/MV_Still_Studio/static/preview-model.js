@@ -71,7 +71,7 @@ function previewPlan(cuts,fps=24) {
     }
     scenes.push({id:s.id,...(s.placement?{scene:s.scene}:{}),num:s.num||Number(s.f.order)||scenes.length+1,start,end,label:s.f.lyric||s.f.section||s.f.shot_ja||s.id,
       thumbnail,source,color:s.color||{},boundary:s.boundary||null,
-      effects:s.effects,window:s.effect_window,skipGlobal:s.skip_global});
+      effects:s.effects,window:s.effect_window,skipGlobal:s.skip_global,presetOverride:s.preset_override});
   }
   scenes.sort((a,b)=>a.start-b.start);
   for(let i=1;i<scenes.length;i++) if(scenes[i].start<scenes[i-1].end) invalid.push(scenes[i].id);
@@ -79,14 +79,22 @@ function previewPlan(cuts,fps=24) {
 }
 function retroActive(r){
   return !!(r?.enabled&&r.strength&&((r.tone!=="none"&&r.tone_strength)||
-    r.aberration||r.halation||r.red_bleed||r.tape||r.tube||r.edge));
+    r.aberration||r.halation||r.red_bleed||r.lens_soft||r.lens_shade||r.flare||r.tape||r.tube||r.edge));
 }
 function globalGrade(color,retro){
   if(retroActive(retro))return {...color,retro};
   return Object.keys(color||{}).length?color:null;
 }
 function activeGlobalColor(edit){
-  return edit?.global_enabled===false?null:globalGrade(edit?.global_color,edit?.retro);
+  return edit?.global_enabled===false?null:globalGrade(edit?.basic_enabled===false?null:edit?.global_color,edit?.retro);
+}
+function placementGrade(master,skipBasic,override){
+  // Missing follows the global preset, explicit null excludes it. A stored
+  // but disabled clip preset still replaces the global one.
+  const inherit=override===undefined||override==="inherit";
+  if(inherit&&!skipBasic)return master;
+  const {retro,...basic}=master||{};
+  return globalGrade(skipBasic?null:basic,inherit?retro:override);
 }
 function effectLengths(e,span){
   const head=e.mode==="out"?0:e.inFrames,tail=e.mode==="in"?0:e.outFrames;
@@ -141,4 +149,61 @@ function previewClipTime(source,local,duration){
 function previewSample(scene,songTime){
   return previewClipTime(scene.source,songTime-scene.start,scene.end-scene.start);
 }
-if(typeof module!=="undefined") module.exports={orderedStills,orderedVideos,visibleCandidates,previewSource,previewPlan,previewSceneAt,clipGrade};
+// Adapt only the pictures. Source playback, the audio clock and all edit
+// positions keep using the original frame numbers. Based on MV Clip Studio Web.
+class PreviewBudget {
+  constructor(){this.reset("auto");}
+  reset(mode=this.mode){
+    this.mode=mode;this.level=0;this.clearWindow();
+  }
+  clearWindow(){
+    this.slot=null;this.spareSince=null;this.since=null;this.cost=this.missed=this.count=0;
+  }
+  get stride(){return Math.max(1,this.level-1);}
+  scale(width,height,fit,expanded){
+    if(this.mode==="high")return 1;
+    const light=this.mode==="light";
+    // Cap pixel count, not height, including portrait and square projects.
+    const cap=lines=>Math.sqrt(lines*lines*16/9/(width*height));
+    const normal=Math.min(1,fit,cap(light?540:expanded?1080:720),
+      light?Math.max(cap(240),fit*.75):1);
+    if(!this.level)return normal;
+    // With two soft-focus passes the first reduction can still be slow.
+    // Prefer a second reduction before sacrificing lip-sync detail in time.
+    const small=this.level>=2,limit=light?(small?270:360):(small?360:480);
+    return Math.min(normal,Math.max(cap(light?180:240),
+      Math.min(normal*(small ? .55 : .75),cap(limit))));
+  }
+  accept(frame,now,force=false){
+    const slot=Math.floor(frame/this.stride);
+    if(slot===this.slot&&!force)return false;
+    if(force||slot<this.slot)this.clearWindow();
+    if(this.since===null)this.since=now;
+    if(this.slot!==null&&slot>this.slot+1)this.missed++;
+    this.slot=slot;
+    return true;
+  }
+  sample(ms,now,fps){
+    if(this.mode==="high"||this.since===null)return;
+    // GPU calls can return before their work finishes. Also count skips in
+    // the actual song clock, even when very little JS time was measured.
+    this.cost+=Math.min(1.5,ms*fps/(1000*this.stride));
+    this.count++;
+    const elapsed=now-this.since;
+    if(this.count<4||elapsed<550)return;
+    const average=this.cost/this.count,missed=this.missed/this.count;
+    // Keep overload windows short even after a long sequence of easy frames.
+    // Recovery is deliberately slower and needs consecutive spare capacity.
+    if(average<.36&&missed<.06){
+      this.spareSince??=this.since;
+      if(now-this.spareSince>=2500){
+        this.level=Math.max(0,this.level-1);this.spareSince=null;
+      }
+    }else{
+      this.spareSince=null;
+      if(average>.85||missed>.18)this.level=Math.min(4,this.level+1);
+    }
+    this.since=null;this.cost=this.missed=this.count=0;
+  }
+}
+if(typeof module!=="undefined") module.exports={orderedStills,orderedVideos,visibleCandidates,previewSource,previewPlan,previewSceneAt,clipGrade,PreviewBudget};

@@ -1,8 +1,8 @@
-# MV Still Studio 3.3.1
+# MV Still Studio 3.4.0
 
 曲・歌詞・字幕からシーンごとに素材を作り、1本のMVに仕上げるWindows用ローカルアプリです。**静止画 → 動画 → MV編集** の順に進めます。歌に合わせて作ったクリップを自動で並べ、歌声が続く間に風景を数秒挟んで、歌い手の映像に戻すことができます。
 
-[Studio本体](https://github.com/cityedge/mv-still-studio/releases/download/v3.3.1/MV-Still-Studio-3.3.1-source.zip) · [制作プラグイン 0.1.6](https://github.com/cityedge/mv-still-studio/releases/download/v3.3.1/mv-still-studio-workflow.zip) · [企画スキル単体](https://github.com/cityedge/mv-still-studio/releases/download/v3.3.1/plan-music-video.zip)
+[Studio本体](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/MV-Still-Studio-3.4.0-source.zip) · [制作プラグイン 0.1.6](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/mv-still-studio-workflow.zip) · [企画スキル単体](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/plan-music-video.zip)
 
 [ZIPから起動する](#zipから起動する) · [ユーザーマニュアル](docs/user-manual/README.md) · [更新履歴](CHANGELOG.md)
 
@@ -16,29 +16,30 @@
 
 https://github.com/user-attachments/assets/20ffd2d1-3634-433b-b8f7-c92e9c2195b9
 
-1. [「星屑のダイアリー」サンプルZIP（55.4 MB）](https://github.com/cityedge/mv-still-studio/releases/download/v3.3.1/Hoshikuzu_Diary_MV_Studio_Sample.zip) をダウンロードし、好きな場所にフォルダーごと展開します。
+1. [「星屑のダイアリー」サンプルZIP（55.4 MB）](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) をダウンロードし、好きな場所にフォルダーごと展開します。
 2. Studioを起動します。初めての方は本体ZIPも展開し、`Setup.cmd`、`Start.cmd` の順に開きます。再生だけなら、セットアップ中のLTXノード導入は `N` でスキップできます。
 3. Studioのホームで **「プロジェクトを開く」** を選び、展開先の `hoshikuzu-diary-sample/星屑のダイアリー.mvproj` を開きます。
 4. **MV編集** を開き、タイムラインの **▶ 再生** を押すと、曲に合わせて全編を試写できます。シーンごとの「静止画」「動画」を切り替えると、開始画像と完成クリップも見比べられます。
 
 [サンプルでカットインを試す](docs/user-manual/mv-edit.md#サンプルでカットインを試す) では、C001の途中にC003を1.5秒だけ挟みます。新しい動画を生成せずに試せます。
 
-## 3.3.1の主な修正
+## 3.4.0の新機能
 
-- **長尺の動画を仕上げるとき**　境界の移動を取り消した後や、長尺テイクを維持してカットを結合した後も、超解像と顔補修で映像の末尾を残します。
-- **取り込み動画を使うとき**　末尾の保持とループを切り替えると、採用に追従する配置では変更前の超解像を外します。短い動画をいったん採用解除して同じ候補を選び直しても、配置位置とトリムを引き継ぎます。
-- **素材を確認するとき**　カットの結合で使われなくなったIDを、別のカットに割り当てません。一括採用と試写では、ファイルが見つからない未採用候補を飛ばします。別名保存で動画の生成順も引き継ぎます。
+**全編を映画風に、回想だけ白黒に。** 旧「レトロ」を **映像プリセット** に拡張しました。全体カラーで「ティール＆オレンジ」を選び、回想のクリップだけ「クラシック映画」に切り替えられます。同じ動画を2か所に置いた場合も、別々に指定できます。
 
-旧版で長尺部分が切れた超解像は、元の完成動画から作り直してください。[更新後に確認する箇所](docs/user-manual/05-upscale-and-export.md#長尺テイクと取り込み動画の確認) · [修正一覧](CHANGELOG.md)
+- **自分の色を次の作品にも使う**　全体と個別のどちらからでも、色調・光学効果・映像信号と効き具合を[ユーザープリセットに登録](docs/user-manual/05-upscale-and-export.md#自分の調整をほかの作品でも使う)できます。登録を更新しても、仕上げた作品は保存時の見え方を保ちます。
+- **再生が重いとき**　[プレビュー画質](docs/user-manual/03-stills-and-preview.md#再生中のプレビュー画質)を「自動」「高画質」「軽量」から選べます。停止時は細部を確認でき、本番MP4の画質には影響しません。
+- **選んだ動画の続きだけを作る**　再生画面で **この動画を採用** を押し、[一括予約](docs/user-manual/04-video.md#一括生成と一括採用)の対象を **未生成・未仕上げ（前段で採用）** にすると、採用した1パスだけを仕上げたり、採用した完成動画だけを超解像したりできます。
+- **ZIPを開くとき**　企画ZIP・完成画像セットZIPのファイル名、現在の工程、経過時間を表示します。
 
-## 3.3.0で追加した機能
+## 映像の仕上げ
 
-- **MV全体にフィルムやテレビの質感を加える**　「MV編集 → 全体カラー → レトロ」で[8種類のプリセット](docs/user-manual/05-upscale-and-export.md#フィルムやテレビの質感を付けて書き出す)を試せます。効き具合は標準100、最大150。色収差、赤にじみ、ハレーション、VHSの色にじみなどを調整し、特定の配置だけ全体カラーを外せます。
-- **重いカラー処理を自動で高速化**　本番MP4で、効果の組み合わせや区間の長さに応じてCPUとGPUを使い分けます。レトロのプレビューにはWebGL 2、レトロの書き出しにはVulkan対応のGPU・ドライバーとlibplacebo対応のFFmpegが必要です。[GPUの確認方法と使えない場合の対処](docs/user-manual/02-environment.md#レトロとgpu処理の動作確認)
+- **全編とクリップの色や質感を選ぶ**　「MV編集 → 全体カラー → 映像プリセット」で[7グループ・24種類](docs/user-manual/05-upscale-and-export.md#映像プリセットを全体とクリップで使い分ける)を試せます。効き具合は標準100、最大150。配置の「カラー → 映像プリセット」では、全体に合わせる、なし、クリップ単位で指定の3通りを選べます。
+- **重いカラー処理を自動で高速化**　本番MP4で、効果の組み合わせや区間の長さに応じてCPUとGPUを使い分けます。映像プリセットのプレビューにはWebGL 2、映像プリセットの書き出しにはVulkan対応のGPU・ドライバーとlibplacebo対応のFFmpegが必要です。[GPUの確認方法と使えない場合の対処](docs/user-manual/02-environment.md#映像プリセットとgpu処理の動作確認)
 - **動きを半分の速さにする**　2パス完成動画の[前半1/2クリップを生成](docs/user-manual/04-video.md#動画の一部をスローで使う)で、前半をコマ補間して元と同じ尺の完成候補を追加できます。
 - **試写から素材の作り直しへ**　MV編集で止めたシーンやカットインにそのまま戻れます。取り込んだ静止画を「登録して採用」でき、1パスの予約本数は生成ボタンの横で選べます。超解像の完了で配置が更新されても、調整中の全体カラーを保存できます。
 
-[![全体カラーでレトロの効き具合と詳細を調整する画面](docs/user-manual/images/mv-retro.png)](docs/user-manual/05-upscale-and-export.md#フィルムやテレビの質感を付けて書き出す)
+[![全体カラーで映像プリセットの効き具合と詳細を調整する画面](docs/user-manual/images/mv-retro.png)](docs/user-manual/05-upscale-and-export.md#映像プリセットを全体とクリップで使い分ける)
 
 ## MV編集でできること
 
@@ -55,7 +56,7 @@ https://github.com/user-attachments/assets/20ffd2d1-3634-433b-b8f7-c92e9c2195b9
 
 ## 旧作品を開くときの注意
 
-3.2系と3.3系の作品形式は共通です。レトロを使う作品は、設定を反映できる3.3.0以降で編集・書き出しを行ってください。
+3.2～3.4系は作品形式3を使います。3.3系の「レトロ」は全体の映像プリセットとして引き継ぎます。新しいプリセットや個別指定を保存した作品は3.4.0以降で編集・書き出ししてください。旧版でも使う場合は先に作品を複製してください。[ユーザープリセットの移し方](docs/user-manual/06-handoff-and-recovery.md#ユーザープリセットの登録一覧を移す)
 
 1. 既存の `.mvproj` は開いて試写するだけでは形式が変わりません。3.0／3.1の保存済み配置は固定のまま開きます。
 2. 企画確定またはMV編集の初回保存・変更時に形式更新を確認します。形式1ではカットイン作成時も対象です。**形式3の作品はStudio 3.1以前では開けません。**
@@ -69,13 +70,13 @@ https://github.com/user-attachments/assets/20ffd2d1-3634-433b-b8f7-c92e9c2195b9
 
 LTX 2.3／2.5では、開始画像を動かすI2V、開始・終了画像をつなぐFLF2V、文章から場面を生成するT2Vをシーンごとに選べます。人物参照はLTX 2.3ではBest Face ID、2.5ではMSRを使います。2.3で使う場合は **Install_Best_Face_ID.cmd** と[専用LoRA](docs/user-manual/MODEL_INVENTORY.md)を追加してください。導入するモデルを決めるときは、ホームの「導入環境」からモデル配置一覧を保存し、生成AIに渡して相談できます。
 
-MV Still Studio 3.3.1はWindows 64ビット版です。開発基準はWindows 11 Home、RTX 5060 Ti 16 GBです。VRAM 8〜12 GBでのローカル生成は未検証です。外部で用意した動画を取り込んで結合する場合は、StudioとFFmpeg／ffprobeで制作できます。[開発機の詳細と用途別の必要環境](docs/user-manual/02-environment.md)
+MV Still Studio 3.4.0はWindows 64ビット版です。開発基準はWindows 11 Home、RTX 5060 Ti 16 GBです。VRAM 8〜12 GBでのローカル生成は未検証です。外部で用意した動画を取り込んで結合する場合は、StudioとFFmpeg／ffprobeで制作できます。[開発機の詳細と用途別の必要環境](docs/user-manual/02-environment.md)
 
 **自分の曲で始める方へ**　歌詞・歌詞SRT・曲尺を企画担当に渡します。参照画像やシーン画像も相談しながら作るなら別添の `mv-still-studio-workflow.zip`、企画だけなら `plan-music-video.zip` を選んでください。企画の初期値は静止画が「このチャットで作る」、動画がLTX 2.3です。Studioで新規作成した作品の既定はLTX 2.5なので、企画に合わせて「動画生成設定」の「プロジェクトの既定モデル」を確認してください。[導入と最初の依頼例](docs/user-manual/quick-guide.md)
 
 ## ZIPから起動する
 
-本体は **MV-Still-Studio-3.3.1-source.zip** です。Windows用の64ビット版Python 3.10以上を用意し、ZIPをすべて展開します。最初に **Setup.cmd**、続いて **Start.cmd** を開いてください。Studioがブラウザの `http://127.0.0.1:8196` に開きます。2回目からはStart.cmdだけで起動できます。
+本体は **MV-Still-Studio-3.4.0-source.zip** です。Windows用の64ビット版Python 3.10以上を用意し、ZIPをすべて展開します。最初に **Setup.cmd**、続いて **Start.cmd** を開いてください。Studioがブラウザの `http://127.0.0.1:8196` に開きます。2回目からはStart.cmdだけで起動できます。
 
 旧版から更新する場合は、Studioを終了し、新しいZIPを別フォルダーに展開してセットアップします。[旧作品を開くときの注意](#旧作品を開くときの注意)を確認後、「プロジェクトを開く」から作品の `.mvproj` を選びます。LTX 2.3を使う場合は「導入環境」で新しい標準構成を確認してください。
 
@@ -112,16 +113,16 @@ LTX動画テンプレートにはVRGameDevGirl AI Video Builderのノード接�
 
 **English.** Extract the ZIP on Windows, run **Setup.cmd** once, then **Start.cmd**. Press **Enter** at the LTX prompt, specify your ComfyUI folder, then restart ComfyUI. To skip, type **n** or **N** and press Enter. You can install later with **Install_LTX_Nodes.cmd**. The minimum setup includes the planner skill and both LTX passes. Standard adds MSR, face repair, Demucs, Real-ESRGAN and Kandinsky fast. Follow the English instructions to render a four-second shot. The planner skill and sample project are separate downloads. Studio and its standard integration nodes use the MIT License. The standalone face repair nodes use Apache License 2.0. The optional Best Face ID add-on for LTX 2.3 is GPL-3.0. Run Install_Best_Face_ID.cmd and download the LoRA separately. [Getting started](GETTING_STARTED.md#english-quick-start) · [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-**Try a finished music video first.** [Watch *Hoshikuzu Diary* with sound (32 seconds)](#まず完成したmvを試す). To explore its five scenes in Studio, extract the [sample ZIP (55.4 MB)](https://github.com/cityedge/mv-still-studio/releases/download/v3.3.1/Hoshikuzu_Diary_MV_Studio_Sample.zip), choose **Open project**, and select `hoshikuzu-diary-sample/星屑のダイアリー.mvproj`. Playback works without ComfyUI or any generation models.
+**Try a finished music video first.** [Watch *Hoshikuzu Diary* with sound (32 seconds)](#まず完成したmvを試す). To explore its five scenes in Studio, extract the [sample ZIP (55.4 MB)](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/Hoshikuzu_Diary_MV_Studio_Sample.zip), choose **Open project**, and select `hoshikuzu-diary-sample/星屑のダイアリー.mvproj`. Playback works without ComfyUI or any generation models.
 
-**Fixed in 3.3.1.** Upscaling and face repair now preserve extended takes after undoing a boundary shift or merging cuts with the longer take. Re-selecting a short imported video restores its trimmed placement. Bulk still adoption and review previews skip missing candidates. If an earlier upscale already lost its ending, regenerate it from the original clip.
+**New in 3.4.0.** Open **Global color → Video presets** to choose from 24 looks. Under **Color → Video presets** on an individual placement, choose **Follow global**, **None**, or **Set for this clip**. A clip preset replaces the global look. Select **Save user preset…** to reuse the settings in another project. Updating or deleting a preset leaves saved projects unchanged.
 
-**New in 3.3.0.** Open **Global color → Retro** to try eight film, VHS and TV looks. Adjust strength from 0 to 150 (default 100) and fine-tune individual effects. Retro previews require WebGL 2. Exporting Retro requires a Vulkan-capable GPU and driver plus FFmpeg with libplacebo. Run the export preflight to check support. Other color adjustments can use the CPU automatically. You can also turn the first half of a two-pass clip into a slow-motion take of the same duration.
+**Preview and export.** Preview quality adapts to playback load. Pause to check detail at full resolution. Preset previews require WebGL 2. Exporting these looks requires a Vulkan-capable GPU and driver plus FFmpeg with libplacebo. Check support in the export dialog. Use Studio 3.4.0 or later for projects with clip overrides or new looks.
 
 **Use Save As before upgrading.** Confirming a format 3 upgrade prevents opening that copy in Studio 3.1 or earlier. Backups include the database and marker only. Saved 3.0/3.1 layouts stay fixed. Finish all planner ZIP and JSON exchanges before finalizing the plan or saving your first cut sheet change. Finalization is permanent. The last v2 release remains available at [2.6.0, the final v2 release](https://github.com/cityedge/mv-still-studio/releases/tag/v2.6.0).
 
 Optional GPT Image generation sends prompts and required input images to OpenAI. Bring your own project API key and check [API pricing](https://developers.openai.com/api/docs/pricing) before generating. [Studio 2.3.0](https://github.com/cityedge/mv-still-studio/releases/tag/v2.3.0) remains available for projects using the original LTX 2.3 GGUF setup. [Release notes](CHANGELOG.md)
 
-For your own song, use [plan-music-video.zip](https://github.com/cityedge/mv-still-studio/releases/download/v3.3.1/plan-music-video.zip) for planning alone or [mv-still-studio-workflow.zip](https://github.com/cityedge/mv-still-studio/releases/download/v3.3.1/mv-still-studio-workflow.zip) to create images in chat as well. In ChatGPT, upload the standalone planner ZIP via **Plugins → Skills → Create → Upload from your computer**, then select the planner with **@**. In Codex, extract the included folder into your workspace’s `.agents/skills/` and start your request with `$plan-music-video`. The planner ships with its own copy of the MIT License. [First project and handoff](GETTING_STARTED.md#english-quick-start)
+For your own song, use [plan-music-video.zip](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/plan-music-video.zip) for planning alone or [mv-still-studio-workflow.zip](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/mv-still-studio-workflow.zip) to create images in chat as well. In ChatGPT, upload the standalone planner ZIP via **Plugins → Skills → Create → Upload from your computer**, then select the planner with **@**. In Codex, extract the included folder into your workspace’s `.agents/skills/` and start your request with `$plan-music-video`. The planner ships with its own copy of the MIT License. [First project and handoff](GETTING_STARTED.md#english-quick-start)
 
 For node and step timings, run **Install_Diagnostics.cmd** after setup, restart Studio, and check **Tools → Generation diagnostics** before your next generation.

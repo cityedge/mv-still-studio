@@ -408,7 +408,8 @@ def _change(s, c, pid, edit, policy, body):
                 raise ValueError("同期素材を選択 / Select synchronized footage")
             updated = replace(et.synchronized(target.id,target.scene,target.source,target.sync,
                               (None,None),edit.fps,target.color),hidden=target.hidden,pinned=target.pinned,
-                              effects=target.effects,skip_global=target.skip_global,final_only=target.final_only)
+                              effects=target.effects,skip_global=target.skip_global,final_only=target.final_only,
+                              preset_override=target.preset_override)
         def apply(p):
             if p is target:
                 return updated

@@ -276,7 +276,8 @@ def _follow(p, found, provisional, start, end, fps, total, problem, stale):
             trims[1] is not None and updated.source_in+right-left > hi)):
         return replace(p,pending="尺不足 / Trim outside new source")
     return replace(updated, locked=p.locked, hidden=p.hidden, provisional=provisional,
-                   effects=p.effects, skip_global=p.skip_global, final_only=p.final_only)
+                   effects=p.effects, skip_global=p.skip_global, final_only=p.final_only,
+                   preset_override=p.preset_override)
 
 
 def resolve(c, pid, paths, guides, placements, fps, audio, duration, latest, *, stale=None):

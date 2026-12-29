@@ -14,9 +14,9 @@
 
 ### 1. ダウンロード先と空き容量を決める
 
-[3.3.1のRelease](https://github.com/cityedge/mv-still-studio/releases/tag/v3.3.1) から [Studio本体（MV-Still-Studio-3.3.1-source.zip）](https://github.com/cityedge/mv-still-studio/releases/download/v3.3.1/MV-Still-Studio-3.3.1-source.zip) をダウンロードします。すべて展開し、`Setup.cmd` と `Start.cmd` が並ぶ場所を確認します。GitHubが自動生成する「Source code (zip)」とは別のファイルです。
+[3.4.0のRelease](https://github.com/cityedge/mv-still-studio/releases/tag/v3.4.0) から [Studio本体（MV-Still-Studio-3.4.0-source.zip）](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/MV-Still-Studio-3.4.0-source.zip) をダウンロードします。すべて展開し、`Setup.cmd` と `Start.cmd` が並ぶ場所を確認します。GitHubが自動生成する「Source code (zip)」とは別のファイルです。
 
-企画・参照画像・シーン画像をまとめて扱う場合は [制作プラグイン](https://github.com/cityedge/mv-still-studio/releases/download/v3.3.1/mv-still-studio-workflow.zip)、企画だけなら [企画スキル単体](https://github.com/cityedge/mv-still-studio/releases/download/v3.3.1/plan-music-video.zip) を追加します。両方を入れる必要はありません。[サンプル作品](https://github.com/cityedge/mv-still-studio/releases/download/v3.3.1/Hoshikuzu_Diary_MV_Studio_Sample.zip) は本体と別のフォルダーに展開します。
+企画・参照画像・シーン画像をまとめて扱う場合は [制作プラグイン](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/mv-still-studio-workflow.zip)、企画だけなら [企画スキル単体](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/plan-music-video.zip) を追加します。両方を入れる必要はありません。[サンプル作品](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) は本体と別のフォルダーに展開します。
 
 初回は次の場所を区別すると、インストーラーの質問に迷いません。
 
@@ -44,7 +44,7 @@ ffmpeg -version
 ffprobe -version
 ```
 
-全体カラーでレトロを使う予定なら、Vulkanとlibplaceboの両方を含むFFmpegを選んでください。通常のカラーにはこれらがなくても使える処理経路があります。導入済みのFFmpegを調べるコマンドと試し書きの手順は[レトロとGPU処理の動作確認](02-environment.md#レトロとgpu処理の動作確認)にあります。
+映像プリセットを使う予定なら、Vulkanとlibplaceboの両方を含むFFmpegを選んでください。通常のカラーにはこれらがなくても使える処理経路があります。導入済みのFFmpegを調べるコマンドと試し書きの手順は[映像プリセットとGPU処理の動作確認](02-environment.md#映像プリセットとgpu処理の動作確認)にあります。
 
 ### 4. Studioと動画用ノードを入れる
 

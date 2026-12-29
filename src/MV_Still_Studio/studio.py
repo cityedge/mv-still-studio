@@ -1368,6 +1368,10 @@ class Handler(BaseHTTPRequestHandler):
         u=urllib.parse.urlsplit(self.path);q=urllib.parse.parse_qs(u.query)
         try:
             length=int(self.headers.get("Content-Length","0"))
+            if u.path=="/api/video-presets":
+                import video_presets
+                if not 0<length<=16384: raise ValueError("Invalid preset request")
+                return self.answer(video_presets.library(manager.root,json.loads(self.rfile.read(length))))
             if u.path.startswith("/api/environment/launcher/"):
                 import comfy_launcher
                 if os.name!="nt" or not 0<length<=4096: raise ValueError("Invalid Windows launcher request")

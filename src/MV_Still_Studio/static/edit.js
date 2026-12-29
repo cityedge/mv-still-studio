@@ -379,7 +379,9 @@ function drawEdit(){
     jump.append(title);row.append(jump);
     const choice=blank?s?.final:src.mode==="upscale"?s?.upscaled:src.mode==="image"?s?.chosen:s?.[src.mode];
     const badges=[];
-    if(cut.skip_global)badges.push(tr("全体カラー除外","Global color off"));
+    if(cut.skip_global)badges.push(tr("全体の基本色を除外","Global basic color off"));
+    const customPreset=cut.preset_override!==undefined&&cut.preset_override!=="inherit";
+    if(customPreset)badges.push(retroActive(cut.preset_override)?presetTitle(cut.preset_override):tr("プリセットなし","No preset"));
     if(Object.keys(cut.effects||{}).length)badges.push(tr("エフェクト","Effects"));
     if(cut.track)badges.push(tr("自由配置 ","Free ")+cut.track_number);
     if(cut.hidden)badges.push(edit.automatic&&cut.sync?tr("除外中","Excluded"):tr("非表示","Hidden"));
@@ -409,7 +411,7 @@ function drawEdit(){
       const color=btn(tr("カラー","Color"),()=>sceneColorDialog(cut,edit),"edit-action");
       color.title=tr("カラーとエフェクト","Color and effects");
       color.disabled=readonly||blank||cut.missing||cut.locked||edit.automatic&&cut.temporary;
-      color.classList.toggle("on",!!Object.keys(cut.color).length||!!Object.keys(cut.effects||{}).length||!!cut.skip_global);
+      color.classList.toggle("on",!!Object.keys(cut.color).length||!!Object.keys(cut.effects||{}).length||!!cut.skip_global||customPreset);
       row.append(color);
       const menu=editBoundary.row(edit,cut);
       if(menu)row.append(menu);

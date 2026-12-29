@@ -227,7 +227,7 @@ function slowClipDialog(scene,clip){
     (r.fit?tr(" · 元のシーン尺"," · Matched scene length"):"")));
   if(clip.status==="done"){
     if(clip.missing_file){actions(p,candidateDeleteButton("video",clip));return;}
-    actions(p,candidateDeleteButton("video",clip),...(r.first_half?[lastFrameButton(scene,clip)]:[]),
+    actions(p,videoChoice(scene,clip,{detail:true}),candidateDeleteButton("video",clip),...(r.first_half?[lastFrameButton(scene,clip)]:[]),
       slowButton(clip),faceRepairButton(scene,clip));return;
   }
   const pending=["queued","running"].includes(clip.status);

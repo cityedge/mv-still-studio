@@ -127,19 +127,19 @@ function projectFolder(p,label,value="") {
   }));
   return n;
 }
-function portableNewProject(extra={},afterCreate=null) {
+function portableNewProject(extra={},withCreation=null) {
   const p=openDlg(t("new"));
   p.append(el("p","info",tr("このフォルダーにプロジェクトファイルと素材・生成物を保存します。フォルダーごと移動できます。",
     "This folder holds the project file, materials and generated media. Move the whole folder to relocate the project.")));
   const name=field(p,t("name"),extra.name||"");name.id="projectName";
   const folder=projectFolder(p,tr("保存先のプロジェクトフォルダー","Project folder"));
-  actions(p,btn(t("make"),async()=>{
+  const create=async()=>{
     const r=await projectAction("create",{...extra,name:name.value,folder:folder.value});
-    if(r){
-      closeDlg();await switchTo(r.pid);
-      if(afterCreate&&pid===r.pid)await afterCreate();
-    }
-  },"primary"));name.focus();
+    if(!r)return false;
+    closeDlg();await switchTo(r.pid);
+    return pid===r.pid;
+  };
+  actions(p,btn(t("make"),()=>withCreation?withCreation(create):create(),"primary"));name.focus();
 }
 function portableOpenProject(initial="") {
   if(typeof initial!=="string")initial="";

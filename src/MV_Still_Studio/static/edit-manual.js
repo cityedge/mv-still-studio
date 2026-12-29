@@ -240,7 +240,7 @@ const manualEdit=(()=>{
   }
   function existing(p){
     return {cut:p.id,job:p.preview_source.job,scene:p.scene,mode:p.preview_source.mode,
-      preview_source:p.preview_source,color:p.color,effects:p.effects,skip_global:p.skip_global,
+      preview_source:p.preview_source,color:p.color,effects:p.effects,skip_global:p.skip_global,preset_override:p.preset_override,
       low:Math.min(p.low,p.offset),high:Math.max(p.high,p.offset+p.end-p.start),
       pid,rev:current().revision,start:p.start,end:p.end,offset:p.offset,
       original:[p.start,p.end]};
@@ -457,7 +457,7 @@ const manualEdit=(()=>{
       fit?fit.origin[1]-fit.origin[0]:d.original[1]-d.original[0];
     const origin=d.start-d.offset;
     const clip={id:"drag-"+d.job,scene:d.scene,placement:d.cut||"pending",color:d.color,
-      effects:d.effects,skip_global:d.skip_global,effect_window:{start:d.start,end:d.end},
+      effects:d.effects,skip_global:d.skip_global,preset_override:d.preset_override,effect_window:{start:d.start,end:d.end},
       f:{start_ms:Math.round(d.start*1000/rate),end_ms:Math.round(d.end*1000/rate),section:time(frame)},
       preview_source:{...src,timing_fit:{origin:[origin,origin+length],target:[d.start,d.end],fps:rate}}};
     timelinePreview.position=frame/rate;

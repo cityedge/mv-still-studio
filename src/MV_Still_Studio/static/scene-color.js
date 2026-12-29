@@ -32,24 +32,28 @@ const flipHorizontalLabel=()=>tr("左右反転","Flip horizontally");
 // The normal, expanded and settings previews use the same renderer. A neutral
 // scene displays its original HTML media element without allocating frame buffers.
 class SceneColorView {
-  constructor(stage){
+  constructor(stage,quality=null){
     this.stage=stage;
+    this.quality=quality;
     this.revision=0;
     this.canvas=el("canvas","scene-color-layer");this.canvas.hidden=true;
     stage.append(this.canvas);
     this.frame=()=>{this.frameId=null;this.draw();this.schedule();};
     this.changed=()=>{this.draw();this.schedule();};
     this.resize=new ResizeObserver(this.changed);
-    this.events=["load","loadeddata","play","pause","seeked","error"];
+    // Managed players render both layers on the same clock. A second
+    // requestVideoFrameCallback would bypass the playback budget.
+    this.events=quality?["load","loadeddata","seeked","error"]:["load","loadeddata","play","pause","seeked","error"];
   }
   setFrame(source,scene,frame,master){
-    if(scene?.skipGlobal)master=null;
     const window=scene?.window;
-    if(!window)frame=0;
-    if(this.lastScene===scene&&this.lastFrame===frame&&this.lastMaster===master&&this.lastSource===source)return;
+    if(!window)frame=this.quality?.playing&&source?.tagName==="VIDEO"?this.quality.sampleFrame:0;
+    const key=this.quality?.playing?this.quality.mode+this.quality.level:"";
+    if(this.lastScene===scene&&this.lastFrame===frame&&this.lastMaster===master&&this.lastSource===source&&this.lastQuality===key)return;
+    this.lastQuality=key;
     this.lastScene=scene;this.lastFrame=frame;this.lastMaster=master;this.lastSource=source;
     this.set(source,scene?clipGrade(scene.color,scene.effects,frame-(window?.start||0),
-      window?window.end-window.start-1:0,master):{});
+      window?window.end-window.start-1:0,placementGrade(master,scene.skipGlobal,scene.presetOverride)):{});
   }
   set(source,color={}){
     if(!this.meter&&!Object.keys(color).length)source=null;
@@ -73,6 +77,7 @@ class SceneColorView {
     if(source)this.changed();
   }
   schedule(){
+    if(this.quality)return;
     const v=this.source;
     if(v?.tagName!=="VIDEO"||v.paused||v.ended||this.frameId!=null)return;
     this.frameId=v.requestVideoFrameCallback?v.requestVideoFrameCallback(this.frame):requestAnimationFrame(this.frame);
@@ -88,12 +93,13 @@ class SceneColorView {
     }
     if(!Object.keys(c).length){this.canvas.hidden=true;return;}
     const native=this.stage.classList.contains("native-size");
-    const ratio=native?1:Math.min(1,devicePixelRatio*this.stage.clientWidth/iw,devicePixelRatio*this.stage.clientHeight/ih);
+    const ratio=this.quality?this.quality.ratio(iw,ih):native?1:Math.min(1,devicePixelRatio*this.stage.clientWidth/iw,devicePixelRatio*this.stage.clientHeight/ih);
     const w=Math.max(1,Math.round(iw*ratio)),h=Math.max(1,Math.round(ih*ratio));
     const canvas=this.canvas;
     if(native){
       Object.assign(canvas.style,{width:iw+"px",height:ih+"px",left:src.offsetLeft+"px",top:src.offsetTop+"px"});
     }else if(canvas.style.width)canvas.removeAttribute("style");
+    canvas.dataset.reduced=ratio<1?"1":"0";
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
     this.paint(canvas,src,c,iw,ih);
     canvas.hidden=false;this.revision++;
@@ -244,15 +250,18 @@ function sceneColorDialog(s,edit=null){
   const layout=el("div","color-editor"),visual=el("div","color-visual"),stage=el("div","preview-stage color-stage");
   const sliders=el("div","color-sliders"),transport=el("div","color-transport"),tools=el("div","color-tools");
   visual.append(stage,transport,tools);layout.append(visual,sliders);panel.append(layout);
-  const view=new SceneColorView(stage);dialogColorView=view;
+  const quality=edit?new PreviewQuality(stage):null;
+  const view=new SceneColorView(stage,quality);dialogColorView=view;
   const src=previewSource(s),meterRow=el("div","color-meter"),sync=[];
   const values={...original},fx=structuredClone(s.effects||{}),include=el("input");
   include.type="checkbox";include.checked=!s.skip_global;include.disabled=readonly;
   include.id="applyGlobalColor";include.onchange=()=>display();
-  let asset,before=false,saving=false,frame=0;
+  let asset,before=false,saving=false,frame=0,presetEditor;
   function pause(){if(view.monitor)view.monitor.pause();else if(asset?.tagName==="VIDEO")asset.pause();}
   function grade(){
-    return before?{}:edit?clipGrade(values,fx,frame,s.end-s.start-1,include.checked?activeGlobalColor(edit):null):{...values};
+    const override=presetEditor?presetEditor.settings():s.preset_override;
+    return before?{}:edit?clipGrade(values,fx,frame,s.end-s.start-1,
+      placementGrade(activeGlobalColor(edit),!include.checked,override)):{...values};
   }
   const meter=view.meter=new SceneTemperatureMeter(stage,meterRow,pause);
   const compare=btn("",()=>display(!before));
@@ -341,8 +350,12 @@ function sceneColorDialog(s,edit=null){
     item.src=mediaURL(url);
   }
   if(edit){
-    view.monitor=clipMonitor(s,edit.cfg.fps,stage,transport,(source,index)=>{
-      asset=source;frame=index;view.set(source,grade());
+    tools.append(quality.control);
+    view.monitor=clipMonitor(s,edit.cfg.fps,stage,transport,(source,index,playing)=>{
+      const changed=asset!==source;
+      asset=source;frame=index;
+      if(!quality.begin(index,edit.cfg.fps,playing,changed))return;
+      view.set(source,grade());quality.finish(view.canvas);
     },()=>meter.mode(false));
   }else load(src.kind,src.url);
   colorSliders(sliders,values,sync,display,readonly,meterRow);
@@ -354,19 +367,29 @@ function sceneColorDialog(s,edit=null){
   };
   mirrorLabel.append(mirror,flipHorizontalLabel());
   sync.push(()=>{mirror.checked=!!values.flip_horizontal;});
+  // In A → B → A, the second part of A follows B even if A is the first
+  // item in the placement list. Keep previous/next navigation unchanged.
+  const at=edit?Math.floor(timelinePreview.position*edit.cfg.fps+1e-8):0;
+  const part=edit?.playback.find(p=>p.placement===s.id&&p.start<=at&&at<p.end)
+    ||edit?.playback.find(p=>p.placement===s.id);
+  const prior=part&&edit.playback.findLast(p=>p.end<=part.start&&p.placement!==s.id&&["image","video"].includes(p.preview_source.kind));
+  const previous=part?cuts.find(c=>c.id===prior?.placement):prev;
   const copy=btn(tr("前のシーンからコピー","Copy previous colors"),()=>{
-    const previous=cuts.find(c=>c.id===prev.id);
-    if(previous)replace(previous.color||{});
+    if(previous){
+      presetEditor?.restore(previous.preset_override);
+      replace(previous.color||{});
+    }
   });
-  copy.disabled=readonly||!prev;
+  copy.disabled=readonly||!previous;
   copy.title=tr("左右反転を含む前のシーンの設定を読み込みます。保存するまで反映されません。",
     "Load all previous scene settings including mirroring. Save to apply.");
-  const reset=btn(tr("リセット","Reset"),()=>replace({}));
+  if(edit)copy.title=tr("前の配置からカラー、左右反転、映像プリセットを読み込みます。","Copy colors, mirroring and the video preset from the previous placement.");
+  const reset=btn(tr("リセット","Reset"),()=>{presetEditor?.restore();replace({});});
+  if(edit)reset.title=tr("個別カラーを初期化し、映像プリセットを全体に合わせます。","Reset colors and follow the global preset.");
   const bottom=el("div","color-tools");bottom.append(mirrorLabel,reset,copy);sliders.append(bottom);
   if(edit){
-    const use=el("label","color-flip");use.append(include,tr("全体カラーを適用する","Apply global color"));
-    if(edit.retro?.version)use.append(tr("（レトロを含む）"," (including Retro)"));
-    clipEffectTabs(layout,sliders,use,fx,s.end-s.start-1,display,view.monitor.seek,readonly,meter,edit.cfg.fps);
+    const use=el("label","color-flip");use.append(include,tr("全体の基本カラーを適用","Apply global basic color"));
+    presetEditor=clipEffectTabs(layout,sliders,use,fx,s.end-s.start-1,display,view.monitor.seek,readonly,meter,edit.cfg.fps,edit,s);
   }
   replace(original);
   async function commit(target){
@@ -375,8 +398,10 @@ function sceneColorDialog(s,edit=null){
     saving=true;layout.inert=true;footer.inert=true;pause();
     try{
       if(edit){
+        const override=presetEditor.settings();
         if(!await saveEditChange({pid:owner,action:"color",cut:s.id,color:values,effects:fx,
-          skip_global:!include.checked,edit_revision:edit.revision}))return;
+          skip_global:!include.checked,preset_override:override===undefined?"inherit":override,
+          edit_revision:edit.revision}))return;
       }else await V("scene-color",{pid:owner,cut:s.id,color:values,original});
       await refresh(true);
       if(owner!==pid||dialogColorView!==view)return;

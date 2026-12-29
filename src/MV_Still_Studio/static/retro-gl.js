@@ -22,6 +22,7 @@ uniform sampler2D originalTex, signalTex, chromaTex;
 uniform vec2 destination;
 uniform int look;
 uniform float strength, tone_strength, aberration, halation, red_bleed, tape, tube, edge;
+uniform float lens_soft, lens_shade, flare;
 vec3 sampleRGB(vec2 p){return texture(picture,p).rgb;}
 vec2 pictureSize(){return vec2(textureSize(picture,0));}
 vec2 signalSize(){return vec2(textureSize(signalTex,0));}
@@ -31,6 +32,7 @@ vec3 readOriginal(vec2 p){return texture(originalTex,p).rgb;}
 // STUDIO common
 float sat1(float x){return clamp(x,0.,1.);}
 float Y(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+bool tvLook(){return look>=6&&look<=8;}
 // Above 100, increase the reach of spatial filters at the source. Never
 // extrapolate a blurred image against the original (it reverses edges).
 float reach(){return max(1.,strength);}
@@ -90,6 +92,45 @@ vec3 colour(vec3 c){
     }
     return c;
 }
+// Sample all three channels on the same disk. No barrel distortion or change of framing.
+vec3 oldGlass(vec2 p,vec2 jump,float r2,vec3 sharp){
+    float radius=smoothstep(.045,1.18,r2)*lens_soft*3.15*reach();
+    if(radius==0.)return sharp;
+    vec3 c=vec3(0.);
+    for(int i=0;i<19;++i){
+        float a=float(i)*2.39996323;
+        vec2 s=p+vec2(cos(a),sin(a))*sqrt((float(i)+.5)/19.)*radius*pitch512()*.5;
+        c+=vec3(sampleRGB(s+jump).r,sampleRGB(s).g,sampleRGB(s-jump).b);
+    }
+    return mix(sharp,c/19.,.87);
+}
+#ifdef STUDIO_WIDE_GLOW
+// Film test 03. Sample the ungraded image to avoid lighting up the halo itself.
+vec3 wideGlow(vec2 p,vec3 src){
+    float tiny=0.,mediumG=0.,wide=0.;
+    vec3 soft=vec3(0.);
+    for(int i=0;i<144;i++){
+        float u=(float(i)+.5)/144.;
+        float a=float(i)*2.39996323;
+        vec2 d=vec2(cos(a),sin(a))*pitch512()*.5*sqrt(u)*reach();
+        vec3 v=sampleRGB(p+d*17.);
+        float y1=Y(v),y2=Y(sampleRGB(p+d*52.)),y3=Y(sampleRGB(p+d*138.));
+        float w=(1.-u)*2./144.;
+        tiny+=w*smoothstep(.68,.96,y1);
+        mediumG+=w*smoothstep(.705,.95,y2);
+        wide+=w*smoothstep(.72,.96,y3);
+        soft+=w*(v-y1);
+    }
+    float lum=Y(src);
+    vec3 c=src+.90*flare*(soft-(src-lum));
+    float film=tiny*(1.-smoothstep(.45,.98,lum));
+    float bloom=mediumG*(1.-.94*smoothstep(.30,1.,lum));
+    float air=wide*(1.-.86*smoothstep(.35,.99,lum));
+    vec3 light=vec3(2.7,1.28,.52)*film+vec3(2.8,.68,.18)*bloom
+               +vec3(1.4,.20,.045)*air+vec3(.46,.36,.22)*wide;
+    return 1.-(1.-c)*exp(-light*flare*reach());
+}
+#endif
 vec4 filterPixel(vec2 uv){
     vec3 src=sampleRGB(uv);
     vec2 coord=uv*2.-1.;
@@ -99,12 +140,13 @@ vec4 filterPixel(vec2 uv){
     vec2 axis=dims/max(dims.x,dims.y);
     float r2=dot(coord*axis,coord*axis);
     float r=sqrt(r2/dot(axis,axis));
+    vec2 jump=(uv-.5)*.038*aberration*r2*smoothstep(.15,.63,r)*reach();
     if(aberration>0.){
-        vec2 jump=(uv-.5)*.038*aberration*r2*smoothstep(.15,.63,r)*reach();
         src.rb=vec2(sampleRGB(uv+jump).r,sampleRGB(uv-jump).b);
     }
+    if(lens_soft>0.)src=oldGlass(uv,jump,r2,src);
     // TV presets use the display phosphor glow in the finishing pass.
-    float haloStrength=look>=6?halation*(1.-tone_strength):halation;
+    float haloStrength=tvLook()?halation*(1.-tone_strength):halation;
     if(haloStrength>0.||red_bleed>0.){
         vec3 nearAvg=vec3(0.);
         float inner=0.,outer=0.;
@@ -123,9 +165,105 @@ vec4 filterPixel(vec2 uv){
         src+=vec3(.043,.038,.024)*outer*(1.-src)*(5.*haloStrength);
         src=boostGrade(beforeGlow,src);
     }
+    #ifdef STUDIO_WIDE_GLOW
+    src=wideGlow(uv,src);
+    #endif
     vec3 c=colour(src);
     if(look==4)c*=1.-.172*smoothstep(.08,2.,dot(coord,coord));
-    return vec4(boostGrade(src,mix(src,c,tone_strength)),1.);
+    c=boostGrade(src,mix(src,c,tone_strength));
+    c*=1.-.147*lens_shade*reach()*smoothstep(.18,1.32,r2);
+    return vec4(c,1.);
+}
+// END STUDIO
+`;
+// Compile the large-radius kernel only for recipes that actually use it.
+const glowingOptics="#define STUDIO_WIDE_GLOW\n"+optics;
+const stock=`
+// STUDIO stock
+// Pixel-local grades from MV Clip Studio Web (color-presets.js, modern).
+// Evaluate directly on the GPU for both preview and export. Do not quantize
+// the input to a LUT or apply a spatial effect just for selecting a tone.
+float contrastCurve(float l,float k){return l+k*(2.*l-1.)*l*(1.-l);}
+vec3 modernGrade(vec3 c){
+    float y=Y(c),mid=4.*y*(1.-y);
+    float light=smoothstep(.22,.93,y),dark=1.-smoothstep(.07,.67,y);
+    float warm=smoothstep(.015,.145,c.r-c.b)*smoothstep(.002,.078,c.r-c.g)*smoothstep(.12,.5,y);
+    float leaf=smoothstep(.005,.19,c.g-dot(c.rb,vec2(.6,.4)));
+    float blue=smoothstep(.01,.27,c.b-c.r);
+    vec3 chroma=c-y,graded;
+    if(look==12){ // teal
+        float cool=(1.-.94*warm)*(.86*dark+.57*mid);
+        graded=contrastCurve(y,.34)+(.93+.08*warm-.36*leaf)*chroma+
+            vec3(-.101*cool-.07*leaf+.043*warm*mid,.041*cool+.003*warm*mid,.062*cool+.18*leaf-.043*warm*mid-.017*light);
+    }else if(look==13){ // silver
+        graded=.26*y+.74*smoothstep(.09,.91,y)+(.32+.08*mid)*chroma+mid*vec3(-.011,.001,.009);
+    }else if(look==14){ // slate
+        graded=.048+.868*contrastCurve(y,.19)+(.34+.34*warm)*chroma+
+            vec3(-.046*mid+.032*warm,.017*dark,.036*mid+.023*dark-.031*warm);
+    }else if(look==15){ // pastel
+        graded=.17+.815*y+.076*mid+.71*chroma+vec3(.018*mid,.004*light,.018*dark);
+    }else if(look==16){ // amber
+        graded=.035+.91*contrastCurve(y,.33)+(.86-.2*leaf)*chroma+
+            vec3(.102*mid+.062*light+.033*dark,-.027*dark+.009*light,.049*dark-.10*mid-.093*light+.046*warm);
+    }else if(look==17){ // moon
+        graded=.014+.862*pow(max(0.,y),1.37)+(.49+.13*warm)*chroma+
+            vec3(-.075*mid+.018*warm,.014*mid+.046*light,.067*dark+.178*mid+.117*light);
+    }else if(look==18){ // neon
+        float cool=(1.-warm)*(.52*mid+.48*blue+.53*leaf);
+        graded=contrastCurve(y,.49)+(1.17-.22*warm-.42*leaf)*chroma+
+            vec3(.091*dark+.065*warm*mid-.13*cool,-.068*mid+.107*cool,.094*dark+.123*mid+.103*leaf);
+    }else if(look==19){ // aqua
+        graded=.019+.981*contrastCurve(y,.12)+.058*mid+(1.02-.38*leaf)*chroma+
+            vec3(-.086*mid*(1.-warm)-.047*leaf,.034*mid*(1.-warm)+.025*leaf,.083*mid*(1.-.75*warm)+.218*leaf+.022*dark);
+    }else if(look==20){ // rose
+        graded=.115+.875*y+.043*mid+(.60-.18*leaf)*chroma+
+            vec3(.082*mid+.024*light,-.028*mid-.038*leaf,.046*mid+.061*dark+.116*leaf);
+    }else if(look==21){ // selective red: boost from luminance to keep neutrals neutral
+        float red=smoothstep(.104,.245,c.r-max(c.g,c.b))*
+            (1.-smoothstep(.14,.46,abs(c.g-c.b)/max(.01,c.r-min(c.g,c.b))));
+        graded=contrastCurve(y,.28)+red*1.38*chroma;
+    }else{ // ink: increase contrast along the original two-colour ramp
+        float t=smoothstep(.035,.975,y);
+        return vec3(.036,.078,.201)+vec3(.959,.751,.443)*contrastCurve(t,reach()-1.);
+    }
+    return boostGrade(look==21?vec3(y):c,clamp(graded,0.,1.));
+}
+vec3 blur9(vec2 p,vec2 d){
+    vec3 a=sampleRGB(p)*4.;
+    a+=2.*(sampleRGB(p+vec2(d.x,0.))+sampleRGB(p-vec2(d.x,0.))
+           +sampleRGB(p+vec2(0.,d.y))+sampleRGB(p-vec2(0.,d.y)));
+    a+=sampleRGB(p+d)+sampleRGB(p-d)+sampleRGB(p+d*vec2(-1.,1.))+sampleRGB(p-d*vec2(-1.,1.));
+    return a/16.;
+}
+vec4 filterPixel(vec2 p){
+    vec3 src=sampleRGB(p);
+    vec2 unit=pitch512()*reach(),axis=2.*p-1.;
+    float corners=smoothstep(.30,1.95,dot(axis,axis));
+    vec3 resultColor;
+    if(look>=12){
+        resultColor=modernGrade(src);
+    }else if(look==9){
+        vec3 b=mix(src,blur9(p,unit*1.15),.64);
+        float y=Y(b);
+        float l=.105+.795*(.82*y+.18*smoothstep(.015,1.,y));
+        vec3 tint=mix(vec3(.000,.012,-.006),vec3(.052,.031,-.065),smoothstep(.05,.87,y));
+        vec3 c=(l+tint+(b-y)*vec3(.77,.72,.63))*(1.-corners*.14);
+        resultColor=boostGrade(b,c);
+    }else{
+        // Increase contrast changes above 100 in luminance only, keeping neutrals neutral.
+        float y,l;
+        if(look==10){
+            float v=Y(blur9(p,unit*vec2(1.45,1.05)));
+            float w=Y(blur9(p,unit*vec2(3.3,2.2)));
+            y=.20*Y(src)+.59*v+.21*w;
+            l=.107+.782*y+.048*max(0.,w-.58);
+        }else{
+            y=dot(src,vec3(.32,.60,.08));
+            l=(.012+.982*(.48*y+.52*smoothstep(.038,.967,y)))*(1.-.32*corners);
+        }
+        resultColor=boostGrade(vec3(y),vec3(l));
+    }
+    return vec4(mix(src,clamp(resultColor,0.,1.),tone_strength),1.);
 }
 // END STUDIO
 `;
@@ -159,7 +297,7 @@ vec4 filterPixel(vec2 p){
     y=mix(y0,y,tape);
     chroma=mix(src-y0,chroma,tape);
     vec3 tinted=vec3(.054,.047,.075)+y*.875+chroma*vec3(1.03,.93,.98);
-    float tint=look==5?tone_strength:look>=6?tape*tone_strength:0.;
+    float tint=look==5?tone_strength:tvLook()?tape*tone_strength:0.;
     vec3 graded=clamp(mix(y+chroma,tinted,tint),0.,1.);
     return vec4(boostGrade(clamp(y+chroma,0.,1.),graded),1.);
 }
@@ -263,7 +401,7 @@ vec3 displayRGB(vec2 uv,vec3 vhs){
     float rim=coldLook ? .078:warmLook ? .04:.038;
     float relative=edge/(coldLook ? .80:warmLook ? .50:.55)*sqrt(reach());
     float lv=y+relative*(clamp(gain*detail,low,high)*guard-rim*(1.-exp(-(coldLook?12.:10.)*ink)));
-    if(look<6)return lv+chroma;
+    if(!tvLook())return lv+chroma;
     float skin=smoothstep(.017,.103,chroma.r-chroma.b)*smoothstep(.28,.59,vy);
     vec3 rgb;
     glow*=2.*halation*reach();
@@ -300,14 +438,15 @@ vec3 displayRGB(vec2 uv,vec3 vhs){
 }
 vec4 filterPixel(vec2 uv){
     vec3 c=sampleRGB(uv);
-    if(tube>0.||edge>0.||look>=6)c=displayRGB(uv,c);
+    if(tube>0.||edge>0.||tvLook())c=displayRGB(uv,c);
     return vec4(mix(readOriginal(uv),clamp(c,0.,1.),min(strength,1.)),1.);
 }
 // END STUDIO
 `;
 
-const ids={none:0,kodacolor:1,agfacolor:2,showa:3,cinema:4,vhs:5,heisei:6,crt:7,show:8};
-const knobs=["strength","tone_strength","aberration","halation","red_bleed","tape","tube","edge"];
+const ids={none:0,kodacolor:1,agfacolor:2,showa:3,cinema:4,vhs:5,heisei:6,crt:7,show:8,archive:9,mono_tv:10,classic:11,
+  teal:12,silver:13,slate:14,pastel:15,amber:16,moon:17,neon:18,aqua:19,rose:20,scarlet:21,ink:22};
+const knobs=["strength","tone_strength","aberration","halation","red_bleed","tape","tube","edge","lens_soft","lens_shade","flare"];
 const samplers=["picture","originalTex","signalTex","chromaTex"];
 class Renderer {
   constructor(){
@@ -375,13 +514,16 @@ class Renderer {
       inputs.forEach((tex,i)=>{g.activeTexture(g.TEXTURE0+i);g.bindTexture(g.TEXTURE_2D,tex);});
       g.uniform1i(pass.look,look);
       g.uniform2f(pass.destination,width,height);
-      for(const [k,loc] of pass.sliders)g.uniform1f(loc,r[k]/100);
+      for(const [k,loc] of pass.sliders)g.uniform1f(loc,(r[k]??0)/100);
       g.drawArrays(g.TRIANGLES,0,3);
       return dst?.t;
     };
     let current=this.upload;
-    if((look>0&&look<=4)||r.aberration||r.red_bleed||(r.halation&&(look<6||r.tone_strength<100)))
-      current=draw(optics,[current],"optics");
+    const television=look>=6&&look<=8;
+    if((look>0&&look<=4)||r.aberration||r.red_bleed||r.lens_soft||r.lens_shade||r.flare||
+       (r.halation&&(!television||r.tone_strength<100)))
+      current=draw(r.flare?glowingOptics:optics,[current],"optics");
+    if(look>=9&&r.tone_strength)current=draw(stock,[current],"stock");
     if(r.tape||look===5)current=draw(videotape,[current],"tape");
     let signal=current,chroma=current;
     if(r.tube){
@@ -398,7 +540,7 @@ function unavailable(error){
   if(paint.unavailable)return;
   paint.unavailable=true;
   if(error)console.warn("Retro preview",error);
-  toast(tr("WebGL 2を利用できないため、レトロを省略して表示します。","WebGL 2 unavailable. Previewing without Retro."));
+  toast(tr("WebGL 2を利用できないため、映像プリセットを省略して表示します。","WebGL 2 unavailable. Previewing without video presets."));
 }
 function paint(input,r,w,h){
   if(paint.unavailable)return null;

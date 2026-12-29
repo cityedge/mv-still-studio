@@ -286,7 +286,7 @@ const editBoundary=(()=>{
     const l=scenes.find(p=>p.id===e.left),r=scenes.find(p=>p.id===e.right);
     const stage=el("div","edge-stage"),base=el("canvas");
     stage.append(base);panel.append(stage);
-    const mixer=new BoundaryPreview(stage),plates=[mixer.plate(l),mixer.plate(r)];
+    const quality=new PreviewQuality(stage),mixer=new BoundaryPreview(stage,quality),plates=[mixer.plate(l),mixer.plate(r)];
     mixer.master=activeGlobalColor(edit);
     const audio=el("audio");
     if(!edit.audioMissing)audio.src="/api/preview-audio?"+new URLSearchParams({pid,key:edit.audioKey,edit:1});
@@ -299,7 +299,7 @@ const editBoundary=(()=>{
       bypass.setAttribute("aria-pressed",String(bypass.classList.contains("on")));
     });
     bypass.id="edgeBypass";bypass.setAttribute("aria-pressed","false");
-    let start,end,frame=e.at,request,last,stamp,from,shown;
+    let start,end,frame=e.at,request,last,stamp,from,shown,baseKey,baseMedia;
     const loop=btn("",()=>player.running?pause():play());loop.id="edgeLoop";
     const label=()=>loop.textContent=player.running?tr("■ 停止","■ Stop"):tr("▶ ループ試写","▶ Loop");
     function pause(){
@@ -328,24 +328,32 @@ const editBoundary=(()=>{
       }
       player.position=(frame+.5)/fps;
       const side=frame<e.at?0:1,plate=plates[side];
+      request=requestAnimationFrame(tick);
+      if(last!==side)quality.slot=null;
+      if(!quality.begin(frame,fps,player.running))return;
       if(last!==side)plates[1-side].media?.pause?.();
       last=side;
       plate.update(player.position,player.running);
       const src=player.active=plate.media;
       player.colorView=plate.grade||{canvas:{hidden:true}};
-      const w=Math.max(1,Math.round(stage.clientWidth*devicePixelRatio)),h=Math.max(1,Math.round(stage.clientHeight*devicePixelRatio));
-      const scale=Math.min(1,w/mixer.width,h/mixer.height);
+      const scale=quality.ratio(mixer.width,mixer.height);
+      if(!scale)return;
       if(base.width!==Math.round(mixer.width*scale)||base.height!==Math.round(mixer.height*scale)){
         base.width=Math.round(mixer.width*scale);base.height=Math.round(mixer.height*scale);
+        base.dataset.reduced=scale<1?"1":"0";
       }
-      if(!src||!src.seeking&&!(src.readyState<2))mixer.paintSource(base,player.colorView.canvas.hidden?src:player.colorView.canvas);
+      const key=[frame,base.width,base.height,plate.grade?.revision,src?.currentTime,src?.naturalWidth,src?.readyState].join("/");
+      if((src!==baseMedia||key!==baseKey)&&(!src||!src.seeking&&!(src.readyState<2))){
+        mixer.paintSource(base,player.colorView.canvas.hidden?src:player.colorView.canvas);
+        baseMedia=src;baseKey=key;
+      }
       mixer.draw(player);
       if(bypass.classList.contains("on"))mixer.canvas.hidden=true;
-      request=requestAnimationFrame(tick);
+      quality.finish(mixer.canvas.hidden?base:mixer.canvas);
     }
     range.oninput=()=>seek(range.valueAsNumber);
     controls.append(loop,btn("◀ 1f",()=>seek(frame-1)),range,btn("1f ▶",()=>seek(frame+1)),
-      btn(tr("境界へ","To cut"),()=>seek(e.at)),bypass,clock);
+      btn(tr("境界へ","To cut"),()=>seek(e.at)),bypass,clock,quality.control);
     panel.append(controls);label();
     release=()=>{
       cancelAnimationFrame(request);pause();audio.removeAttribute("src");audio.load();
@@ -462,7 +470,7 @@ const editBoundary=(()=>{
         if(!result.isConnected||version!==token)return;
         result.replaceChildren();
         const names={convert:tr("全変換","Convert all"),still:tr("静止画","Still"),black:tr("黒画面","Black"),
-          color:tr("カラー","Color"),global_color:tr("全体カラー","Global color"),retro:tr("レトロ","Retro"),effects:tr("エフェクト","Effects"),
+          color:tr("カラー","Color"),global_color:tr("全体カラー","Global color"),retro:tr("映像プリセット","Video preset"),effects:tr("エフェクト","Effects"),
           effect:tr("切替","Transition"),timing:tr("尺調整","Timing"),
           freeze:tr("静止","Hold"),format:tr("形式調整","Format")};
         const copies=data.items.filter(x=>!x.reasons.length).length;
