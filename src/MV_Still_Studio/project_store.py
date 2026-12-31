@@ -346,7 +346,9 @@ class Manager:
                     c.execute("INSERT INTO project_meta VALUES(1,?,?,0,?)",(ctx.id, VERSION, now()))
                     c.execute("INSERT INTO projects VALUES(?,?)",(ctx.id,ctx.name))
                     import video_models
-                    video_cfg=video_models.new_config()
+                    import still_settings
+                    still_settings.initialize(c,self.runtime.get("image_defaults"),self.root/"anima_loras.json")
+                    video_cfg=video_models.new_config(self.runtime.get("video_defaults"))
                     video_cfg.pop("url",None)
                     c.execute("INSERT INTO motion_projects VALUES(?,?,?,?)",(ctx.id,json.dumps(video_cfg),"",""))
                     c.execute(f"PRAGMA user_version={VERSION}"); c.commit()
@@ -605,6 +607,23 @@ def set_endpoint(key,url,*,verified_url=None):
             if runtime != MANAGER.runtime:
                 atomic_json(MANAGER.runtime_file, runtime)
                 MANAGER.runtime = runtime
+
+
+def remember_video_defaults(changes):
+    remember_defaults("video_defaults", changes)
+
+
+def remember_defaults(group, changes):
+    if not MANAGER or not changes:
+        return
+    with MANAGER.guard:
+        previous = MANAGER.runtime.get(group)
+        defaults = dict(previous) if isinstance(previous, dict) else {}
+        defaults.update(changes)
+        if defaults != previous:
+            runtime = {**MANAGER.runtime, group:defaults}
+            atomic_json(MANAGER.runtime_file, runtime)
+            MANAGER.runtime = runtime
 
 
 def preserve_input(name,raw,category="inputs"):

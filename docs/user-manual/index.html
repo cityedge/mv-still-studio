@@ -47,11 +47,17 @@ li + li { margin-top: .35rem; }
 </nav>
 <main>
 <article id="contents">
-<h1 id="contents-mv-still-studio-340-ユーザーマニュアル">MV Still Studio 3.4.0 ユーザーマニュアル</h1>
+<h1 id="contents-mv-still-studio-350-ユーザーマニュアル">MV Still Studio 3.5.0 ユーザーマニュアル</h1>
 <p>初めての方は<a href="#installation">環境構築　最小構成から標準構成まで</a>から始めてください。Studioとスキルを用意し、4秒の音付きMP4で最小構成を確認してから、人物参照・顔補修・歌唱ガイド・超解像を追加できます。</p>
 <p>曲を渡してカット割りを相談する場所は、別配布の <code>plan-music-video</code> スキルです。Studioではシーンごとに、開始画像を動かすI2V、開始と終了の2枚をつなぐFLF2V（LTX 2.3／2.5）、文章から場面を描くT2Vを選べます。「静止画」「動画」で素材を作り、<strong>「MV編集」</strong> で曲に沿って並べ、カットインや切り替えを加えて完成させます。</p>
 <p><strong>旧作品をお使いの方へ</strong>　開いて試写するだけなら保存形式は変わりません。 旧版でも制作を続ける場合は「名前を付けて保存」で作業用のコピーを作ってください。作品形式3に更新するとStudio 3.1以前では開けません。<a href="#recovery-v3への更新と復旧">形式の更新と退避</a></p>
-<h2 id="contents-340で追加した操作">3.4.0で追加した操作</h2>
+<h2 id="contents-350で追加した操作">3.5.0で追加した操作</h2>
+<ul>
+<li><a href="#stills-作品の既定画像モデル">次の作品に使う画像モデルや参照方式を保存する</a> · <a href="#video-プロジェクトとシーンのモデル">動画のモデル・完成方式・前後の余裕を引き継ぐ</a></li>
+<li><a href="#quick-guide-企画で決めた設定を使う">企画の設定を優先して新しい作品を始める</a> · <a href="#stills-gpt-image-26で生成する">GPT Image 2.6を使う</a></li>
+<li><a href="#export-kandinskyでフルhdに仕上げる">KandinskyでフルHDに仕上げて、生成時の倍率を確認する</a></li>
+</ul>
+<h2 id="contents-映像の仕上げと一括生成">映像の仕上げと一括生成</h2>
 <ul>
 <li><a href="#export-映像プリセットを全体とクリップで使い分ける">全編の雰囲気を決め、回想だけ白黒にする</a> · <a href="#export-プリセットの一覧">24種類の一覧</a></li>
 <li><a href="#export-自分の調整をほかの作品でも使う">調整した色やレンズの効果をユーザープリセットとして登録する</a> · <a href="#recovery-ユーザープリセットの登録一覧を移す">登録一覧を別のPCに移す</a></li>
@@ -333,8 +339,8 @@ li + li { margin-top: .35rem; }
 <p><strong>サンプルを再生するだけ</strong>なら、Studio本体と展開したサンプル作品で始められます。外部で作った動画だけを取り込んで結合する場合は、StudioとFFmpeg／ffprobeを用意します。<a href="#project-別配布サンプルを開く">サンプルを開く</a> · <a href="#stills-外部で作った静止画動画をシーンに使う">外部素材の取り込み</a></p>
 <h2 id="installation-最小構成を用意する">最小構成を用意する</h2>
 <h3 id="installation-1-ダウンロード先と空き容量を決める">1. ダウンロード先と空き容量を決める</h3>
-<p><a href="https://github.com/cityedge/mv-still-studio/releases/tag/v3.4.0">3.4.0のRelease</a> から <a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/MV-Still-Studio-3.4.0-source.zip">Studio本体（MV-Still-Studio-3.4.0-source.zip）</a> をダウンロードします。すべて展開し、<code>Setup.cmd</code> と <code>Start.cmd</code> が並ぶ場所を確認します。GitHubが自動生成する「Source code (zip)」とは別のファイルです。</p>
-<p>企画・参照画像・シーン画像をまとめて扱う場合は <a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/mv-still-studio-workflow.zip">制作プラグイン</a>、企画だけなら <a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/plan-music-video.zip">企画スキル単体</a> を追加します。両方を入れる必要はありません。<a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/Hoshikuzu_Diary_MV_Studio_Sample.zip">サンプル作品</a> は本体と別のフォルダーに展開します。</p>
+<p><a href="https://github.com/cityedge/mv-still-studio/releases/tag/v3.5.0">3.5.0のRelease</a> から <a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/MV-Still-Studio-3.5.0-source.zip">Studio本体（MV-Still-Studio-3.5.0-source.zip）</a> をダウンロードします。すべて展開し、<code>Setup.cmd</code> と <code>Start.cmd</code> が並ぶ場所を確認します。GitHubが自動生成する「Source code (zip)」とは別のファイルです。</p>
+<p>企画・参照画像・シーン画像をまとめて扱う場合は <a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/mv-still-studio-workflow-3.5.0.zip">制作プラグイン</a>、企画だけなら <a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/plan-music-video-3.5.0.zip">企画スキル単体</a> を追加します。両方を入れる必要はありません。<a href="https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/Hoshikuzu_Diary_MV_Studio_Sample.zip">サンプル作品</a> は本体と別のフォルダーに展開します。</p>
 <p>初回は次の場所を区別すると、インストーラーの質問に迷いません。</p>
 <table>
 <thead>
@@ -360,7 +366,7 @@ li + li { margin-top: .35rem; }
 </table>
 <p>下表のモデル8本の実ファイルは、Qwenが約14.2 GB、LTXが約39.7 GB、合計約54 GBです（十進表記）。ComfyUI・Python・作品データ用の空き容量も確保してください。標準構成では、さらにMSRのLoRA約2.2 GB、Kandinskyの重み約9.85 GBや追加ツールを保存します。開発機のGPUはRTX 5060 Ti 16 GBです。8〜12 GBでの完走は未検証です。<a href="#environment-開発検証環境">開発・検証環境</a></p>
 <h3 id="installation-2-制作スキルを追加する">2. 制作スキルを追加する</h3>
-<p><code>plan-music-video.zip</code> は、カット割りを相談するChatGPTまたはCodexに追加します。ChatGPTではスキルのアップロード画面でZIPを選びます。Codexでは制作する作業フォルダーに展開し、<code>.agents/skills/plan-music-video/SKILL.md</code> が見える配置にします。新しいチャットで「MV制作プランナー」を選ぶか、Codexで <code>$plan-music-video</code> を呼び出せたら完了です。最小構成ではスキルに「静止画はQwen Image 2.1、動画はLTX 2.5・MSRなし」と伝えます。同梱の4秒試運転には、スキルが作るものと同形式のカット表が用意されています。<a href="#quick-guide-1-スキルに曲を渡す">画面ごとの追加手順と最初の依頼例</a></p>
+<p><code>plan-music-video-3.5.0.zip</code> は、カット割りを相談するChatGPTまたはCodexに追加します。ChatGPTではスキルのアップロード画面でZIPを選びます。Codexでは制作する作業フォルダーに展開し、<code>.agents/skills/plan-music-video/SKILL.md</code> が見える配置にします。新しいチャットで「MV制作プランナー」を選ぶか、Codexで <code>$plan-music-video</code> を呼び出せたら完了です。最小構成ではスキルに「静止画はQwen Image 2.1、動画はLTX 2.5・MSRなし」と伝えます。同梱の4秒試運転には、スキルが作るものと同形式のカット表が用意されています。<a href="#quick-guide-1-スキルに曲を渡す">画面ごとの追加手順と最初の依頼例</a></p>
 <h3 id="installation-3-comfyuiとwindows側のツールを準備する">3. ComfyUIとWindows側のツールを準備する</h3>
 <ol type="1">
 <li><strong>ComfyUI</strong> を同じPCで起動します。初めてなら、Windows Portableの公式手順でGPUに合うパッケージを展開します。NVIDIA版なら展開先の <code>run_nvidia_gpu.bat</code> を実行し、ブラウザでノード編集画面が開くことを確認します。起動ログに出るURLを控えます（例 <code>http://127.0.0.1:8188</code>）。既に使っている方は、その環境とURLを使えます。<a href="https://docs.comfy.org/installation/comfyui_portable_windows">Windows Portableの公式手順</a></li>
@@ -492,7 +498,7 @@ li + li { margin-top: .35rem; }
 <ol type="1">
 <li><strong>利用枠を確認します。</strong> <a href="https://platform.openai.com/settings/organization/billing/">OpenAI PlatformのBilling</a>で利用する組織を選び、<a href="https://platform.openai.com/settings/organization/billing/credit-grants">残高と有効期限</a>と支払い設定を確認します。ChatGPTの契約だけでAPIの利用枠があるとは限りません。特典がある場合も、キーを発行する組織に反映されていることを確認してください。支払い設定によっては特典を使い切った後も課金されます。</li>
 <li><strong>自分のキーを発行します。</strong> 同じ組織の<a href="https://platform.openai.com/api-keys">APIキー管理</a>でプロジェクトを選び、<strong>Create new secret key</strong> からプロジェクト用のキーを作ります。Studio専用に分けておくと使用量を追いやすくなります。管理者キーは使えません。権限を制限する場合は画像生成（<code>/v1/images/generations</code>）と画像編集（<code>/v1/images/edits</code>）の両方に書き込みを許可します。参照つき生成では編集を使います。<a href="https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform">プロジェクトと権限の設定</a></li>
-<li><strong>Studioに登録します。</strong> 開始画面の「導入環境 → GPT Image 2.6 · APIキーと利用状況（任意）」を開きます。作品を開いた後は「生成設定 → 画像生成設定 → 生成先 → GPT Image 2.6」からも開けます。下部の「新しいキー」に貼り付けて <strong>キーを登録</strong> を押します。<strong>キー登録済み（通信未確認）</strong> はPCに保存できたという意味です。ここではAPIへ接続しません。</li>
+<li><strong>Studioに登録します。</strong> 開始画面の「導入環境 → GPT Image 2.6 · APIキーと利用状況（任意）」を開きます。作品を開いた後は「生成設定 → 画像生成設定 → モデル別の詳細設定 → GPT Image 2.6」からも開けます。下部の「新しいキー」に貼り付けて <strong>キーを登録</strong> を押します。<strong>キー登録済み（通信未確認）</strong> はPCに保存できたという意味です。ここではAPIへ接続しません。</li>
 <li><strong>1枚だけ試します。</strong> 作品を開き、I2Vの1シーンの「画像の文・参照」で生成先を <strong>GPT Image 2.6</strong> にして保存します。最初は参照なし・候補数1で「開始画像を生成」を押し、送信内容と概算を確認します。参照画像を使う場合は、外部へ送ってよい素材だけを指定してください。<a href="#stills-gpt-image-26で生成する">画質・参照とFLF2V</a>・<a href="#stills-料金の目安と確認方法">料金の目安と確認方法</a></li>
 </ol>
 <p><a href="images/gpt-image-settings.png"><img src="images/gpt-image-settings.png" alt="画像生成設定。上部で画質と適用先を選び、下部で利用状況の確認やAPIキーの登録を行う" /></a></p>
@@ -535,9 +541,9 @@ li + li { margin-top: .35rem; }
 </article>
 <article id="setup">
 <h1 id="setup-zipから最初の1シーンを作る">ZIPから最初の1シーンを作る</h1>
-<p>対象は <strong>MV Still Studio 3.4.0</strong>（Windows 64ビット版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。制作スキルと相談して開始・終了画像を両方使う場合は、初回制作ZIPを読み込んでFLF2Vの手順に進んでください。<a href="#video-開始と終了を描き分けるflf2v">FLF2Vの手順</a> · <a href="#video">T2Vの操作</a> · <a href="#environment">開発・検証環境</a></p>
+<p>対象は <strong>MV Still Studio 3.5.0</strong>（Windows 64ビット版）です。以下は開始画像を作って動かすI2Vの試運転です。開始画像を使わずに試す場合は、同じカット表・MV用SRT・音源を読み込んだ後、シーンで「T2V」を選べます。T2Vだけを使う場合のモデルはLTX一式です。制作スキルと相談して開始・終了画像を両方使う場合は、初回制作ZIPを読み込んでFLF2Vの手順に進んでください。<a href="#video-開始と終了を描き分けるflf2v">FLF2Vの手順</a> · <a href="#video">T2Vの操作</a> · <a href="#environment">開発・検証環境</a></p>
 <p>これからPCを用意する方は、<a href="#installation">環境構築　最小構成から標準構成まで</a>から始めてください。この試運転では、同梱のカット表を使って朝の窓辺をQwen Image 2.1で描き、カーテンが揺れる4秒の動画をLTX 2.5で作ります。第1パスで動きを確認し、第2パスで768×384に仕上げ、音声付きの本番MP4を保存します。RTX 5060 Ti 16GBを基準にしています。</p>
-<p>最小構成には制作スキルも含まれます。<a href="https://github.com/cityedge/mv-still-studio/releases/tag/v3.4.0">3.4.0のRelease</a> から、企画のみなら <code>plan-music-video.zip</code>、画像生成も相談したい場合は <code>mv-still-studio-workflow.zip</code> を選んでください。企画の初期値は「このチャットで作る」とLTX 2.3です。このガイドのローカル生成を試すときは、静止画にQwen Image 2.1、動画にLTX 2.5を指定します。ChatGPT・Codexそれぞれの追加手順と、最初に曲を渡す依頼例があります。<a href="#quick-guide">自分の曲で最初のMVを作る</a></p>
+<p>最小構成には制作スキルも含まれます。<a href="https://github.com/cityedge/mv-still-studio/releases/tag/v3.5.0">3.5.0のRelease</a> から、企画のみなら <code>plan-music-video-3.5.0.zip</code>、画像生成も相談したい場合は <code>mv-still-studio-workflow-3.5.0.zip</code> を選んでください。企画の初期値は「このチャットで作る」とLTX 2.3です。このガイドのローカル生成を試すときは、静止画にQwen Image 2.1、動画にLTX 2.5を指定します。ChatGPT・Codexそれぞれの追加手順と、最初に曲を渡す依頼例があります。<a href="#quick-guide">自分の曲で最初のMVを作る</a></p>
 <p><strong>GPT Image 2.6で開始画像を作る場合</strong>　手順1のあとに<a href="#installation-gpt-image-26で静止画を作る">APIキーを登録</a>します。手順2～3のうちQwen Image用のモデルと接続確認は省けます。手順4で作品を準備し、手順5の静止画生成では「画像の文・参照」でGPT Image 2.6を選び、<a href="#stills-料金の目安と確認方法">送信内容と料金</a>を確認して1枚だけ試します。Studioから動画も生成する場合はLTX用のComfyUI・ノード・モデルが引き続き必要です。</p>
 <h2 id="setup-1-studioを起動する">1. Studioを起動する</h2>
 <ol type="1">
@@ -661,13 +667,20 @@ li + li { margin-top: .35rem; }
 <article id="quick-guide">
 <h1 id="quick-guide-自分の曲で最初のmvを作る">自分の曲で最初のMVを作る</h1>
 <p><a href="#installation">初めてのPCの環境構築</a> · <a href="#contents">詳細マニュアルの目次</a> · <a href="#setup">インストールと4秒の試運転</a></p>
-<p><strong>企画スキルの標準で進める場合</strong>　静止画は「このチャットで作る」、動画はLTX 2.3です。制作プラグインで開始画像と、FLF2Vの終了画像を作り、採用画像を企画担当に渡して動画プロンプトを仕上げます。Studioでは「完成画像セットZIPを開く」から始めます。ZIPを開いても動画モデルは変わらないため、生成前に「生成設定 → 動画生成設定 → プロジェクトの既定モデル」でLTX 2.3を選びます。</p>
+<p><strong>企画スキルの標準で進める場合</strong>　静止画は「このチャットで作る」、動画はLTX 2.3です。制作プラグインで開始画像と、FLF2Vの終了画像を作り、採用画像を企画担当に渡して動画プロンプトを仕上げます。Studioでは「完成画像セットZIPを開く」から始めます。読み込み結果で「LTX 2.3 · 企画指定」を確認します。設定のない旧ZIPを使う場合は、生成前に「生成設定 → 動画生成設定 → プロジェクトの既定モデル」を確認してください。</p>
 <p><strong>Studioで画像から生成する場合</strong>　以下では企画時に静止画をQwen Image 2.1、動画をLTX 2.5に指定します。まず1カットで「この絵が、この曲に合わせて動く」ところを確かめてから全曲へ広げます。試運転用のカット表で始める場合は、下の「シーンに使う静止画を作る」から同じ操作を試せます。</p>
+<h2 id="quick-guide-企画で決めた設定を使う">企画で決めた設定を使う</h2>
+<p>いつも使う設定はStudioで一度変更し、保存しておきます。例えば動画の「前の余裕」を6フレームにしておき、今回の曲だけ別の指定にしたいときは、企画担当に次のように伝えます。</p>
+<blockquote>
+<p>今回はStudioで静止画をGPT Image 2.6で作ります。動画はLTX 2.3で、前の余裕は0フレームにしてください。ほかの設定はStudioの初期値を使います。</p>
+</blockquote>
+<p>企画ZIPまたは完成画像セットZIPを初めて読み込むと、この作品には指定した0フレームが反映されます。次の新規作品の初期値は6フレームのままです。旧ZIPなどで指定のない項目にも、作品を作った時点の初期値を使います。</p>
+<p><a href="#stills-作品の既定画像モデル">画像生成設定</a>と<a href="#video-プロジェクトとシーンのモデル">動画生成設定</a>を確認してから予約します。GPT Image 2.6でStudioから生成する場合は<a href="#stills-gpt-image-26で生成する">利用者自身のAPIキーと利用料金の確認</a>が必要です。ZIPの読み込みではAPIを呼び出しません。</p>
 <h2 id="quick-guide-1-スキルに曲を渡す">1. スキルに曲を渡す</h2>
-<p>企画・参照画像・シーン画像をまとめて使う場合は、<a href="https://github.com/cityedge/mv-still-studio/releases/tag/v3.4.0">3.4.0のRelease</a> にある <strong>mv-still-studio-workflow.zip</strong> を使います。CodexではZIPを展開し、その中の <code>skills/</code> にある3つのフォルダーを制作ワークスペースの <code>.agents/skills/</code> に置けます。画像を生成する経路にはチャットの画像生成機能が必要です。</p>
-<p>企画だけを追加する場合は、別添の <strong><code>plan-music-video.zip</code></strong> を使います。これが曲の企画とカット割りを担当する「MV制作プランナー」です。使うチャットに合わせて、次のどちらかで追加します。</p>
+<p>企画・参照画像・シーン画像をまとめて使う場合は、<a href="https://github.com/cityedge/mv-still-studio/releases/tag/v3.5.0">3.5.0のRelease</a> にある <strong>mv-still-studio-workflow-3.5.0.zip</strong> を使います。CodexではZIPを展開し、その中の <code>skills/</code> にある3つのフォルダーを制作ワークスペースの <code>.agents/skills/</code> に置けます。画像を生成する経路にはチャットの画像生成機能が必要です。</p>
+<p>企画だけを追加する場合は、別添の <strong><code>plan-music-video-3.5.0.zip</code></strong> を使います。これが曲の企画とカット割りを担当する「MV制作プランナー」です。使うチャットに合わせて、次のどちらかで追加します。</p>
 <ul>
-<li><strong>ChatGPTで使う</strong>　サイドバーの <strong>Plugins → Skills → Create → Upload from your computer</strong> を開き、<code>plan-music-video.zip</code> をそのまま選びます。スキャンが済んだら、新しいチャットの入力欄に <code>@</code> を入力し、「MV制作プランナー」または <code>plan-music-video</code> を選びます。アップロード項目の有無はワークスペースの設定によります。<a href="https://help.openai.com/en/articles/20001066-skills-in-chatgpt">ChatGPTのスキル登録手順</a></li>
+<li><strong>ChatGPTで使う</strong>　サイドバーの <strong>Plugins → Skills → Create → Upload from your computer</strong> を開き、<code>plan-music-video-3.5.0.zip</code> をそのまま選びます。スキャンが済んだら、新しいチャットの入力欄に <code>@</code> を入力し、「MV制作プランナー」または <code>plan-music-video</code> を選びます。アップロード項目の有無はワークスペースの設定によります。<a href="https://help.openai.com/en/articles/20001066-skills-in-chatgpt">ChatGPTのスキル登録手順</a></li>
 <li><strong>Codexで使う</strong>　制作に使う作業フォルダーに <code>.agents/skills/</code> を作り、ZIP内の <code>plan-music-video</code> フォルダーごとそこに置きます。<code>.agents/skills/plan-music-video/SKILL.md</code> が見えれば正しい配置です。その作業フォルダーをCodexで開き、依頼の先頭に <code>$plan-music-video</code> を付けます。一覧に出ないときはCodexを再起動してください。<a href="https://learn.chatgpt.com/docs/build-skills">Codexのスキル配置と呼び出し方</a></li>
 </ul>
 <p>そのスキルを使うチャットに、歌詞、歌詞の発声時刻が入ったSRT、前奏・後奏を含む正確な曲尺を渡します。音源を渡せる場合は添付し、同じ音源を後でStudioにも登録します。例えば、こう頼めます。</p>
@@ -766,7 +779,8 @@ li + li { margin-top: .35rem; }
 <li>企画開始時の標準は <strong>静止画は「このチャットで作る」、動画は「LTX 2.3」</strong> です。静止画をStudioや外部で作る場合や、動画にLTX 2.5を使う場合は、その希望を伝えます。動画で人物参照を使う場合は、対象シーンと用途を相談します。LTX 2.3ではBest Face ID、2.5ではMSRを使います。「全シーンI2V（FLF2Vを含む標準）」「一部T2V」「全シーンT2V」から選び、一部T2Vではスキルが提案する候補を確認します。</li>
 <li>歌詞と次の歌詞の間が2秒以下なら直前の映像を延ばし、2秒を超えたら間奏にします。スキルは空白を含む映像尺が8秒を超えた歌詞の分割案と、3秒未満の歌詞字幕を前後どちらかとまとめる案を提示します。指定した箇所だけを変更します。前奏・間奏・後奏がある場合は、平均カット長も確認します（標準4秒）。「#8だけ分割、#12と#13を統合、間奏は平均6秒、ほかはそのまま」のように伝えてください。</li>
 </ol>
-<p><strong>動画モデルの確認</strong>　Studioで新しく作った作品の既定はLTX 2.5です。企画ZIPや完成画像セットZIPを開いてもモデルは変わりません。標準の企画で進める場合は、最初の動画生成前に <strong>生成設定 → 動画生成設定 → プロジェクトの既定モデル</strong> で <strong>LTX 2.3</strong> を選んでください。</p>
+<p><strong>静止画モデルの確認</strong>　企画ZIPと完成画像セットZIPの初回読み込みでは、企画の指定がある項目を優先し、残りはStudioが記憶した初期値を使います。「このチャット」で作った画像を開いても、有料APIへの送信は始まりません。再生成先は<a href="#stills-作品の既定画像モデル">作品の既定画像モデル</a>で確認できます。</p>
+<p><strong>動画モデルの確認</strong>　企画ZIPと完成画像セットZIPのどちらで始めても、初回は企画で指定した動画設定が優先されます。読み込み結果の「企画指定」「作品の初期値」とシーン別の個別指定を確認してください。以前のZIPなどで指定がない項目は、Studioが記憶した初期値を使います。初めて使うPCでモデル指定がなければLTX 2.5です。設定を確認・変更するには <strong>生成設定 → 動画生成設定</strong> を開きます。</p>
 <p>カットの演出が決まると、スキルから字幕を2本受け取ります。<strong><code>mv.srt</code> はStudioのタイムラインに、<code>jizura.srt</code> は完成MVにリリックモーションを重ねるときにJIZURAに読み込みます。</strong> 12秒の歌詞を映像で2カットに分けても、JIZURAでは元の12秒間に一度だけ表示されます。逆に歌詞2件を映像で1カットにまとめても、JIZURAでは元の時刻に歌詞が切り替わります。器楽部分はStudioには <code>[Instrumental]</code>、JIZURAにはその場面に合った言葉が入ります。</p>
 <p>制作スキルは初回制作ZIPを渡す前に、ZIPを開いて <code>cuts.csv</code>、<code>mv_plan.md</code>、字幕2本、指定した参照画像を検査します。JIZURAで使うときはZIPを展開し、中の <code>jizura.srt</code> を読み込んでください。</p>
 <p>新規企画では、歌詞に合わせた本編に加えて、自由に挿入できる <strong>カットインを標準で3〜4本</strong> 提案します。通常は各2〜3秒、音源なしの素材です。本数・尺の指定や「今回はカットインなし」も可能です。ZIPの <code>cutins.csv</code> は本編と一緒に読み込まれます。この表がない従来のZIPもそのまま使えます。 <code>cuts.csv</code> の <code>video_input_mode</code> にシーンごとの方式が入ります。I2Vには開始画像文と仮の動画文が入ります。例えば「閉じた扉に手をかけ、開いたところで歌い手に光が当たる」のように終わりの絵が大切なカットには、スキルが通常の選択肢としてFLF2Vを提案します。合意したカットには開始画像文、終了画像文、2枚をつなぐ動画文が入り、工程②で企画ZIPを読み込むと方式も設定されます。T2Vには場面全体を描く仮の動画文が入ります。新規シーンで方式列を省略した場合と空欄の場合はI2Vです。beat-storyboardの従来形式のCSVもそのまま読み込めます。 参照画像を新しく作った場合はそれも受け取ります。</p>
@@ -1140,7 +1154,7 @@ li + li { margin-top: .35rem; }
 <p>直接生成の基本構成はAnima Base、Qwen3 0.6B、VAEです。人物参照には <strong>ComfyUI-Anima-Ref-Adapter</strong> と、選択した方式の重みを追加します。Ref-Adapter v2は <code>anima_ref_adapter_v2_r64.safetensors</code>、SnapRef v2aは <code>snapref_v2a.safetensors</code> を <code>models/loras/</code> に置きます。SnapRefにはSnapRef対応版のノードを使います。 モデルの設定ワークフローの初期値は1280×720・30ステップです。作品共通の開始画像サイズを保存している場合はその寸法で生成します。モデル固有の寸法を使うには「画像生成設定」の「モデルのワークフロー設定を使う」を選び、「画像サイズを保存」を押します。</p>
 <p>参照人物を、新しい場所・姿勢・構図で直接描きます。先に背景画像を作る必要はありません。 参照画像の人物がモデルの画風に合わせて描き直される場合があります。作品内で統一されているかと、元の参照に忠実かは分けて確認します。</p>
 <h2 id="environment-ltx-2325の選択">LTX 2.3／2.5の選択</h2>
-<p>新しい作品の既定は2.5です。以前からあるNext作品の未指定は2.3を維持します。 「動画生成設定」の「プロジェクトの既定モデル」で全体の初期値を指定し、動画ボードのシーンカードにあるLTXボタンでシーン別に上書きできます。</p>
+<p>企画にモデル指定がない新しい作品には、Studioで最後に変更して保存したモデルを使います。初期値は2.5です。以前からあるNext作品の未指定は2.3を維持します。 「動画生成設定」の「プロジェクトの既定モデル」で全体の初期値を指定し、動画ボードのシーンカードにあるLTXボタンでシーン別に上書きできます。</p>
 <p>同じ画面の「プロジェクトの既定の完成方式」で、LTX 2.3／2.5共通の「2パス（8＋3ステップ）」と「フル解像度8ステップ」を選べます。初期値は2パスです。例えばアニメ作品でフル解像度8ステップを普段使いし、特定のシーンだけ2パスで作ることもできます。<a href="#video-顔が小さく映るシーンを作品サイズで直接完成させる">各シーンでの選び方</a></p>
 <p><a href="images/video-settings.png"><img src="images/video-settings.png" alt="動画生成設定。作品の既定はLTX 2.5、画面比は縦長、本番サイズは512×896、FPSは24の例" /></a></p>
 <p>両モデルの設定は別々に保存します。 「設定ワークフローを編集するモデル」の選択は、プロジェクトの既定モデルを切り替える操作とは別です。 本番サイズ・FPS・全体の追加フレームは共通です。</p>
@@ -1313,6 +1327,14 @@ li + li { margin-top: .35rem; }
 <p>「生成設定 → 画像生成設定」の「開始画像の出力サイズ（作品共通）」でプリセットを選ぶか、「カスタム」で幅・高さを入力し、「画像サイズを保存」を押します。作品共通のカスタム寸法は各辺64～4096ピクセルの32の倍数です。「モデルのワークフロー設定を使う」を選ぶと、そのモデルに読み込んだワークフローの寸法に戻せます。</p>
 <p>静止画と動画はそれぞれ変更できます。変更後に予約した生成から適用され、カット表を再読み込みしても設定は維持されます。</p>
 <p><a href="images/image-settings.png"><img src="images/image-settings.png" alt="画像生成設定。Qwen Image 2.1の開始画像に576×1024を選び、幅と高さの下の「画像サイズを保存」で確定する" /></a></p>
+<h2 id="stills-作品の既定画像モデル">作品の既定画像モデル</h2>
+<p>「生成設定 → 画像生成設定」で <strong>作品の既定画像モデル</strong> を選び、<strong>既定モデルを保存</strong> を押します。初めて使うPCで企画の指定もなければQwen Image 2.1です。下の「モデル別の詳細設定」は各モデルの設定を確認するための欄です。表示を切り替えても生成先は変わりません。</p>
+<ul>
+<li>本編とカットインで「作品設定を使う」を選んだ開始画像は、次の生成予約から作品の既定に従います。旧CSVなどの個別のモデル指定、採用画像、作成済みの候補、予約済みの生成は維持されます。モデルを変えても文や参照枚数は自動変換されません。たとえばAnimaの参照は1枚です。</li>
+<li>FLF2Vの終了画像は「自動」で開始側の生成先に合わせられます。「開始画像を元に描く」では開始側がGPT ImageならGPT Image、ほかはQwen Image 2.1で編集します。終了側だけ別の対応モデルを選ぶこともできます。</li>
+<li>Studioは保存時に変更した項目だけを覚えます。対象は既定モデル、Qwen Image 2.1とAnimaのエンハンサー、Animaの参照方式と参照なし用の登録LoRA、GPT Imageのモデルと画質です。削除したLoRAは次の新規作品では外れます。画面比・サイズやシーンごとの指定は引き継ぎません。</li>
+<li>企画ZIPと完成画像セットZIPのどちらから始めても、初回は企画指定が優先されます。例えば企画でAnimaだけを指定し、PCでSnapRefを記憶していれば、参照付きのシーンはAnimaとSnapRefで始められます。ZIPの読み込みでPCの初期値は変わりません。既存作品を開いても新しい初期値で置き換わりません。</li>
+</ul>
 <h2 id="stills-開始画像プロンプトを確認する">開始画像プロンプトを確認する</h2>
 <p>シーン左端の「画像の文・参照」を開きます。主に次を確認します。</p>
 <ul>
@@ -1359,7 +1381,7 @@ li + li { margin-top: .35rem; }
 <p>方式はモデルの対応範囲に限られます。Animaの人物参照は1枚で、完成場面の指示を開始画像プロンプトへ書きます。</p>
 <h3 id="stills-gpt-image-26で生成する">GPT Image 2.6で生成する</h3>
 <ol type="1">
-<li><a href="#installation-gpt-image-26で静止画を作る">自分のAPIキーを登録</a>し、「生成設定 → 画像生成設定」の生成先で <strong>GPT Image 2.6</strong> を選びます。既定は <strong>Flare high</strong> です。Sunburst medium・high・xhighも選べます。</li>
+<li><a href="#installation-gpt-image-26で静止画を作る">自分のAPIキーを登録</a>し、「生成設定 → 画像生成設定」の「モデル別の詳細設定」で <strong>GPT Image 2.6</strong> を選びます。既定は <strong>Flare high</strong> です。Sunburst medium・high・xhighも選べます。</li>
 <li>「シーンへの適用」で画質だけを保存するか、選択シーンまたは全シーンの生成先を切り替えるかを選び、「作品設定を保存」を押します。切り替えの対象はI2Vの開始画像とFLF2Vの開始・終了画像です。予約済みの候補や採用画像は変わりません。</li>
 <li>個別に指定する場合は「画像の文・参照」で開始・終了それぞれの生成先を選びます。直接生成と参照つき一段階生成が使えます。参照はPNG・JPEG・WebPの静止画を入力順に最大10枚まで指定できます。文中の <code>&lt;image1&gt;</code> は送信時に <code>image 1</code> に変換します。Qwenの2段階編集を使っていたシーンでは、方式と文を先に見直してください。Seedは指定できません。</li>
 <li>生成時は対象シーン、画質、出力枚数、入力画像の延べ枚数、出力分の概算を確認します。承認後にプロンプトと必要な画像をOpenAIへ送ります。<strong>入力テキストと入力画像の料金が別途加わります。</strong> FLF2Vで開始画像を使って終了画像を描くときは、その開始画像も送ります。</li>
@@ -1434,7 +1456,7 @@ li + li { margin-top: .35rem; }
 <p>設定画面とGPT Imageの候補詳細にも上記の確認リンクがあります。キーを作った組織で開いてください。Studioの概算は特典・割引や応答を受け取れなかった処理を含まず、残高は自動取得しません。</p>
 <p>待機中の予約は取り消せます。送信済みの処理は、通信が途切れても料金が発生することがあります。自動再送は行いません。強制終了などで中断した場合は、利用履歴を確認してから必要な分だけ再予約してください。</p>
 <h3 id="stills-animaの参照方式と画風lora">Animaの参照方式と画風LoRA</h3>
-<p>「画像生成設定」で <strong>Anima Base</strong> を選びます。「人物参照の方式」はRef-Adapter v2（初期値）とSnapRef v2aから選べます。参照なしの直接生成には「LoRAなし」が初期設定です。</p>
+<p>「画像生成設定」の「モデル別の詳細設定」で <strong>Anima Base</strong> を選びます。「人物参照の方式」はRef-Adapter v2（初期値）とSnapRef v2aから選べます。参照なしの直接生成には「LoRAなし」が初期設定です。</p>
 <ol type="1">
 <li>「LoRAを管理」で登録名・ComfyUIに配置したファイル・トリガーワード・強度を保存します。トリガーが不要なら空欄にします。例えば <code>anima-base-1-masterpiece-v51.safetensors</code> は <code>masterpiece, very aesthetic</code>、<code>gpt-image-2_anima-base1_v1-1.safetensors</code> は <code>@gpt-image-2</code> を使います。</li>
 <li>「作品設定へ」で作品全体の既定値を選び、「作品設定を保存」を押します。</li>
@@ -1582,7 +1604,12 @@ li + li { margin-top: .35rem; }
 <p>LTXは幅と高さをそれぞれ64の倍数に切り下げて生成します。設定中に生成寸法と切り捨てるピクセル数を確認できます。たとえば作品が1000×700なら、通常倍率の1パスは480×320、LTXの完成動画は960×640です。作品に対して幅が40ピクセル、高さが60ピクセル小さくなります。「作品サイズの2倍」の超解像は2000×1400です。768×384の素材を同じ寸法の作品で使う場合は切り捨てがなく、2倍で1536×768になります。</p>
 <p>FPSは1秒あたりのコマ数です。シーンの開始・終了もこのFPSでコマに割り当てるため、全曲を作り始める前に決めると、完成済みの動画を同じ条件でつなげます。途中で変更した場合は、各候補の「旧タイミング・音源」の表示を確認してください。納品用にさらに大きくする寸法は超解像の画面で指定します。</p>
 <h2 id="video-プロジェクトとシーンのモデル">プロジェクトとシーンのモデル</h2>
-<p>「生成設定 → 動画生成設定」でプロジェクトの既定モデルを指定します。 動画タブのシーン左端にあるLTXボタンで、そのシーンのモデル（2.3／2.5）と生成倍率を選びます。通常・1.5倍・2倍・MAXのうち、その作品サイズで使えるものが第2パスの実寸付きで表示されます。選ぶと1パス・2パス・保存の寸法を順に確認できます。</p>
+<p>「生成設定 → 動画生成設定」でプロジェクトの既定モデルを指定します。</p>
+<p><strong>企画の設定を使うとき</strong>　企画ZIP・完成画像セットZIPに <code>studio_settings.json</code> がある場合、初回読み込みで企画の指定を反映します。先にSRTだけを登録してから初回制作ZIPを読む場合も同じです。たとえば企画がモデルだけをLTX 2.3に指定し、Studioの初期値がLTX 2.5・フル解像度8ステップ・前6フレームなら、LTX 2.3・フル解像度8ステップ・前6フレームで始まります。前0フレームやエンハンサーのオフを指定した場合も企画が優先されます。本編・カットインに個別のモデル指定があれば、そのシーンでは個別指定が優先されます。</p>
+<p>ZIPを読み込んでもStudioが記憶した初期値は変わりません。制作中の作品に企画ZIPを再度読み込んだり、動画文の差分を取り込んだりしても、企画の動画生成設定は再適用されません。指定モデルが未導入なら、読み込み結果から「導入環境を確認」を開いてください。別のモデルへの自動切り替えはありません。</p>
+<p><strong>次の作品にも使う設定</strong>　既定モデル、完成方式、FPS、前の余裕、後の余裕、プロンプトエンハンサー（任意の指示を含む）のうち、変更して保存した項目だけをStudioがこのPCに記憶します。新規作品を作るときにその値を使います。画面比、寸法、作品の素材、シーンごとの指定は引き継ぎません。</p>
+<p>たとえば、モデルをLTX 2.3に変更して保存した後、以前のLTX 2.5の作品で前の余裕だけを7フレームに変更して保存すると、次の新規作品はLTX 2.3・前7フレームで始まります。既存作品を開いたり、設定を変えずに保存したりしても、次の作品の初期値は変わりません。</p>
+<p>動画タブのシーン左端にあるLTXボタンで、そのシーンのモデル（2.3／2.5）と生成倍率を選びます。通常・1.5倍・2倍・MAXのうち、その作品サイズで使えるものが第2パスの実寸付きで表示されます。選ぶと1パス・2パス・保存の寸法を順に確認できます。</p>
 <p><a href="images/scene-ltx.png"><img src="images/scene-ltx.png" alt="シーンのLTX設定。1.5倍で1パス384×672、2パス768×1344、保存512×896になる例。歌唱ガイドは原曲" /></a></p>
 <p>全身ショットで小さな顔が崩れるときは、開始画像をそのまま使い、1パスから倍率を上げて生成できます。作品が512×896なら、1.5倍は384×672 → 768×1344、2倍は512×896 → 1024×1792で生成し、どちらも512×896で保存します。ラフは軽量サイズのままです。</p>
 <p>1.5倍は設定幅・高さがともに128の倍数であることが条件です。1.5倍と2倍は第2パスが1920×1088相当の画素数まで選べます。MAXは各画面比で用意した最大寸法を使います。横長の1344×768でMAXを選ぶと、960×544 → 1920×1088 → 1344×768となります。画面比にわずかな差があれば、中央を基準に端を切りそろえて縮小します。正方形のMAXは1408×1408、4:3は1536×1152です。既に最大寸法の作品では通常だけが表示されます。</p>
@@ -2155,7 +2182,33 @@ li + li { margin-top: .35rem; }
 <p><strong>EfRLFNでWQHDにする場合</strong>は、超解像モデルで <strong>EfRLFN</strong> を選び、出力サイズから <strong>WQHD · 2560 × 1440</strong> を選びます。縦長は1440×2560、正方形は同等の画素数の1920×1920を選べます。どちらの超解像画面でも使えます。<a href="#inventory-efrlfn">EfRLFNの導入</a></p>
 <p>EfRLFNは常に4倍モデルを使います。896×512なら3584×2048に拡大します。FHDやWQHDで中央クロップを選んだ場合は上下各16ピクセルを切り、3584×2016から縮小します。黒帯ありでは拡大した映像全体を縮小してから余白を加えます。</p>
 <p>Kandinskyでは <strong>2倍・2.25倍・4倍</strong> を指定できます。シーンでは作品の動画生成サイズ、単体動画では入力サイズが出力寸法の基準です。896×512の2.25倍なら2016×1152です。端数はH.264用の偶数寸法へ丸めます。2.25倍は1.125倍の事前拡大に2倍モデルを適用します。取り込み動画の寸法が作品と異なる場合も、選んだ倍率で処理してから作品の出力寸法へ整えます。</p>
-<p>固定サイズを選ぶと、出力に必要な拡大率に最も近いKandinskyの倍率で処理し、最後に希望の寸法へ整えます。896×512から1920×1080の場合、中央クロップは2.25倍、黒帯ありは2倍で処理します。<a href="MODEL_INVENTORY.md">Kandinskyの導入・モデル配置</a></p>
+<h3 id="export-kandinskyでフルhdに仕上げる">KandinskyでフルHDに仕上げる</h3>
+<p>出力サイズに <strong>1920×1080</strong> または <strong>1080×1920</strong> を選ぶと、<strong>KandinskyのフルHD方式</strong> が表示されます。896×512から中央クロップで1920×1080にする場合は、次の違いがあります。</p>
+<table>
+<thead>
+<tr>
+<th>方式</th>
+<th>超解像直後</th>
+<th>仕上げ</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>高速・2倍（初期値）</td>
+<td>1792×1024</td>
+<td>中央の1792×1008を少し拡大</td>
+</tr>
+<tr>
+<td>従来・2.25倍</td>
+<td>2016×1152</td>
+<td>中央の2016×1134を少し縮小</td>
+</tr>
+</tbody>
+</table>
+<p>「黒帯あり」でも倍率を選べます。仕上げで拡大するか縮小するかは元動画の寸法によります。「作品サイズの2倍」「入力動画の2倍」など倍率で出力サイズを指定した場合は、その倍率で決まる寸法で保存します。フルHD以外の固定サイズでは、必要な拡大率に最も近い倍率を自動で選びます。</p>
+<p>シーンと単体動画は方式を別々に記憶します。変更は新しい予約から有効です。生成時の倍率は動画ボードの超解像カードと詳細画面、または単体処理の履歴で確認できます。以前の動画にも倍率の記録があれば表示します。両方式を比較したいときは、同じ完成動画から方式を変えてもう一度超解像してください。</p>
+<p><a href="MODEL_INVENTORY.md">Kandinskyの導入・モデル配置</a></p>
+<h3 id="export-出力寸法を指定する場合と倍率を指定する場合">出力寸法を指定する場合と倍率を指定する場合</h3>
 <p>横長は1920×1080と1280×720、縦長は1080×1920と720×1280、正方形は1440×1440と960×960を選べます。初回のカット表に作品の向きがあると、その向きの大きい方がMV超解像の初期値になります。単体動画の超解像でも同じ6種類を選べます。</p>
 <p>「作品サイズの2倍」を選ぶと、動画生成設定が896×512の作品では全シーンを1792×1024に仕上げます。取り込み動画や生成倍率を上げたシーンも同じ出力寸法になります。予約した時点で寸法が確定します。</p>
 <p>「単体動画の超解像」では「入力動画の2倍」を選べます。例えば640×360の動画は1280×720になります。「動画を確認」を押すと選択肢に出力寸法が表示されます。アニメ用モデルは2倍の出力に対応し、実写用モデルは内部で4倍に超解像してから指定寸法へ縮小します。</p>
@@ -3033,7 +3086,7 @@ li + li { margin-top: .35rem; }
 <tbody>
 <tr>
 <td>最小構成</td>
-<td>別配布の制作スキル <code>plan-music-video.zip</code>、Studio用PythonとPillow、FFmpeg／ffprobe、同じPCのComfyUI、Qwen Image 2.1 INT8の3本、LTX 2.5 INT8の5本、VideoHelperSuiteとStudio用LTXノード。第2パスの仕上げまで含む</td>
+<td>別配布の制作スキル <code>plan-music-video-3.5.0.zip</code>、Studio用PythonとPillow、FFmpeg／ffprobe、同じPCのComfyUI、Qwen Image 2.1 INT8の3本、LTX 2.5 INT8の5本、VideoHelperSuiteとStudio用LTXノード。第2パスの仕上げまで含む</td>
 </tr>
 <tr>
 <td>標準</td>

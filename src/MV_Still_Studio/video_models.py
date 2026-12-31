@@ -1,5 +1,6 @@
 """The two LTX model bundles, project defaults and independent scene overrides."""
 import copy
+import json
 
 import ltx_config
 import prompt_enhancer
@@ -67,10 +68,97 @@ def normalize(cfg):
     return cfg
 
 
-def new_config():
+# Only these values can cross the project boundary. Never copy resolution,
+# workflow/model files, media, or scene overrides into another project.
+DEFAULT_KEYS = ("default_model", "default_finish", "fps", "pre_frames", "tail_loss_frames", "ltx_enhancer")
+
+
+def project_defaults(cfg):
+    values = {k:cfg[k] for k in DEFAULT_KEYS if k in cfg}
+    values.setdefault("ltx_enhancer", {"preset":"off"})
+    return values
+
+
+def planning_settings(archive, prefix, rows):
+    """Read only the portable planning fields, never an engine config or app state."""
+    name = "studio_settings.json"
+    matches = [p for p in archive.namelist() if p.rsplit("/", 1)[-1].casefold() == name]
+    if not matches:
+        return None, None
+    if matches != [prefix + name]:
+        raise ValueError(f"{name} は cuts.csv と同じ階層に1つだけ置いてください / Misplaced or duplicate {name}")
+
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("重複した項目 / Duplicate key")
+        return result
+
+    try:
+        doc = json.loads(archive.read(matches[0]).decode("utf-8-sig"), object_pairs_hook=unique)
+        if (not isinstance(doc, dict) or set(doc) - {"version","video_generation","image_generation"}
+                or not {"video_generation","image_generation"}.intersection(doc)
+                or type(doc.get("version")) is not int or doc["version"] != 1):
+            raise ValueError("version 1 と生成設定が必要です / Expected version 1 and generation settings")
+        import still_settings
+        image = still_settings.validate(doc["image_generation"]) if "image_generation" in doc else None
+        if "video_generation" not in doc:
+            return None, image
+        fields = doc["video_generation"]
+        if not isinstance(fields, dict) or set(fields).difference(DEFAULT_KEYS, {"scenes"}):
+            raise ValueError("動画設定に未対応の項目があります / Invalid video_generation fields")
+        if "default_model" in fields:
+            version(fields["default_model"])
+        if fields.get("default_finish", "final") not in ("final", "direct"):
+            raise ValueError("default_finish: final / direct")
+        for key in ("fps", "pre_frames", "tail_loss_frames"):
+            if key in fields:
+                if type(fields[key]) is not int:
+                    raise ValueError(f"{key}: 整数が必要です / Expected an integer")
+                ltx_config.settings({key:fields[key]})
+        if "ltx_enhancer" in fields:
+            value = fields["ltx_enhancer"]
+            if (not isinstance(value, dict) or set(value) - {"preset", "instruction"}
+                    or (value.get("preset") == "off" and "instruction" in value)):
+                raise ValueError("ltx_enhancer: 設定が不正です / Invalid setting")
+            fields["ltx_enhancer"] = prompt_enhancer.selection(prompt_enhancer.LTX, value)
+        scenes = fields.get("scenes", {})
+        if not isinstance(scenes, dict):
+            raise ValueError("scenes: カット別設定が不正です / Expected an object")
+        ids = {row["cut_id"] for row in rows}
+        for cid, scene in scenes.items():
+            if cid not in ids or not isinstance(scene, dict) or set(scene) != {"override"}:
+                raise ValueError(f"scenes: カットIDまたは指定が不正です / Invalid scene override: {cid}")
+            version(scene["override"])
+        return fields, image
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f"{name}: {exc}") from exc
+
+
+def new_config(defaults=None):
     still, (width, height) = CANVAS_PRESETS["landscape"]
-    return normalize({**ltx_config.DEFAULTS, "width": width, "height": height, "canvas_size": [width, height], "still_size": list(still),
-                      "options":copy.deepcopy(ltx_config.MODEL_DEFAULTS_25)})
+    cfg = normalize({**ltx_config.DEFAULTS, "width": width, "height": height, "canvas_size": [width, height], "still_size": list(still),
+                     "options":copy.deepcopy(ltx_config.MODEL_DEFAULTS_25)})
+    if not isinstance(defaults, dict):
+        return cfg
+    for key in DEFAULT_KEYS:
+        if key not in defaults:
+            continue
+        value = defaults[key]
+        try:
+            if key == "default_model":
+                cfg = select_default(cfg, value)
+            elif key == "default_finish":
+                if value in ("final","direct"):
+                    cfg[key] = value
+            elif key == "ltx_enhancer":
+                cfg[key] = prompt_enhancer.selection(prompt_enhancer.LTX, value)
+            elif type(value) is int:
+                cfg[key] = ltx_config.settings({key:value})[key]
+        except ValueError:
+            # A retired preset or bad preference must not block new projects.
+            continue
+    return cfg
 
 
 def effective(cfg, selected=None):

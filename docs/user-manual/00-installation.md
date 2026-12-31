@@ -14,9 +14,9 @@
 
 ### 1. ダウンロード先と空き容量を決める
 
-[3.4.0のRelease](https://github.com/cityedge/mv-still-studio/releases/tag/v3.4.0) から [Studio本体（MV-Still-Studio-3.4.0-source.zip）](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/MV-Still-Studio-3.4.0-source.zip) をダウンロードします。すべて展開し、`Setup.cmd` と `Start.cmd` が並ぶ場所を確認します。GitHubが自動生成する「Source code (zip)」とは別のファイルです。
+[3.5.0のRelease](https://github.com/cityedge/mv-still-studio/releases/tag/v3.5.0) から [Studio本体（MV-Still-Studio-3.5.0-source.zip）](https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/MV-Still-Studio-3.5.0-source.zip) をダウンロードします。すべて展開し、`Setup.cmd` と `Start.cmd` が並ぶ場所を確認します。GitHubが自動生成する「Source code (zip)」とは別のファイルです。
 
-企画・参照画像・シーン画像をまとめて扱う場合は [制作プラグイン](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/mv-still-studio-workflow.zip)、企画だけなら [企画スキル単体](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/plan-music-video.zip) を追加します。両方を入れる必要はありません。[サンプル作品](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) は本体と別のフォルダーに展開します。
+企画・参照画像・シーン画像をまとめて扱う場合は [制作プラグイン](https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/mv-still-studio-workflow-3.5.0.zip)、企画だけなら [企画スキル単体](https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/plan-music-video-3.5.0.zip) を追加します。両方を入れる必要はありません。[サンプル作品](https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) は本体と別のフォルダーに展開します。
 
 初回は次の場所を区別すると、インストーラーの質問に迷いません。
 
@@ -30,7 +30,7 @@
 
 ### 2. 制作スキルを追加する
 
-`plan-music-video.zip` は、カット割りを相談するChatGPTまたはCodexに追加します。ChatGPTではスキルのアップロード画面でZIPを選びます。Codexでは制作する作業フォルダーに展開し、`.agents/skills/plan-music-video/SKILL.md` が見える配置にします。新しいチャットで「MV制作プランナー」を選ぶか、Codexで `$plan-music-video` を呼び出せたら完了です。最小構成ではスキルに「静止画はQwen Image 2.1、動画はLTX 2.5・MSRなし」と伝えます。同梱の4秒試運転には、スキルが作るものと同形式のカット表が用意されています。[画面ごとの追加手順と最初の依頼例](quick-guide.md#1-スキルに曲を渡す)
+`plan-music-video-3.5.0.zip` は、カット割りを相談するChatGPTまたはCodexに追加します。ChatGPTではスキルのアップロード画面でZIPを選びます。Codexでは制作する作業フォルダーに展開し、`.agents/skills/plan-music-video/SKILL.md` が見える配置にします。新しいチャットで「MV制作プランナー」を選ぶか、Codexで `$plan-music-video` を呼び出せたら完了です。最小構成ではスキルに「静止画はQwen Image 2.1、動画はLTX 2.5・MSRなし」と伝えます。同梱の4秒試運転には、スキルが作るものと同形式のカット表が用意されています。[画面ごとの追加手順と最初の依頼例](quick-guide.md#1-スキルに曲を渡す)
 
 ### 3. ComfyUIとWindows側のツールを準備する
 
@@ -125,7 +125,7 @@ Studio側で `Install_RealESRGAN.cmd` を実行します。Vulkan版の実行フ
 
 1. **利用枠を確認します。** [OpenAI PlatformのBilling](https://platform.openai.com/settings/organization/billing/)で利用する組織を選び、[残高と有効期限](https://platform.openai.com/settings/organization/billing/credit-grants)と支払い設定を確認します。ChatGPTの契約だけでAPIの利用枠があるとは限りません。特典がある場合も、キーを発行する組織に反映されていることを確認してください。支払い設定によっては特典を使い切った後も課金されます。
 2. **自分のキーを発行します。** 同じ組織の[APIキー管理](https://platform.openai.com/api-keys)でプロジェクトを選び、**Create new secret key** からプロジェクト用のキーを作ります。Studio専用に分けておくと使用量を追いやすくなります。管理者キーは使えません。権限を制限する場合は画像生成（`/v1/images/generations`）と画像編集（`/v1/images/edits`）の両方に書き込みを許可します。参照つき生成では編集を使います。[プロジェクトと権限の設定](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
-3. **Studioに登録します。** 開始画面の「導入環境 → GPT Image 2.6 · APIキーと利用状況（任意）」を開きます。作品を開いた後は「生成設定 → 画像生成設定 → 生成先 → GPT Image 2.6」からも開けます。下部の「新しいキー」に貼り付けて **キーを登録** を押します。**キー登録済み（通信未確認）** はPCに保存できたという意味です。ここではAPIへ接続しません。
+3. **Studioに登録します。** 開始画面の「導入環境 → GPT Image 2.6 · APIキーと利用状況（任意）」を開きます。作品を開いた後は「生成設定 → 画像生成設定 → モデル別の詳細設定 → GPT Image 2.6」からも開けます。下部の「新しいキー」に貼り付けて **キーを登録** を押します。**キー登録済み（通信未確認）** はPCに保存できたという意味です。ここではAPIへ接続しません。
 4. **1枚だけ試します。** 作品を開き、I2Vの1シーンの「画像の文・参照」で生成先を **GPT Image 2.6** にして保存します。最初は参照なし・候補数1で「開始画像を生成」を押し、送信内容と概算を確認します。参照画像を使う場合は、外部へ送ってよい素材だけを指定してください。[画質・参照とFLF2V](03-stills-and-preview.md#gpt-image-26で生成する)・[料金の目安と確認方法](03-stills-and-preview.md#料金の目安と確認方法)
 
 [![画像生成設定。上部で画質と適用先を選び、下部で利用状況の確認やAPIキーの登録を行う](images/gpt-image-settings.png)](images/gpt-image-settings.png)

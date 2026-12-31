@@ -1,8 +1,8 @@
-# MV Still Studio 3.4.0
+# MV Still Studio 3.5.0
 
 曲・歌詞・字幕からシーンごとに素材を作り、1本のMVに仕上げるWindows用ローカルアプリです。**静止画 → 動画 → MV編集** の順に進めます。歌に合わせて作ったクリップを自動で並べ、歌声が続く間に風景を数秒挟んで、歌い手の映像に戻すことができます。
 
-[Studio本体](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/MV-Still-Studio-3.4.0-source.zip) · [制作プラグイン 0.1.6](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/mv-still-studio-workflow.zip) · [企画スキル単体](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/plan-music-video.zip)
+[Studio本体](https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/MV-Still-Studio-3.5.0-source.zip) · [制作プラグイン 0.1.7](https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/mv-still-studio-workflow-3.5.0.zip) · [企画スキル単体](https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/plan-music-video-3.5.0.zip)
 
 [ZIPから起動する](#zipから起動する) · [ユーザーマニュアル](docs/user-manual/README.md) · [更新履歴](CHANGELOG.md)
 
@@ -16,21 +16,20 @@
 
 https://github.com/user-attachments/assets/20ffd2d1-3634-433b-b8f7-c92e9c2195b9
 
-1. [「星屑のダイアリー」サンプルZIP（55.4 MB）](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) をダウンロードし、好きな場所にフォルダーごと展開します。
+1. [「星屑のダイアリー」サンプルZIP（55.4 MB）](https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/Hoshikuzu_Diary_MV_Studio_Sample.zip) をダウンロードし、好きな場所にフォルダーごと展開します。
 2. Studioを起動します。初めての方は本体ZIPも展開し、`Setup.cmd`、`Start.cmd` の順に開きます。再生だけなら、セットアップ中のLTXノード導入は `N` でスキップできます。
 3. Studioのホームで **「プロジェクトを開く」** を選び、展開先の `hoshikuzu-diary-sample/星屑のダイアリー.mvproj` を開きます。
 4. **MV編集** を開き、タイムラインの **▶ 再生** を押すと、曲に合わせて全編を試写できます。シーンごとの「静止画」「動画」を切り替えると、開始画像と完成クリップも見比べられます。
 
 [サンプルでカットインを試す](docs/user-manual/mv-edit.md#サンプルでカットインを試す) では、C001の途中にC003を1.5秒だけ挟みます。新しい動画を生成せずに試せます。
 
-## 3.4.0の新機能
+## 3.5.0の新機能
 
-**全編を映画風に、回想だけ白黒に。** 旧「レトロ」を **映像プリセット** に拡張しました。全体カラーで「ティール＆オレンジ」を選び、回想のクリップだけ「クラシック映画」に切り替えられます。同じ動画を2か所に置いた場合も、別々に指定できます。
+**いつもの設定で、新しい曲を始める。** たとえば前の余裕を6フレームにして保存しておくと、次の作品でも6フレームで始められます。企画でLTX 2.3だけを指定したときは、モデルにLTX 2.3を使い、余裕は6フレームのままです。
 
-- **自分の色を次の作品にも使う**　全体と個別のどちらからでも、色調・光学効果・映像信号と効き具合を[ユーザープリセットに登録](docs/user-manual/05-upscale-and-export.md#自分の調整をほかの作品でも使う)できます。登録を更新しても、仕上げた作品は保存時の見え方を保ちます。
-- **再生が重いとき**　[プレビュー画質](docs/user-manual/03-stills-and-preview.md#再生中のプレビュー画質)を「自動」「高画質」「軽量」から選べます。停止時は細部を確認でき、本番MP4の画質には影響しません。
-- **選んだ動画の続きだけを作る**　再生画面で **この動画を採用** を押し、[一括予約](docs/user-manual/04-video.md#一括生成と一括採用)の対象を **未生成・未仕上げ（前段で採用）** にすると、採用した1パスだけを仕上げたり、採用した完成動画だけを超解像したりできます。
-- **ZIPを開くとき**　企画ZIP・完成画像セットZIPのファイル名、現在の工程、経過時間を表示します。
+- **企画から引き継ぐ**　企画ZIP・完成画像セットZIPの初回読み込みで、企画に指定された[静止画](docs/user-manual/03-stills-and-preview.md#作品の既定画像モデル)と[動画](docs/user-manual/04-video.md#プロジェクトとシーンのモデル)の設定を優先します。Studioに記憶するのは、生成設定で変更して保存した項目です。既存作品はその作品の設定で開きます。
+- **GPT Image 2.6で作る**　制作プラグインと企画スキルで、StudioのGPT Image 2.6向けに開始画像や終了画像のプロンプトを作れます。チャットで作った画像を取り込むだけならAPIキーは不要です。
+- **フルHD化の時間を短くする**　[KandinskyのフルHD方式](docs/user-manual/05-upscale-and-export.md#kandinskyでフルhdに仕上げる)は高速の2倍が初期値です。従来の2.25倍も選べます。生成した動画のカードと単体処理の履歴には、実際に使った倍率を表示します。
 
 ## 映像の仕上げ
 
@@ -56,7 +55,7 @@ https://github.com/user-attachments/assets/20ffd2d1-3634-433b-b8f7-c92e9c2195b9
 
 ## 旧作品を開くときの注意
 
-3.2～3.4系は作品形式3を使います。3.3系の「レトロ」は全体の映像プリセットとして引き継ぎます。新しいプリセットや個別指定を保存した作品は3.4.0以降で編集・書き出ししてください。旧版でも使う場合は先に作品を複製してください。[ユーザープリセットの移し方](docs/user-manual/06-handoff-and-recovery.md#ユーザープリセットの登録一覧を移す)
+3.2～3.5系は作品形式3を使います。3.3系の「レトロ」は全体の映像プリセットとして引き継ぎます。新しいプリセットや個別指定を保存した作品は3.4.0以降で編集・書き出ししてください。旧版でも使う場合は先に作品を複製してください。[ユーザープリセットの移し方](docs/user-manual/06-handoff-and-recovery.md#ユーザープリセットの登録一覧を移す)
 
 1. 既存の `.mvproj` は開いて試写するだけでは形式が変わりません。3.0／3.1の保存済み配置は固定のまま開きます。
 2. 企画確定またはMV編集の初回保存・変更時に形式更新を確認します。形式1ではカットイン作成時も対象です。**形式3の作品はStudio 3.1以前では開けません。**
@@ -70,13 +69,13 @@ https://github.com/user-attachments/assets/20ffd2d1-3634-433b-b8f7-c92e9c2195b9
 
 LTX 2.3／2.5では、開始画像を動かすI2V、開始・終了画像をつなぐFLF2V、文章から場面を生成するT2Vをシーンごとに選べます。人物参照はLTX 2.3ではBest Face ID、2.5ではMSRを使います。2.3で使う場合は **Install_Best_Face_ID.cmd** と[専用LoRA](docs/user-manual/MODEL_INVENTORY.md)を追加してください。導入するモデルを決めるときは、ホームの「導入環境」からモデル配置一覧を保存し、生成AIに渡して相談できます。
 
-MV Still Studio 3.4.0はWindows 64ビット版です。開発基準はWindows 11 Home、RTX 5060 Ti 16 GBです。VRAM 8〜12 GBでのローカル生成は未検証です。外部で用意した動画を取り込んで結合する場合は、StudioとFFmpeg／ffprobeで制作できます。[開発機の詳細と用途別の必要環境](docs/user-manual/02-environment.md)
+MV Still Studio 3.5.0はWindows 64ビット版です。開発基準はWindows 11 Home、RTX 5060 Ti 16 GBです。VRAM 8〜12 GBでのローカル生成は未検証です。外部で用意した動画を取り込んで結合する場合は、StudioとFFmpeg／ffprobeで制作できます。[開発機の詳細と用途別の必要環境](docs/user-manual/02-environment.md)
 
-**自分の曲で始める方へ**　歌詞・歌詞SRT・曲尺を企画担当に渡します。参照画像やシーン画像も相談しながら作るなら別添の `mv-still-studio-workflow.zip`、企画だけなら `plan-music-video.zip` を選んでください。企画の初期値は静止画が「このチャットで作る」、動画がLTX 2.3です。Studioで新規作成した作品の既定はLTX 2.5なので、企画に合わせて「動画生成設定」の「プロジェクトの既定モデル」を確認してください。[導入と最初の依頼例](docs/user-manual/quick-guide.md)
+**自分の曲で始める方へ**　歌詞・歌詞SRT・曲尺を企画担当に渡します。参照画像やシーン画像も相談しながら作るなら別添の `mv-still-studio-workflow-3.5.0.zip`、企画だけなら `plan-music-video-3.5.0.zip` を選んでください。企画の初期値は静止画が「このチャットで作る」、動画がLTX 2.3です。企画ZIP・完成画像セットZIPの初回読み込みでは企画の画像・動画設定を優先し、未指定の項目にはStudioが記憶した初期値を使います。企画に合わせて「動画生成設定」の「プロジェクトの既定モデル」を確認してください。[導入と最初の依頼例](docs/user-manual/quick-guide.md)
 
 ## ZIPから起動する
 
-本体は **MV-Still-Studio-3.4.0-source.zip** です。Windows用の64ビット版Python 3.10以上を用意し、ZIPをすべて展開します。最初に **Setup.cmd**、続いて **Start.cmd** を開いてください。Studioがブラウザの `http://127.0.0.1:8196` に開きます。2回目からはStart.cmdだけで起動できます。
+本体は **MV-Still-Studio-3.5.0-source.zip** です。Windows用の64ビット版Python 3.10以上を用意し、ZIPをすべて展開します。最初に **Setup.cmd**、続いて **Start.cmd** を開いてください。Studioがブラウザの `http://127.0.0.1:8196` に開きます。2回目からはStart.cmdだけで起動できます。
 
 旧版から更新する場合は、Studioを終了し、新しいZIPを別フォルダーに展開してセットアップします。[旧作品を開くときの注意](#旧作品を開くときの注意)を確認後、「プロジェクトを開く」から作品の `.mvproj` を選びます。LTX 2.3を使う場合は「導入環境」で新しい標準構成を確認してください。
 
@@ -113,9 +112,9 @@ LTX動画テンプレートにはVRGameDevGirl AI Video Builderのノード接�
 
 **English.** Extract the ZIP on Windows, run **Setup.cmd** once, then **Start.cmd**. Press **Enter** at the LTX prompt, specify your ComfyUI folder, then restart ComfyUI. To skip, type **n** or **N** and press Enter. You can install later with **Install_LTX_Nodes.cmd**. The minimum setup includes the planner skill and both LTX passes. Standard adds MSR, face repair, Demucs, Real-ESRGAN and Kandinsky fast. Follow the English instructions to render a four-second shot. The planner skill and sample project are separate downloads. Studio and its standard integration nodes use the MIT License. The standalone face repair nodes use Apache License 2.0. The optional Best Face ID add-on for LTX 2.3 is GPL-3.0. Run Install_Best_Face_ID.cmd and download the LoRA separately. [Getting started](GETTING_STARTED.md#english-quick-start) · [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-**Try a finished music video first.** [Watch *Hoshikuzu Diary* with sound (32 seconds)](#まず完成したmvを試す). To explore its five scenes in Studio, extract the [sample ZIP (55.4 MB)](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/Hoshikuzu_Diary_MV_Studio_Sample.zip), choose **Open project**, and select `hoshikuzu-diary-sample/星屑のダイアリー.mvproj`. Playback works without ComfyUI or any generation models.
+**Try a finished music video first.** [Watch *Hoshikuzu Diary* with sound (32 seconds)](#まず完成したmvを試す). To explore its five scenes in Studio, extract the [sample ZIP (55.4 MB)](https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/Hoshikuzu_Diary_MV_Studio_Sample.zip), choose **Open project**, and select `hoshikuzu-diary-sample/星屑のダイアリー.mvproj`. Playback works without ComfyUI or any generation models.
 
-**New in 3.4.0.** Open **Global color → Video presets** to choose from 24 looks. Under **Color → Video presets** on an individual placement, choose **Follow global**, **None**, or **Set for this clip**. A clip preset replaces the global look. Select **Save user preset…** to reuse the settings in another project. Updating or deleting a preset leaves saved projects unchanged.
+**New in 3.5.0.** Studio remembers the image and video settings you change for new projects. The first plan or completed-image ZIP import takes priority for the fields it supplies. The planner now supports GPT Image 2.6 prompts. For Full HD Kandinsky output, choose 2× (fast, default) or 2.25× (original). Check the actual factor on the clip card or in file history.
 
 **Preview and export.** Preview quality adapts to playback load. Pause to check detail at full resolution. Preset previews require WebGL 2. Exporting these looks requires a Vulkan-capable GPU and driver plus FFmpeg with libplacebo. Check support in the export dialog. Use Studio 3.4.0 or later for projects with clip overrides or new looks.
 
@@ -123,6 +122,6 @@ LTX動画テンプレートにはVRGameDevGirl AI Video Builderのノード接�
 
 Optional GPT Image generation sends prompts and required input images to OpenAI. Bring your own project API key and check [API pricing](https://developers.openai.com/api/docs/pricing) before generating. [Studio 2.3.0](https://github.com/cityedge/mv-still-studio/releases/tag/v2.3.0) remains available for projects using the original LTX 2.3 GGUF setup. [Release notes](CHANGELOG.md)
 
-For your own song, use [plan-music-video.zip](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/plan-music-video.zip) for planning alone or [mv-still-studio-workflow.zip](https://github.com/cityedge/mv-still-studio/releases/download/v3.4.0/mv-still-studio-workflow.zip) to create images in chat as well. In ChatGPT, upload the standalone planner ZIP via **Plugins → Skills → Create → Upload from your computer**, then select the planner with **@**. In Codex, extract the included folder into your workspace’s `.agents/skills/` and start your request with `$plan-music-video`. The planner ships with its own copy of the MIT License. [First project and handoff](GETTING_STARTED.md#english-quick-start)
+For your own song, use [plan-music-video-3.5.0.zip](https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/plan-music-video-3.5.0.zip) for planning alone or [mv-still-studio-workflow-3.5.0.zip](https://github.com/cityedge/mv-still-studio/releases/download/v3.5.0/mv-still-studio-workflow-3.5.0.zip) to create images in chat as well. In ChatGPT, upload the standalone planner ZIP via **Plugins → Skills → Create → Upload from your computer**, then select the planner with **@**. In Codex, extract the included folder into your workspace’s `.agents/skills/` and start your request with `$plan-music-video`. The planner ships with its own copy of the MIT License. [First project and handoff](GETTING_STARTED.md#english-quick-start)
 
 For node and step timings, run **Install_Diagnostics.cmd** after setup, restart Studio, and check **Tools → Generation diagnostics** before your next generation.

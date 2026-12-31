@@ -67,9 +67,10 @@ def collect(studio, c, pid, root, runtime):
         if scene and scene not in row['scenes']: row['scenes'].append(scene)
         if origin: row['origins'].append(origin)
 
+    default = studio.still_settings.model(c)
     for cut in cuts:
         scene = cut['id']
-        fields = json.loads(cut['fields'])
+        fields = studio.still_settings.resolve(json.loads(cut['fields']),default)
         t2v = motion.text_input(cut)
         stills = [] if t2v else [fields]
         flf2v = motion.first_last(cut)

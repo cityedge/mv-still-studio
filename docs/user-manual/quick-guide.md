@@ -2,17 +2,27 @@
 
 [初めてのPCの環境構築](00-installation.md) · [詳細マニュアルの目次](README.md) · [インストールと4秒の試運転](../../GETTING_STARTED.md)
 
-**企画スキルの標準で進める場合**　静止画は「このチャットで作る」、動画はLTX 2.3です。制作プラグインで開始画像と、FLF2Vの終了画像を作り、採用画像を企画担当に渡して動画プロンプトを仕上げます。Studioでは「完成画像セットZIPを開く」から始めます。ZIPを開いても動画モデルは変わらないため、生成前に「生成設定 → 動画生成設定 → プロジェクトの既定モデル」でLTX 2.3を選びます。
+**企画スキルの標準で進める場合**　静止画は「このチャットで作る」、動画はLTX 2.3です。制作プラグインで開始画像と、FLF2Vの終了画像を作り、採用画像を企画担当に渡して動画プロンプトを仕上げます。Studioでは「完成画像セットZIPを開く」から始めます。読み込み結果で「LTX 2.3 · 企画指定」を確認します。設定のない旧ZIPを使う場合は、生成前に「生成設定 → 動画生成設定 → プロジェクトの既定モデル」を確認してください。
 
 **Studioで画像から生成する場合**　以下では企画時に静止画をQwen Image 2.1、動画をLTX 2.5に指定します。まず1カットで「この絵が、この曲に合わせて動く」ところを確かめてから全曲へ広げます。試運転用のカット表で始める場合は、下の「シーンに使う静止画を作る」から同じ操作を試せます。
 
+## 企画で決めた設定を使う
+
+いつも使う設定はStudioで一度変更し、保存しておきます。例えば動画の「前の余裕」を6フレームにしておき、今回の曲だけ別の指定にしたいときは、企画担当に次のように伝えます。
+
+> 今回はStudioで静止画をGPT Image 2.6で作ります。動画はLTX 2.3で、前の余裕は0フレームにしてください。ほかの設定はStudioの初期値を使います。
+
+企画ZIPまたは完成画像セットZIPを初めて読み込むと、この作品には指定した0フレームが反映されます。次の新規作品の初期値は6フレームのままです。旧ZIPなどで指定のない項目にも、作品を作った時点の初期値を使います。
+
+[画像生成設定](03-stills-and-preview.md#作品の既定画像モデル)と[動画生成設定](04-video.md#プロジェクトとシーンのモデル)を確認してから予約します。GPT Image 2.6でStudioから生成する場合は[利用者自身のAPIキーと利用料金の確認](03-stills-and-preview.md#gpt-image-26で生成する)が必要です。ZIPの読み込みではAPIを呼び出しません。
+
 ## 1. スキルに曲を渡す
 
-企画・参照画像・シーン画像をまとめて使う場合は、[3.4.0のRelease](https://github.com/cityedge/mv-still-studio/releases/tag/v3.4.0) にある **mv-still-studio-workflow.zip** を使います。CodexではZIPを展開し、その中の `skills/` にある3つのフォルダーを制作ワークスペースの `.agents/skills/` に置けます。画像を生成する経路にはチャットの画像生成機能が必要です。
+企画・参照画像・シーン画像をまとめて使う場合は、[3.5.0のRelease](https://github.com/cityedge/mv-still-studio/releases/tag/v3.5.0) にある **mv-still-studio-workflow-3.5.0.zip** を使います。CodexではZIPを展開し、その中の `skills/` にある3つのフォルダーを制作ワークスペースの `.agents/skills/` に置けます。画像を生成する経路にはチャットの画像生成機能が必要です。
 
-企画だけを追加する場合は、別添の **`plan-music-video.zip`** を使います。これが曲の企画とカット割りを担当する「MV制作プランナー」です。使うチャットに合わせて、次のどちらかで追加します。
+企画だけを追加する場合は、別添の **`plan-music-video-3.5.0.zip`** を使います。これが曲の企画とカット割りを担当する「MV制作プランナー」です。使うチャットに合わせて、次のどちらかで追加します。
 
-- **ChatGPTで使う**　サイドバーの **Plugins → Skills → Create → Upload from your computer** を開き、`plan-music-video.zip` をそのまま選びます。スキャンが済んだら、新しいチャットの入力欄に `@` を入力し、「MV制作プランナー」または `plan-music-video` を選びます。アップロード項目の有無はワークスペースの設定によります。[ChatGPTのスキル登録手順](https://help.openai.com/en/articles/20001066-skills-in-chatgpt)
+- **ChatGPTで使う**　サイドバーの **Plugins → Skills → Create → Upload from your computer** を開き、`plan-music-video-3.5.0.zip` をそのまま選びます。スキャンが済んだら、新しいチャットの入力欄に `@` を入力し、「MV制作プランナー」または `plan-music-video` を選びます。アップロード項目の有無はワークスペースの設定によります。[ChatGPTのスキル登録手順](https://help.openai.com/en/articles/20001066-skills-in-chatgpt)
 - **Codexで使う**　制作に使う作業フォルダーに `.agents/skills/` を作り、ZIP内の `plan-music-video` フォルダーごとそこに置きます。`.agents/skills/plan-music-video/SKILL.md` が見えれば正しい配置です。その作業フォルダーをCodexで開き、依頼の先頭に `$plan-music-video` を付けます。一覧に出ないときはCodexを再起動してください。[Codexのスキル配置と呼び出し方](https://learn.chatgpt.com/docs/build-skills)
 
 そのスキルを使うチャットに、歌詞、歌詞の発声時刻が入ったSRT、前奏・後奏を含む正確な曲尺を渡します。音源を渡せる場合は添付し、同じ音源を後でStudioにも登録します。例えば、こう頼めます。

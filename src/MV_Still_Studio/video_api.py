@@ -375,6 +375,9 @@ def post(s,h,path,query,raw):
                 updated=video_models.update_bundle(updated,options['ltx_version'],{'options':options})
                 selected=body.get('default_model',options['ltx_version'])
             updated = video_models.select_default(updated,selected)
+            before=video_models.project_defaults(cfg)
+            defaults={k:v for k,v in video_models.project_defaults(updated).items()
+                      if k in body and v!=before.get(k)}
             motion.store_project(c,pid,updated,audio,name)
             if 'url' in body:
                 project_store.set_endpoint("video",body['url'])
@@ -456,6 +459,9 @@ def post(s,h,path,query,raw):
             return {**snap,"detail":row["detail"]}
         else:
             raise ValueError("Unknown motion command")
+    if op=="settings":
+        # Wait for the project transaction to succeed before remembering a change.
+        project_store.remember_video_defaults(defaults)
     return {}
 
 

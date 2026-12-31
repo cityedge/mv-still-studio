@@ -29,7 +29,8 @@ def init(c,root):
     c.execute("INSERT OR IGNORE INTO post_runtime VALUES(1,'')")
     c.execute("CREATE TABLE IF NOT EXISTS post_config(pid TEXT PRIMARY KEY,size TEXT)")
     for table,columns in (
-        ("post_config",(("model",f"TEXT DEFAULT '{upscale.MODEL}'"),("audio_mode","TEXT DEFAULT 'keep'"),("quality","TEXT"),("audio_kbps","INTEGER DEFAULT 256"),("framing","TEXT"))),
+        ("post_config",(("model",f"TEXT DEFAULT '{upscale.MODEL}'"),("audio_mode","TEXT DEFAULT 'keep'"),("quality","TEXT"),("audio_kbps","INTEGER DEFAULT 256"),("framing","TEXT"),
+                        ("kandinsky_fhd","TEXT NOT NULL DEFAULT '2x'"))),
         ("post_jobs",(("kind","TEXT DEFAULT 'clip'"),("cancel_requested","INTEGER DEFAULT 0"),("source_name","TEXT DEFAULT ''"),("started_at","INTEGER"))),
     ):
         existing={r[1] for r in c.execute("PRAGMA table_info("+table+")")}
@@ -80,6 +81,7 @@ def settings(c,pid):
     framing=dict(row).get("framing") if row else "cover"
     result={"executable":exe,"size":json.loads(row["size"]) if row else list(upscale.OUTPUT_SIZES["landscape"][0]),
             "sizes":upscale.SIZES,"model":model,
+            "kandinsky_fhd":dict(row).get("kandinsky_fhd",upscale.DOUBLE) if row else upscale.DOUBLE,
             "framing":upscale.resolve_framing(model,framing),"framing_by_model":framing is None,
             **delivery_settings(c,pid), "models":[],
             "server":project_store.endpoint_settings(project_store.MANAGER.runtime if project_store.MANAGER else {})["default"]}
@@ -115,10 +117,11 @@ def settings(c,pid):
 def configure(c,pid,body):
     size=body["size"]
     model=body.get("model",upscale.MODEL)
-    framing=body.get("framing")
-    if "framing" not in body:
-        saved=c.execute("SELECT framing FROM post_config WHERE pid=?",(pid,)).fetchone()
-        framing=saved[0] if saved else None
+    saved=c.execute("SELECT framing,kandinsky_fhd FROM post_config WHERE pid=?",(pid,)).fetchone()
+    framing=body.get("framing",saved[0] if saved else None)
+    fhd=body.get("kandinsky_fhd",saved[1] if saved else upscale.DOUBLE)
+    if fhd not in (upscale.DOUBLE,"2.25x"):
+        raise ValueError("KandinskyのフルHD方式を確認してください / Invalid Kandinsky Full HD mode")
     upscale.resolve_framing(model,framing)
     if isinstance(size,str) and size in upscale.FACTORS:
         if size!=upscale.DOUBLE and model!=kandinsky_sr.MODEL:
@@ -138,8 +141,20 @@ def configure(c,pid,body):
             project_store.MANAGER.persist_runtime()
     elif model not in upscale.REMOTE:
         c.execute("UPDATE post_runtime SET executable=? WHERE id=1",(exe,))
-    c.execute("INSERT OR REPLACE INTO post_config(pid,size,model,quality,audio_mode,audio_kbps,framing) VALUES(?,?,?,?,?,?,?)",
-              (pid,json.dumps(size),model,json.dumps(delivery["quality"]),delivery["audio_mode"],delivery["audio_kbps"],framing))
+    c.execute("INSERT OR REPLACE INTO post_config(pid,size,model,quality,audio_mode,audio_kbps,framing,kandinsky_fhd) VALUES(?,?,?,?,?,?,?,?)",
+              (pid,json.dumps(size),model,json.dumps(delivery["quality"]),delivery["audio_mode"],delivery["audio_kbps"],framing,fhd))
+
+
+def kandinsky_scale(config):
+    # Resolve once at reservation. Explicit factors take precedence even if the result is Full HD.
+    if config["model"]!=kandinsky_sr.MODEL:
+        return None
+    size=config["size"]
+    if isinstance(size,str):
+        return upscale.FACTORS[size]
+    if tuple(size) in ((1920,1080),(1080,1920)):
+        return upscale.FACTORS[config["kandinsky_fhd"]]
+    return None
 
 
 def source_candidate(c,pid,cut,root,source=None):
@@ -238,7 +253,7 @@ def enqueue(s,c,pid,entries):
     config=settings(c,pid)
     engine=None
     checked_contain=False
-    scale=upscale.FACTORS.get(config["size"]) if isinstance(config["size"],str) else None
+    scale=kandinsky_scale(config)
     cfg,audio,_=video_format.read_project(c,pid)
     if not isinstance(entries,list) or not entries:
         raise ValueError("2パス動画のあるシーンを選択してください / Select scenes with final clips")
@@ -402,7 +417,7 @@ def decorate(c,pid,cuts,root):
             "source_available":bool(parent and any(x['job']==row['source'] and x['status']=='done' for x in cut['clips'])
                                     and external_media.candidate_path(root,"videos",row['source']+".mp4",parent).is_file()),
             "detail":row["detail"],"elapsed_ms":row["elapsed_ms"],"size":snap["size"],"model":snap.get("model",upscale.MODEL),
-            "framing":upscale.job_framing(snap),
+            "framing":upscale.job_framing(snap),"scale":snap.get("scale"),
             "quality":snap.get("quality",DEFAULT_QUALITY),
             "missing_file":missing_file,"short":boundary_timing.insufficient(row) or boundary_timing.truncated_extension(snap),
             "stale":missing_file or boundary_timing.insufficient(row) or not parent or timing_changed(parent,snap,original,cfg,audio)})
@@ -440,7 +455,8 @@ def enqueue_file(s,c,body):
     source=file_source(body["path"])
     source_name=source.name;ctx=project_store.current()
     config=settings(c,"")
-    spec=upscale.parameters(source,config["size"],model=config["model"],framing=config["framing"])
+    spec=upscale.parameters(source,config["size"],model=config["model"],framing=config["framing"],
+                            native_scale=kandinsky_scale(config))
     engine=engine_settings(config,spec.get("framing")=="contain")
     snap={**spec,**engine,"source_sha256":upscale.digest(source),"audio_mode":config["audio_mode"]}
     if config["audio_mode"]=="aac":
@@ -473,7 +489,7 @@ def file_state(c):
                      "detail":row["detail"],"elapsed_ms":row["elapsed_ms"],"size":snap["size"],
                      "started_at":row["started_at"] if "started_at" in row.keys() else None,
                      "model":snap.get("model",upscale.MODEL),"audio_mode":snap.get("audio_mode","keep"),
-                     "framing":upscale.job_framing(snap),
+                     "framing":upscale.job_framing(snap),"scale":snap.get("scale"),
                      "quality":snap.get("quality",DEFAULT_QUALITY),"audio_kbps":snap.get("audio_kbps",256),
                      "cancel_requested":bool(row["cancel_requested"]),"result":json.loads(row["result"])})
     return {"config":settings(c,""),"jobs":jobs}

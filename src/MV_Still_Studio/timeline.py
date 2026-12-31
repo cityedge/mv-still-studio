@@ -189,7 +189,7 @@ def apply(c,pid,cues,path,revision,mapping):
             if cid in ids:
                 cid += "_"+uuid.uuid4().hex[:8]
             ids.add(cid)
-            f = {"cut_id":cid,"image_method":"direct","image_profile":"qwen-original-t2i","image_prompt":""}
+            f = {"cut_id":cid,"image_method":"direct","image_profile":"project","image_prompt":""}
             c.execute("INSERT INTO cuts(pid,id,fields,bindings,prompt_defaults,ord) VALUES(?,?,?,'null',?,?)",
                       (pid,cid,json.dumps(f),json.dumps({"image_prompt":"","image_edit_prompt":""}),i))
         else:
@@ -259,7 +259,7 @@ def save_cutin(s, pid, body, *, on_create=None):
                                 (pid, f"KI{order:02d}")).fetchone():
                     order += 1
                 cid = f"KI{order:02d}"
-                fields = dict(cut_id=cid, order=str(order), image_profile="qwen21-comfy",
+                fields = dict(cut_id=cid, order=str(order), image_profile="project",
                               image_method="direct", image_prompt="", video_prompt="")
             else:
                 row = s.record(c,pid,cid)

@@ -44,7 +44,7 @@ def planning_rows(s, archive, prefix, main, *, completed=False):
             raise ValueError(f"{cid}: 入力方式と採用画像が不一致 / Incompatible selected images")
         row.setdefault("shot_ja","")
         row.setdefault("image_method","direct")
-        row.setdefault("image_profile","qwen21-comfy")
+        row["image_profile"] = row.get("image_profile") or s.still_settings.INHERIT
         row.update(cutin_ms=int(ms), lip_sync="none")
     return rows
 

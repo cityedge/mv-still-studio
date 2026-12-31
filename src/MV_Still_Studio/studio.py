@@ -26,6 +26,7 @@ import prompt_enhancer
 import mimetypes
 import external_media
 import gpt_image
+import still_settings
 import media
 import time
 import motion
@@ -48,7 +49,7 @@ EVENT = threading.Event()
 # Only the serial generation worker writes these. Keep the newest fields for
 # each job if SQLite is busy, including its ticket or completed output.
 _pending_job_updates = {}
-CONFIG_IDS = {comfy.QWEN21: 1, comfy.ORIGINAL: 2, comfy.HIDREAM: 3, comfy.ANIMA: 4}
+CONFIG_IDS = still_settings.CONFIG_IDS
 METHODS = {"direct","with_reference","add_subject","replace_subject"}
 TWO = {"add_subject","replace_subject"}
 IMAGE_FIELDS = ("image_method","image_prompt","image_edit_prompt","image_profile","image_bindings","image_controls","reference_assets")
@@ -214,21 +215,24 @@ END_COLUMNS = ("end_image_prompt", "end_image_method", "end_image_profile", "end
 
 
 def end_renderer(method, explicit, first):
-    if explicit:
+    if explicit and explicit != still_settings.AUTO:
         return explicit
     if method == "start" and first != gpt_image.PROFILE:
         return comfy.QWEN21
-    return first or comfy.QWEN21
+    return first if first and first!="generic-image" else comfy.QWEN21
 
 
 def imported_end_settings(row, *, completed=False):
     cid = row["cut_id"]
     method = row.get("end_image_method") or "start"
-    profile = end_renderer(method, row.get("end_image_profile"), row.get("image_profile"))
+    explicit = row.get("end_image_profile")
+    profile = (still_settings.AUTO if explicit==still_settings.AUTO or
+               (not explicit and row.get("image_profile")==still_settings.INHERIT)
+               else end_renderer(method,explicit,row.get("image_profile")))
     prompt = row.get("end_image_prompt", "")
     if not prompt.strip() and not completed:
         raise ValueError(cid+"：FLF2Vの終了画像プロンプトが空です / Missing end_image_prompt")
-    if method == "start" and profile not in (comfy.QWEN21, gpt_image.PROFILE):
+    if method == "start" and profile not in (comfy.QWEN21, gpt_image.PROFILE,still_settings.AUTO):
         raise ValueError(cid+"：開始画像からの編集はQwen Image 2.1またはGPT Imageです / Use Qwen Image 2.1 or GPT Image for start-frame edits")
     try:
         refs = json.loads(row.get("end_reference_assets") or "[]")
@@ -311,7 +315,7 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,com
     for row in rows:
         cid=row["cut_id"]
         old=c.execute("SELECT * FROM cuts WHERE pid=? AND id=?",(pid,cid)).fetchone()
-        f=json.loads(old["fields"]) if old else {"image_method":"direct","image_profile":"qwen21-comfy"}
+        f=json.loads(old["fields"]) if old else {"image_method":"direct","image_profile":still_settings.INHERIT}
         if from_import and not new_cutin:
             if {"cutin_ms","cutin_plan","cutin_draft","cutin_range"} & row.keys():
                 raise ValueError(cid+"：カットインの追加は企画ZIPを使用 / Use a planning ZIP to add cut-ins")
@@ -330,6 +334,8 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,com
             raise ValueError(cid+"：まずSRTにシーンを追加 / Add the scene via SRT first")
         f.pop("video_msr_reference",None)
         f.update({k:v for k,v in row.items() if k not in ("aspect_ratio","video_input_mode","video_msr_reference",*END_COLUMNS)})
+        if not old and not f.get("image_profile"):
+            f["image_profile"]=still_settings.INHERIT
         if video_changed and "video_source_image" not in row:
             f["video_source_image"] = ""
         if cid in active_timeline:
@@ -359,7 +365,7 @@ def merge(c,pid,rows,*,from_import=True,initialize_canvas=True,preview=False,com
                   flf2v=excluded.flf2v,input_mode_set=MAX(cuts.input_mode_set,excluded.input_mode_set)""",
                   (pid,cid,order,dump(f),bindings,dump(defaults),int(t2v),int(flf),int(mode_set)))
         if initialize_mode and flf:
-            end = imported_end_settings(row, completed=completed)
+            end = imported_end_settings({**row,"image_profile":f.get("image_profile")}, completed=completed)
             c.execute("UPDATE cuts SET end_settings=? WHERE pid=? AND id=?", (dump(end),pid,cid))
         if from_import and "video_msr_reference" in row:
             name = row["video_msr_reference"]
@@ -440,6 +446,30 @@ def anima_registry_path():
     return root / "anima_loras.json"
 
 
+def still_warnings(c,pid):
+    default=still_settings.model(c)
+    refs=[r[0] for r in c.execute("SELECT name FROM refs WHERE pid=?",(pid,))]
+    warnings=[]
+    for row in c.execute("SELECT * FROM cuts WHERE pid=? AND archived=0 ORDER BY ord",(pid,)):
+        if motion.text_input(row):
+            continue
+        f=still_settings.resolve(json.loads(row["fields"]),default)
+        first=f.get("image_profile")
+        assigned=json.loads(row["bindings"])
+        names=guess_bindings(f,refs) if assigned is None else assigned
+        issue=still_settings.incompatible(first,f.get("image_method"),len(names))
+        if issue:
+            warnings.append(row["id"]+" · 開始 / Start · "+issue)
+        if motion.first_last(row):
+            end=prompt_enhancer.scene_value(row,"end_settings") or {}
+            source=end.get("source","start")
+            issue=still_settings.incompatible(end_renderer(source,end.get("profile"),first),
+                                              source,len(end.get("refs",[]))) if source!="start" else ""
+            if issue:
+                warnings.append(row["id"]+" · 終了 / End · "+issue)
+    return warnings
+
+
 def state(c,pid):
     projects=[dict(r) for r in c.execute("SELECT * FROM projects ORDER BY rowid")]
     if not pid and projects:pid=projects[-1]["id"]
@@ -488,7 +518,7 @@ def state(c,pid):
     workflow_sizes = {p: [cfg.get("workflow_settings", {}).get("values", {}).get("6." + axis,
                           comfy.TEMPLATES[p]["6"]["inputs"][axis]) for axis in ("width", "height")]
                       for p, cfg in configs.items()}
-    result={"gpt":{"preset":gpt_image.preset(c)},"video":video,"projects":projects,"pid":pid,"cuts":cuts,"cutins":cutins,"refs":list(refs),"config":configs[comfy.QWEN21],"configs":configs,
+    result={"image_default":still_settings.model(c),"gpt":{"preset":gpt_image.preset(c)},"video":video,"projects":projects,"pid":pid,"cuts":cuts,"cutins":cutins,"refs":list(refs),"config":configs[comfy.QWEN21],"configs":configs,
             "workflow_sizes":workflow_sizes,"anima_loras":comfy.anima.registry(anima_registry_path()),
             "enhancer_presets":{comfy.ANIMA: comfy.anima.ENHANCER["presets"], comfy.QWEN21: prompt_enhancer.QWEN["presets"],
                                 "ltx25": prompt_enhancer.LTX["presets"]}}
@@ -519,6 +549,7 @@ def state(c,pid):
 
 
 def image_requests(c, pid, ids, body, update=None):
+    default=still_settings.model(c)
     role = body.get("role", "batch")
     if role not in ("batch", "start", "end"):
         raise ValueError("Invalid still role")
@@ -531,6 +562,9 @@ def image_requests(c, pid, ids, body, update=None):
         fields = json.loads(row["fields"])
         if update:
             fields.update(update["fields"])
+            if "refs" in update:
+                row = {**dict(row),"bindings":dump(update["refs"])}
+        fields=still_settings.resolve(fields,default)
         if role != "end":
             yield cid, row, fields, "start", False
         if role == "end" or (role == "batch" and motion.first_last(row)):
@@ -737,6 +771,13 @@ def preflight(body):
             roles.append((cid,role,from_start))
             key = (cid,role) if role=="end" else cid
             profile = renderer_for(f)
+            if profile in (comfy.ANIMA,comfy.ORIGINAL,gpt_image.PROFILE):
+                assigned=json.loads(row["bindings"])
+                if assigned is None and f["image_method"]=="with_reference" and not from_start:
+                    assigned=guess_bindings(f,[r[0] for r in c.execute("SELECT name FROM refs WHERE pid=?",(pid,))])
+                issue=still_settings.incompatible(profile,f["image_method"],len(assigned or []))
+                if issue:
+                    raise ValueError(cid+" · "+role+" · "+issue)
             if profile not in configs:
                 configs[profile] = render_config(c,profile,still_size)
             if profile == comfy.QWEN21:
@@ -777,12 +818,12 @@ def preflight(body):
 def validate_end_settings(settings):
     if not isinstance(settings,dict) or settings.get("source") not in ("start","direct","with_reference"):
         raise ValueError("終了画像の方式を選択 / Select a last-frame method")
-    if settings.get("profile") not in (*CONFIG_IDS,gpt_image.PROFILE) or not isinstance(settings.get("prompt"),str):
+    if settings.get("profile") not in (*CONFIG_IDS,gpt_image.PROFILE,still_settings.AUTO) or not isinstance(settings.get("prompt"),str):
         raise ValueError("終了画像のモデル・プロンプトを確認 / Check last-frame settings")
     refs=settings.get("refs",[])
     if not isinstance(refs,list) or not all(isinstance(name,str) for name in refs):
         raise ValueError("Invalid reference list")
-    if settings["source"]=="start" and settings["profile"] not in (comfy.QWEN21,gpt_image.PROFILE):
+    if settings["source"]=="start" and settings["profile"] not in (comfy.QWEN21,gpt_image.PROFILE,still_settings.AUTO):
         raise ValueError("開始画像からの編集はQwen Image 2.1またはGPT Imageです / Use Qwen Image 2.1 or GPT Image for start-frame edits")
     if settings["source"]=="with_reference":
         if settings["profile"]==comfy.ORIGINAL:
@@ -1030,13 +1071,14 @@ def choose_latest(c,pid,cutins=False,*,report=None):
 
 def export_project(c,pid):
     project(c,pid)
+    default=still_settings.model(c)
     cut_plan.require_linked(c,pid)
     cfg = motion.project(c,pid)[0]
     rows=[]; extras=[]; files=[]; log=[]
     for cut in c.execute("""SELECT * FROM cuts WHERE pid=? AND archived=0 AND
                         (json_extract(fields,'$.cutin_ms') IS NULL OR json_extract(fields,'$.cutin_plan') IS NOT NULL)
                         ORDER BY ord,id""",(pid,)):
-        f=json.loads(cut["fields"])
+        f=still_settings.resolve(json.loads(cut["fields"]),default)
         is_insert="cutin_ms" in f
         if is_insert:
             for k in ("order","cutin_plan","cutin_draft","cutin_range"):
@@ -1089,7 +1131,7 @@ def export_project(c,pid):
                 f["video_source_image"]=out
         if cfg.get("cut_aspect_ratio"):
             f["aspect_ratio"] = cfg["cut_aspect_ratio"]
-        (extras if is_insert else rows).append(f)
+        (extras if is_insert else rows).append(still_settings.resolve(f,default))
     if not files and not any(f.get("video_input_mode")=="t2v" for f in rows+extras):
         raise ValueError("採用した画像がありません / No chosen stills")
     def csv_bytes(items):
@@ -1124,6 +1166,7 @@ def export_project(c,pid):
                       "images":images,
                       "canvas":{"aspect_ratio":cfg.get("cut_aspect_ratio"), "still_size":cfg.get("still_size"),
                                 "video_size":list(video_format.project_size(cfg))},
+                      "image_generation":{"default_model":default},
                       "video_generation":video_models.handoff(c,pid,cfg)}
             z.writestr("project_context.json",json.dumps(manifest,ensure_ascii=False,indent=2))
     return outbuf.getvalue()
@@ -1492,7 +1535,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=="/api/generate":
                 # Reject an offline or mismatched server before creating an entire batch of failed takes.
                 verified_configs = preflight(body)
+            remember=u.path in ("/api/image-default","/api/gpt-settings","/api/qwen-enhancer","/api/anima-defaults")
             with db() as c:
+                if remember:
+                    before=still_settings.preferences(c)
                 if u.path=="/api/project":
                     pid=uid();name=body["name"].strip()
                     if not name:raise ValueError("プロジェクト名 / Project name")
@@ -1512,6 +1558,12 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("サイズが変更されています。設定を開き直してください / Size changed. Reopen settings.")
                     cfg.update(still_size=size, still_size_manual=True)
                     motion.store_project(c,pid,cfg,audio,name)
+                elif u.path=="/api/image-default":
+                    pid=project(c,body["pid"])
+                    if body.get("original")!=before["default_model"]:
+                        raise ValueError("画像設定を開き直してください / Reopen image settings")
+                    still_settings.apply(c,still_settings.validate({"default_model":body["model"]}))
+                    res={"warnings":still_warnings(c,pid)}
                 elif u.path=="/api/gpt-settings":
                     pid=project(c,body["pid"])
                     if body.get("original")!=gpt_image.preset(c) or body.get("preset") not in gpt_image.PRESETS:
@@ -1566,6 +1618,10 @@ class Handler(BaseHTTPRequestHandler):
                     c.execute("UPDATE clips SET status='cancelled' WHERE pid=? AND status='queued'",(body["pid"],))
                     c.execute("UPDATE takes SET status='cancelled' WHERE pid=? AND status='queued'",(body["pid"],))
                 else:raise ValueError("Unknown API")
+                if remember:
+                    changes={k:v for k,v in still_settings.preferences(c).items() if v!=before[k]}
+            if remember:
+                project_store.remember_defaults("image_defaults",changes)
             EVENT.set();self.answer(res)
         except gpt_image.Quote as e:
             self.answer({"gpt_quote":e.args[0]})

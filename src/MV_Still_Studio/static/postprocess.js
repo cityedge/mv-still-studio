@@ -65,6 +65,33 @@ function upscaleSizeField(panel,cfg,title,model) {
 function upscaleSizeValue(select) {
   return select.value.endsWith("x")?select.value:select.value.split("x").map(Number);
 }
+function kandinskyFhdField(panel,cfg,model,size) {
+  const title=tr("KandinskyのフルHD方式","Kandinsky Full HD mode");
+  const select=field(panel,title,"","select");
+  select.setAttribute("aria-label",title);
+  select.append(option("2x",tr("高速 · 2倍 → フルHD","Fast · 2× → Full HD")),
+    option("2.25x",tr("従来 · 2.25倍 → フルHD","Original · 2.25× → Full HD")));
+  select.value=cfg.kandinsky_fhd||"2x";
+  select.parentElement.append(el("small","info",tr(
+    "896×512の素材では、2倍は少し拡大、2.25倍は少し縮小して仕上げます。",
+    "For an 896×512 source, the final resize enlarges the 2× result slightly and reduces the 2.25× result.")));
+  function update(){
+    const visible=model.value==="kandinsky-vsr-fast"&&["1920x1080","1080x1920"].includes(size.value);
+    select.parentElement.style.display=visible?"":"none";
+    select.disabled=!visible;
+  }
+  model.addEventListener("change",update);
+  size.addEventListener("change",update);
+  update();
+  return ()=>select.disabled?{}:{kandinsky_fhd:select.value};
+}
+function upscaleModelLabel(job) {
+  if(job.model!=="kandinsky-vsr-fast"||!job.scale)return job.model;
+  const fhd=["1920x1080","1080x1920"].includes(job.size.join("x"));
+  const mode=fhd && job.scale===2?tr("（高速）"," (fast)"):
+    fhd && job.scale===2.25?tr("（従来）"," (original)"):"";
+  return "Kandinsky · "+job.scale+tr("倍","×")+mode;
+}
 function upscaleRuntime(panel,cfg,model) {
   const exe=field(panel,tr("Real-ESRGAN実行ファイル（空欄で標準）","Real-ESRGAN executable (blank for default)"),cfg.executable);
   const info=el("p","info"),guide=el("a","",tr("モデル配置・導入ガイド","Model placement and installation guide"));
@@ -156,12 +183,13 @@ function upscaleDialog(entries=null,adoptedOnly=false) {
   const model=upscaleModelField(p,cfg);
   p.append(el("p","info","H.264 · "+state.video.cfg.fps+" fps"));
   const size=upscaleSizeField(p,cfg,tr("MVの出力サイズ","MV output size"),model);
+  const fhd=kandinskyFhdField(p,cfg,model,size);
   const framing=upscaleFraming(p,cfg,model);
   p.append(el("p","info",tr("取り込み動画はタイムラインの尺・FPSに合わせます。",
     "Imported clips follow the timeline duration and FPS.")));
   const quality=videoQualityFields(p,cfg);
   const exe=upscaleRuntime(p,cfg,model);
-  const save=async()=>V("post-settings",{...quality.read(),size:upscaleSizeValue(size),framing:framing(),executable:exe.value,model:model.value});
+  const save=async()=>V("post-settings",{...quality.read(),...fhd(),size:upscaleSizeValue(size),framing:framing(),executable:exe.value,model:model.value});
   const queue=async items=>{
     await save();const result=await V("post-enqueue",{entries:items});
     changeView("video");await refresh(true);closeDlg();toast(result.count+tr("件の超解像を予約"," upscales queued"));
@@ -188,7 +216,7 @@ function upscaleDialog(entries=null,adoptedOnly=false) {
 }
 function upscaleDetails(s,x) {
   const p=openDlg(s.id+" · "+tr("超解像と元動画","Upscaled and original"));
-  if(x.size)p.append(el("p","info",[x.model,x.size.join("×"),framingLabel(x.framing),qualitySummary(x.quality)].join(" · ")));
+  if(x.size)p.append(el("p","info",[upscaleModelLabel(x),x.size.join("×"),framingLabel(x.framing),qualitySummary(x.quality)].join(" · ")));
   if(x.status==="done") {
       if(x.missing_file) p.append(el("p","warn",tr("超解像MP4が見つかりません。","The upscaled MP4 is missing.")));
       else {
@@ -222,7 +250,7 @@ function upscaleCard(s,x,strip,simple=false) {
   } else box.append(el("p",x.status==="failed"?"warn":"info",x.detail||t(x.status)));
   box.append(el("small","",tr("超解像","Upscaled")+" · "+x.size.join("×")+(x.framing&&x.framing!=="same"?" · "+framingLabel(x.framing):"")));
   if(x.status!=="done")box.append(btn(tr("詳細","Details"),inspect));
-  if(x.model) box.append(el("small","",x.model));
+  if(x.model) box.append(el("small","",upscaleModelLabel(x)));
   if(x.elapsed_ms!=null) box.append(el("small","",(x.elapsed_ms/1000).toFixed(1)+tr("秒"," s")));
   if(x.missing_file) box.append(el("small","warn",tr("超解像MP4が見つかりません","Upscaled MP4 missing")));
   else if(x.short)box.append(el("small","warn",tr("尺不足・要再生成","Too short · regenerate")));
@@ -285,6 +313,7 @@ async function fileUpscaleDialog() {
     "Choosing a file copies it into Studio. An absolute path avoids this copy for large MVs.")));
   const model=upscaleModelField(p,cfg);
   const size=upscaleSizeField(p,cfg,tr("出力サイズ","Output size"),model);
+  const fhd=kandinskyFhdField(p,cfg,model,size);
   const framing=upscaleFraming(p,cfg,model);
   const segmentHint=el("p","info",tr("動画を区間ごとにComfyUIへ転送します。中断後は履歴から再開できます。","Video is uploaded to ComfyUI in segments. Resume an interrupted job from its history."));
   p.append(segmentHint);
@@ -309,7 +338,7 @@ async function fileUpscaleDialog() {
       const audioInfo=job.result?.audio_codec||job.audio_mode;
       const label=({none:tr("映像のみ","Video only"),keep:tr("音声自動","Auto audio"),
         copy:tr("原音源コピー","Audio copy"),aac:"AAC "+(job.audio_kbps||256)+" kbps"})[audioInfo];
-      block.append(el("strong","",job.name),el("p","info",[job.model,job.size.join("×"),framingLabel(job.framing),qualitySummary(job.quality),label].join(" · ")));
+      block.append(el("strong","",job.name),el("p","info",[upscaleModelLabel(job),job.size.join("×"),framingLabel(job.framing),qualitySummary(job.quality),label].join(" · ")));
       const status={queued:tr("待機中","Queued"),running:tr("処理中","Processing"),done:tr("完了","Done"),failed:tr("失敗","Failed"),cancelled:tr("中止","Cancelled")};
       if (job.status==="running"||job.status==="queued") {
         const progress=el("div");
@@ -338,7 +367,7 @@ async function fileUpscaleDialog() {
     }
   }
   actions(p,btn(tr("超解像を開始","Start upscaling"),async()=>{
-    await V("file-post-settings",{...quality.read(),...audio(),size:upscaleSizeValue(size),framing:framing(),model:model.value,executable:exe.value});
+    await V("file-post-settings",{...quality.read(),...audio(),...fhd(),size:upscaleSizeValue(size),framing:framing(),model:model.value,executable:exe.value});
     fileUpscaleInput=input.value;
     await V("file-post-enqueue",{path:input.value});await update();toast(tr("超解像を予約しました","Upscaling queued"));
   },"primary"));

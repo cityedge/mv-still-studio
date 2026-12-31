@@ -830,6 +830,7 @@ def adopted_image_fields(row):
 def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=False):
     """Preview uses a disposable database. Apply uses the caller's project transaction."""
     import cutins
+    import still_settings
     cut_plan.require_linked(c,pid)
     from PIL import Image
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -842,6 +843,7 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=Fa
         completed=not initial and prefix+"choices.json" in z.NameToInfo
         rows=s.parse_input(z.read(files[0]).decode("utf-8-sig"),completed=completed)
         extras=cutins.planning_rows(s,z,prefix,rows,completed=completed)
+        settings,image_settings=video_models.planning_settings(z,prefix,rows+extras)
         choices = bundle_choices(z, prefix, rows+extras, s.MAX_SEED)
         def count(table,condition="1"):
             return c.execute(f"SELECT count(*) FROM {table} WHERE pid=? AND {condition}",(pid,)).fetchone()[0]
@@ -853,6 +855,13 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=Fa
                  "videos":count("clips",live), "upscales":count("post_jobs",live+" AND kind='clip'")}
         replacing=bool(current["scenes"])
         supplement=initial and replacing
+        ready=timeline.production_scene_ids(c,pid) if supplement else set()
+        has_timeline=supplement and bool(timeline.load(c,pid)[2])
+        srt_only=has_timeline and not ready
+        # Project defaults belong to the first plan, not to subsequent supplements
+        # or a destructive replacement of the main sheet in an existing project.
+        apply_settings=((settings is not None or image_settings is not None) and (not replacing or srt_only)
+                        and not count("cuts","video_model<>'' OR json_extract(fields,'$.cutin_ms') IS NOT NULL"))
         images=[(r,field,r[field]) for r in rows+extras for field in adopted_image_fields(r) if r.get(field)]
         if initial and images:
             raise ValueError("採用画像を含むZIPは「完成画像セットZIPを開く」で読み込めます / Use Open cut bundle ZIP for adopted stills")
@@ -885,8 +894,15 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=Fa
         planned=rows
         if supplement:
             # Fill untouched cues if the SRT was imported before the planning ZIP.
-            ready=timeline.production_scene_ids(c,pid)
-            planned=[r for r in rows if r["cut_id"] not in ready] if timeline.load(c,pid)[2] else []
+            planned=[r for r in rows if r["cut_id"] not in ready] if has_timeline else []
+        if apply_settings and image_settings is not None:
+            still_settings.apply(c,image_settings)
+        if apply_settings and settings is not None:
+            cfg,audio,name=project(c,pid)
+            if "default_model" in settings:
+                cfg=video_models.select_default(cfg,settings["default_model"])
+            cfg.update({k:settings[k] for k in video_models.DEFAULT_KEYS if k in settings and k!="default_model"})
+            store_project(c,pid,cfg,audio,name)
         if planned:
             if initial:
                 names={r[0] for r in c.execute("SELECT name FROM refs WHERE pid=?",(pid,))}
@@ -895,7 +911,7 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=Fa
                         for name in json.loads(row.get("end_reference_assets") or "[]"):
                             if name not in names:
                                 raise ValueError(f"{row['cut_id']}：終了画像の参照素材がありません / Missing last-frame reference: {name}")
-            s.merge(c,pid,planned,initialize_canvas=not replacing,preview=preview,completed=completed)
+            s.merge(c,pid,planned,initialize_canvas=not replacing or apply_settings,preview=preview,completed=completed)
         details={}
         if extras:
             info=cutins.register_planned(s,c,pid,extras,preview=preview,completed=completed,initial=initial)
@@ -908,7 +924,7 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=Fa
                     if row["cut_id"] in keep:
                         continue
                     if (row["video_input_mode"]!="t2v" and row["image_method"]!="direct"
-                            and row["image_profile"] in s.CONFIG_IDS and not s.guess_bindings(row,refs)):
+                            and row["image_profile"] in (*still_settings.MODELS,still_settings.INHERIT) and not s.guess_bindings(row,refs)):
                         raise ValueError(f"{row['cut_id']}：開始画像の参照先を確認 / Missing start-frame reference")
                     required=json.loads(row.get("end_reference_assets") or "[]") if row["video_input_mode"]=="flf2v" else []
                     if row.get("video_msr_reference"):
@@ -916,6 +932,20 @@ def bundle(s,c,pid,raw,*,preview=False,confirmation=None,created=None,initial=Fa
                     for name in required:
                         if name not in refs:
                             raise ValueError(f"{row['cut_id']}：参照素材がありません / Missing reference: {name}")
+        if image_settings is not None:
+            prefs=still_settings.preferences(c)
+            details["image_settings"]={"applied":apply_settings,"specified":list(image_settings),
+                "source":image_settings.get("source"), "warnings":s.still_warnings(c,pid),
+                "values":{k:prefs[k] for k in ("default_model","qwen_enhancer","anima_adapter","anima_enhancer","gpt_preset")}}
+        if settings is not None:
+            overrides={}
+            if apply_settings:
+                for cid,scene in settings.get("scenes",{}).items():
+                    video_models.save_scene(c,pid,cid,scene["override"],"")
+                    overrides[cid]=scene["override"]
+            details["video_settings"]={"applied":apply_settings, "scenes":overrides,
+                "specified":[k for k in video_models.DEFAULT_KEYS if k in settings],
+                "values":video_models.project_defaults(project(c,pid)[0])}
         for f,field,name in images:
             member=prefix+name.replace("\\","/")
             if member not in z.NameToInfo:

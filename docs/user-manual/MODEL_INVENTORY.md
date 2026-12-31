@@ -10,7 +10,7 @@
 
 | 構成 | 対象 |
 | --- | --- |
-| 最小構成 | 別配布の制作スキル `plan-music-video.zip`、Studio用PythonとPillow、FFmpeg／ffprobe、同じPCのComfyUI、Qwen Image 2.1 INT8の3本、LTX 2.5 INT8の5本、VideoHelperSuiteとStudio用LTXノード。第2パスの仕上げまで含む |
+| 最小構成 | 別配布の制作スキル `plan-music-video-3.5.0.zip`、Studio用PythonとPillow、FFmpeg／ffprobe、同じPCのComfyUI、Qwen Image 2.1 INT8の3本、LTX 2.5 INT8の5本、VideoHelperSuiteとStudio用LTXノード。第2パスの仕上げまで含む |
 | 標準 | 最小構成にMSR、顔補修、Demucs、Real-ESRGANとKandinsky高速版の両方を追加。最小構成の重みを共用 |
 | 任意 | LTX 2.3、初代Qwen Image Lightning、Anima、HiDream、QwenのGGUF構成、詳細な生成診断 |
 

@@ -159,6 +159,72 @@ function cutinImportSummary(data){
   return tr("カットイン追加 ","Cut-ins added ")+group.added.length+
     (group.filled.length?tr(" · 採用画像を反映 "," · Stills applied ")+group.filled.length:"")+kept;
 }
+function bundleImageSummary(p,result){
+  const image=result.image_settings;
+  if(!image)return;
+  p.append(el("h3","",t("imageSettings")));
+  if(!image.applied){
+    p.append(el("p","info",tr("制作中の作品の設定を維持しました。","Kept existing project settings.")));
+  }else{
+    const v=image.values;
+    const sources={chat:tr("このチャット","Chat"),studio:"Studio",external:tr("外部","External")};
+    if(image.source)p.append(el("p","info",tr("企画時の画像作成先　","Planned image source · ")+sources[image.source]));
+    function detail(key,label,value,model){
+      const planned=image.specified.includes(key);
+      if(!planned&&model&&v.default_model!==model)return;
+      const source=planned?tr("企画指定","Plan"):tr("作品の初期値","Project default");
+      p.append(el("div","",label+"　"+value+" · "+source));
+    }
+    const enhancer=tr("エンハンサー","Enhancer");
+    detail("default_model",tr("Studioでの生成先","Studio model"),profileName(v.default_model));
+    detail("qwen_enhancer","Qwen Image 2.1 "+enhancer,enhancerName(QWEN21,v.qwen_enhancer.preset),QWEN21);
+    detail("anima_enhancer","Anima "+enhancer,enhancerName(ANIMA,v.anima_enhancer.preset),ANIMA);
+    detail("anima_adapter",tr("Animaの参照","Anima reference"),v.anima_adapter==="snapref"?"SnapRef":"Ref-Adapter v2",ANIMA);
+    const [model,quality]=v.gpt_preset.split("-");
+    detail("gpt_preset","GPT Image 2.6",gptName("-"+model,quality),GPT_IMAGE);
+  }
+  for(const message of image.warnings)p.append(el("p","bad",message));
+  p.append(btn(t("imageSettings"),()=>settings()));
+}
+function bundleVideoSummary(p,result){
+  bundleImageSummary(p,result);
+  const settings=result.video_settings;
+  if(!settings)return;
+  if(!settings.applied){
+    p.append(el("p","info",tr("制作中の作品のため、ZIPの動画生成設定は適用せず、作品の設定を維持しました。",
+      "Kept the existing project's video settings. The ZIP settings were skipped.")));
+    return;
+  }
+  const {values:v,specified,scenes}=settings;
+  p.append(el("h3","",tr("動画生成設定","Video generation settings")));
+  const rows=[
+    ["default_model",tr("モデル","Model"),"LTX "+v.default_model],
+    ["default_finish",tr("完成方式","Final method"),finishLabel(v.default_finish)],
+    ["fps","FPS",v.fps],
+    ["pre_frames",tr("前の余裕","Pre-roll frames"),v.pre_frames],
+    ["tail_loss_frames",tr("後の余裕","Tail frames"),v.tail_loss_frames],
+    ["ltx_enhancer",tr("エンハンサー","Enhancer"),enhancerName("ltx25",v.ltx_enhancer.preset)]
+  ];
+  for(const [key,label,value] of rows){
+    const source=specified.includes(key)?tr("企画指定","Plan"):tr("作品の初期値","Project default");
+    p.append(el("div","",label+"　"+value+" · "+source));
+  }
+  for(const model of ["2.3","2.5"]){
+    const ids=Object.keys(scenes).filter(id=>scenes[id]===model);
+    if(ids.length)p.append(el("p","info",tr("個別指定","Scene override")+" · LTX "+model+"　"+ids.join(", ")));
+  }
+  actions(p,btn(tr("動画生成設定","Video settings"),()=>videoSettings()),
+    btn(tr("導入環境を確認","Check environment"),openEnvironmentSettings));
+}
+function imageBundleResult(result){
+  const message=result.count+tr(" シーンの完成画像セットを読み込みました"," scenes imported from image set");
+  if(!result.video_settings&&!result.image_settings)return toast(message+(result.cutins?" · "+cutinImportSummary(result):""));
+  const p=openDlg(tr("完成画像セットZIPの読み込み結果","Image set ZIP imported"));
+  p.append(el("p","",message));
+  if(result.cutins)p.append(el("p","info",cutinImportSummary(result)));
+  bundleVideoSummary(p,result);
+  actions(p,btn(tr("閉じる","Close"),closeDlg,"primary"));
+}
 function confirmBundleUpgrade(review,options){
   if(state.project?.format_version!==1||!review.cutins?.added.length)return true;
   if(!confirm(editUpgradeNotice()))return false;
@@ -209,11 +275,11 @@ function startFromBundle(initial){
       if(pid!==target||review.current.scenes)throw Error(tr("空の作品で開いてください","Open in an empty project"));
       const options={confirmation:review.confirmation};
       if(!confirmBundleUpgrade(review,options))return;
-      await progress.read(target,options);
+      const result=await progress.read(target,options);
       if(pid!==target)return;
       progress.display();
       cutinBoard=false;closeDlg();await refresh(true);
-      toast(review.count+tr(" シーンの完成画像セットを読み込みました"," scenes imported from image set")+(review.cutins?" · "+cutinImportSummary(review):""));
+      if(pid===target)imageBundleResult(result);
     });
     if(pid)return load();
     portableNewProject({name:file.name.replace(/\.zip$/i,"")},load);
@@ -242,6 +308,7 @@ async function importPlanningZip(progress,target){
       el("p","",tr("静止画の参照割り当て済み：","Stills with references bound: ")+summary.referenceReady+" / "+summary.referenceTotal));
     if(result.cutins)p.append(el("p","info",cutinImportSummary(result)));
     if(result.supplement)p.append(el("p","info",tr("既存のシーン設定・候補・採用を保持しました。","Existing scene settings, candidates and selections were preserved.")));
+    bundleVideoSummary(p,result);
     for(const s of summary.unresolvedReferences)p.append(el("p","info",s.id+" · "+(s.f.image_bindings||s.f.reference_assets||tr("参照先を確認してください","Check reference assignment"))));
     if(!summary.audio)actions(p,btn(tr("原曲を登録","Add song audio"),()=>videoSettings("assets")));
     actions(p,btn(tr("閉じる","Close"),closeDlg,"primary"));
@@ -259,7 +326,8 @@ function bundleControls(p) {
       progress.display();
       cutinBoard=false;
       await switchTo(result.pid);closeDlg();
-      if(result.cutins)toast(cutinImportSummary(result));
+      if((result.video_settings||result.image_settings)&&pid===result.pid)imageBundleResult(result);
+      else if(result.cutins)toast(cutinImportSummary(result));
     };
     if(!target)return withBundleProgress(f,false,load);
     const input=p.querySelector('input[type="file"]');
@@ -405,6 +473,8 @@ function videoSettings(section="all", editingModel=null) {
     workflowControls(workflow,editing.value==="2.5"?"ltx25":"ltx23",url,{...c,...bundle,workflow_settings:bundle.workflow_settings},()=>videoSettings(section,editing.value));
   };
   editing.onchange=showWorkflow;showWorkflow();
+  p.append(el("p","info",tr("モデル、完成方式、FPS、前後の余裕、エンハンサー（指示を含む）は、今回変更した項目だけを新規作品の初期値にも使います。",
+    "Changes to the model, final generation method, FPS, pre-roll, tail frames and enhancer (including instructions) also become defaults for new projects.")));
   actions(p,btn(t("save"),async()=>{
     const pair=size(),[width,height]=pair;
     if(!valid(pair))throw Error(sizeHint);
@@ -858,12 +928,12 @@ function sceneControls(s,video,utilities,tools) {
     if(s.f.cutin_ms)settings.append(cutinRangeButton(s));
   } else {
     const create=btn(tr("開始画像を生成","Generate still"),()=>generate([s.id]));
-    create.title=s.f.image_profile===GPT_IMAGE?tr("予約前にAPI料金の目安を確認します","Review estimated API charges before queuing"):t("queueMore");
+    create.title=imageProfile(s)===GPT_IMAGE?tr("予約前にAPI料金の目安を確認します","Review estimated API charges before queuing"):t("queueMore");
     generateRow.append(create,stillMenu(tr("生成する画像を選択","Choose frame to generate"),[
       btn(tr("終了画像を生成","Generate last frame"),()=>s.end_settings?.prompt?generate([s.id],null,null,"end"):endDialog(s))]));
     const usesRefs=["with_reference","add_subject","replace_subject"].includes(s.f.image_method);
     settings.append(sceneSetting(t("edit"),()=>edit(s),usesRefs,
-      [profileName(s.f.image_profile||"generic-image"),t(s.f.image_method||"direct"),...(usesRefs?s.refs||[]:[])].join(" · ")),toggle);
+      [profileName(imageProfile(s)||"generic-image"),t(s.f.image_method||"direct"),...(usesRefs?s.refs||[]:[])].join(" · ")),toggle);
   }
   if(video&&s.frame_window&&(state.video.revision||state.video.plan?.ready)){
     const boundary=sceneSetting(tr("カット編集","Edit cut"),()=>boundaryTimingDialog(s),false,
